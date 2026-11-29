@@ -1,10 +1,24 @@
-# NexaKeyboard — সংস্করণ v2.5.1 (ইনস্টল-ফিক্স)
+# NexaKeyboard — সংস্করণ v2.5.2 (ক্র্যাশ-ফিক্স)
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
 মুরাদের জন্য বানানো — নাম **NexaKeyboard**।
 
-NexaKeyboard v2.5.1 — Bangla + English Android keyboard in Kotlin,
+NexaKeyboard v2.5.2 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.5.2 — শুধু ক্র্যাশ-ফিক্স (v2.5.1-এর সব ফিচার একই আছে)
+
+- **অ্যাপ খুলেই বন্ধ হয়ে যাওয়ার সমস্যা ঠিক হয়েছে:** v2.5.1 ইনস্টল
+  হলেও খুলতেই নিজে নিজে বন্ধ হয়ে যেত। কারণ ছিল লোকাল ম্যানুয়াল
+  বিল্ডে — d8 ধাপে শুধু অ্যাপের নিজের ক্লাস dex-এ ঢোকানো হয়েছিল,
+  AppCompat সহ কোনো ডিপেন্ডেন্সি ক্লাস ঢোকানো হয়নি (Gradle নিজে
+  এগুলো dex-এ ঢোকায়, ম্যানুয়াল স্ক্রিপ্ট ঢোকাত না)। MainActivity
+  AppCompatActivity থেকে এসেছে বলে খুলতেই NoClassDefFoundError-এ
+  ক্র্যাশ করত। এখন বিল্ড স্ক্রিপ্টে সব ডিপেন্ডেন্সি jar (hash দিয়ে
+  ডিডুপ্লিকেট করা, lint.jar বাদ) d8-তে দেওয়া হয় — dex-এ
+  AppCompatActivity, ActivityCompat, ContextCompat সহ সব ক্লাস আছে।
+- **কোডে আর কিছু বদলায়নি:** v2.5.1-এর Rewrite, Ask AI, ১৩ টোন +
+  কাস্টম টোন, থিম প্রিসেট, ফন্ট সাইজ — সব একই আছে।
 
 ## v2.5.1 — শুধু ইনস্টল-ফিক্স (v2.5-এর সব ফিচার একই আছে)
 
