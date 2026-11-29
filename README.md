@@ -1,10 +1,29 @@
-# NexaKeyboard — সংস্করণ v2.5.5
+# NexaKeyboard — সংস্করণ v2.5.6
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
 মুরাদের জন্য বানানো — নাম **NexaKeyboard**।
 
-NexaKeyboard v2.5.5 — Bangla + English Android keyboard in Kotlin,
+NexaKeyboard v2.5.6 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.5.6 — Gemini মডেল বদল (v2.5.5-এর সব ফিচার একই আছে)
+
+- **সমস্যা:** v2.5.5 মুরাদের ফোনে চলেছে, সেটিংস স্ক্রিন খুলেছে —
+  কিন্তু Gemini Test ফেল করত: `Gemini error (404) — This model
+  models/gemini-2.0-flash is no longer available`।
+- **ফিক্স:** Gemini মডেল `gemini-2.0-flash` থেকে
+  `gemini-3.5-flash-lite`-এ বদলানো হয়েছে — Google-এর অফিসিয়াল
+  মাইগ্রেশন নির্দেশ অনুযায়ী (gemini-2.5-flash-ও deprecated, ১
+  ডিসেম্বর ২০২৬ থেকে gemini-3.5-flash-lite-এ রুট হবে)।
+- **কী-র ফরম্যাট চেকও ঠিক করা হয়েছে:** Google ২০২৬-এ Gemini API
+  কী-র ফরম্যাট বদলেছে — AI Studio থেকে নতুন কী এখন "AQ." দিয়ে
+  শুরু হয় (Auth key), "AIza" হলো পুরনো Standard কী-র ফরম্যাট।
+  অ্যাপের "AIza দিয়ে শুরু না হলে Gemini কী নয়" সতর্কতাটা ভুল
+  ছিল — এখন "AIza" বা "AQ." — দুটোর যেকোনো একটা দিয়ে শুরু হলেই
+  সঠিক কী বলে ধরা হয়, দুটোর কোনোটা দিয়েই শুরু না হলে তবেই
+  সতর্কতা দেখায়। সেভের সতর্কতা, স্ট্যাটাসের সতর্কতা আর সেটিংসের
+  বর্ণনা — তিন জায়গাতেই ঠিক করা হয়েছে। মডেল বদল আর এই
+  ফিক্স ছাড়া আর কোনো কোড বদলায়নি।
 
 ## v2.5.5 — AppCompat R-ফিক্স (v2.5.4-এর সব ফিচার একই আছে)
 

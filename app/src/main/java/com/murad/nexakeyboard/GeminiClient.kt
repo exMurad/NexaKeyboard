@@ -12,7 +12,7 @@ import java.net.URL
  * for the network call and org.json (built into Android) for parsing.
  *
  * Endpoint: POST https://generativelanguage.googleapis.com/v1beta/models/
- *           gemini-2.0-flash:generateContent
+ *           gemini-3.5-flash-lite:generateContent
  * Auth: header "x-goog-api-key: <key>" — the key is only ever read from
  * SharedPreferences, never hardcoded and never logged.
  *
@@ -28,7 +28,7 @@ import java.net.URL
 object GeminiClient {
 
     private const val URL_STRING =
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
 
     private val mainHandler = Handler(Looper.getMainLooper())
 

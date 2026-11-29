@@ -71,7 +71,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="অ্যাপ ইনস্টল করার পরে এখানে কী বসান। পরে যখন খুশি বদলানো যাবে। কী-টা ফোনেই থাকে, কোডে লেখা থাকে না। আসল Gemini কী 'AIza' দিয়ে শুরু হয় — Google AI Studio থেকে নিতে হয়।"
+            android:text="অ্যাপ ইনস্টল করার পরে এখানে কী বসান। পরে যখন খুশি বদলানো যাবে। কী-টা ফোনেই থাকে, কোডে লেখা থাকে না। আসল Gemini কী 'AIza' দিয়ে শুরু হয়, নতুন কী 'AQ.' দিয়েও শুরু হতে পারে — Google AI Studio থেকে নিতে হয়।"
             android:textSize="14sp" />
 
         <EditText

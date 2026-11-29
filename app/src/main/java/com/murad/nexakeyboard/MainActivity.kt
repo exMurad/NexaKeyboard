@@ -35,7 +35,8 @@ import androidx.core.content.ContextCompat
  *
  * The full API key is never displayed — only "saved" / "not set",
  * plus the last 4 characters so the user can see WHICH key is saved.
- * A key that does not start with "AIza" is NOT a Gemini API key, so
+ * A key that does not start with "AIza" (old Standard key) or
+ * "AQ." (new Auth key, from 2026) is NOT a Gemini API key, so
  * saving one shows a clear warning (but still saves it).
  */
 class MainActivity : AppCompatActivity() {
@@ -113,13 +114,14 @@ class MainActivity : AppCompatActivity() {
                 this, "Gemini API key saved ✓ — শেষ ৪ অক্ষর: ${key.takeLast(4)}",
                 Toast.LENGTH_LONG
             ).show()
-            // Real Gemini keys start with "AIza" — anything else
-            // (e.g. a key starting "AQ.Ab8R") is not a Gemini API
-            // key and the Test will fail. Warn, but still save it.
-            if (!key.startsWith("AIza")) {
+            // v2.5.6 — Gemini keys come in two formats: "AIza" (old
+            // Standard key) and "AQ." (new Auth key, from 2026).
+            // Anything else is probably not a Gemini API key.
+            // Warn, but still save it.
+            if (!key.startsWith("AIza") && !key.startsWith("AQ.")) {
                 Toast.makeText(
                     this,
-                    "সতর্কতা: এটা Gemini API কী মনে হচ্ছে না — 'AIza' দিয়ে শুরু হওয়া কী লাগবে",
+                    "সতর্কতা: এটা Gemini API কী মনে হচ্ছে না — 'AIza' বা 'AQ.' দিয়ে শুরু হওয়া কী লাগবে",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -429,8 +431,8 @@ class MainActivity : AppCompatActivity() {
      * the TOP of the Settings screen, so it cannot be missed:
      * green "✓ সেভ হয়েছে — শেষ ৪ অক্ষর: XXXX" when a key is saved,
      * red "এখনো কোনো কী দেওয়া হয়নি" when not set. A saved key
-     * that does not start with "AIza" also shows a red warning line
-     * underneath, because it is not a Gemini API key.
+     * that does not start with "AIza" or "AQ." also shows a red
+     * warning line underneath, because it is not a Gemini API key.
      */
     private fun refreshKeyStatus() {
         val status = findViewById<TextView>(R.id.text_key_status)
@@ -439,9 +441,9 @@ class MainActivity : AppCompatActivity() {
         if (key.isNotBlank()) {
             status.text = "✓ সেভ হয়েছে — শেষ ৪ অক্ষর: ${key.takeLast(4)}"
             status.setTextColor(Color.parseColor("#1E8E3E"))
-            if (!key.startsWith("AIza")) {
+            if (!key.startsWith("AIza") && !key.startsWith("AQ.")) {
                 warning.text =
-                    "⚠ এটা Gemini API কী মনে হচ্ছে না — Google AI Studio থেকে 'AIza' দিয়ে শুরু হওয়া কী নিন"
+                    "⚠ এটা Gemini API কী মনে হচ্ছে না — Google AI Studio থেকে 'AIza' বা 'AQ.' দিয়ে শুরু হওয়া কী নিন"
                 warning.visibility = View.VISIBLE
             } else {
                 warning.visibility = View.GONE
