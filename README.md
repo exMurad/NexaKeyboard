@@ -1,10 +1,42 @@
-# NexaKeyboard — সংস্করণ v2.5.3 (আসল ক্র্যাশ-ফিক্স)
+# NexaKeyboard — সংস্করণ v2.5.5
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
 মুরাদের জন্য বানানো — নাম **NexaKeyboard**।
 
-NexaKeyboard v2.5.3 — Bangla + English Android keyboard in Kotlin,
+NexaKeyboard v2.5.5 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.5.5 — AppCompat R-ফিক্স (v2.5.4-এর সব ফিচার একই আছে)
+
+- **ডায়াগনস্টিক স্ক্রিনে আসল কারণ ধরা পড়েছে:** v2.5.4 খুলতেই
+  `java.lang.NoClassDefFoundError: Failed resolution of:
+  Landroidx/appcompat/R$drawable` — AppCompatActivity চালু হতেই
+  AppCompatDrawableManager `androidx.appcompat.R$drawable` ক্লাসটা
+  খোঁজে, কিন্তু dex-এ সেটা ছিল না।
+- **আসল দোষ বিল্ড স্ক্রিপ্টে:** AAR-এর classes.jar-এ লাইব্রেরির
+  R ক্লাস থাকে না — AGP বিল্ডে aapt2 লাইব্রেরিগুলোর R.java বানিয়ে
+  javac দিয়ে কম্পাইল করে। আমাদের ম্যানুয়াল বিল্ডে aapt2 link
+  লাইব্রেরিগুলোর R.java ঠিকই বানাত, কিন্তু javac ধাপে শুধু অ্যাপের
+  নিজের R.java কম্পাইল করা হতো। ফিক্স: gen-এর নিচের সব R.java
+  (~৪১টা) একসাথে javac দিয়ে কম্পাইল করা হয়।
+- **CrashHandler / CrashActivity / NexaApplication আগের মতোই আছে** —
+  এগুলোই কারণটা ধরিয়ে দিয়েছে, সুরক্ষা হিসেবে থাকছে।
+
+## v2.5.4 — ডায়াগনস্টিক ভার্সন (v2.5.3-এর সব ফিচার একই আছে)
+
+- **এটা আন্দাজে ফিক্স নয় — ক্র্যাশের আসল কারণ দেখানোর ভার্সন:**
+  অ্যাপ কোথাও ক্র্যাশ করলে আর চুপচাপ বন্ধ হয়ে যাবে না —
+  CrashActivity স্ক্রিনে ক্র্যাশের আসল তথ্য (exception-এর নাম,
+  মেসেজ, stack trace-এর প্রথম ~৩০ লাইন) দেখাবে, উপরে বাংলায়
+  লেখা থাকবে স্ক্রিনের ছবি তুলে পাঠাতে। সেই ছবি দেখলেই আসল
+  কারণ ধরা পড়বে। হ্যান্ডলার বসানো হয় অ্যাপ চালুর প্রথম
+  মুহূর্তেই (NexaApplication.onCreate), MainActivity.onCreate-এর
+  শুরুতেও, আর কীবোর্ড সার্ভিসের onCreate-এও — তাই AppCompat
+  চালু হওয়ার সময়ের ক্র্যাশও ধরা পড়ে। CrashActivity
+  সাধারণ Activity, R ক্লাস বা AppCompat থিম ছোঁয় না, তাই
+  আসল ক্র্যাশের কারণ যাই হোক, এই স্ক্রিনটা খুলবে।
+- **কোডে আর কিছু বদলায়নি:** v2.5.3-এর Rewrite, Ask AI, ১৩ টোন +
+  কাস্টম টোন, থিম প্রিসেট, ফন্ট সাইজ — সব একই আছে।
 
 ## v2.5.3 — আসল ক্র্যাশ-ফিক্স (v2.5.2-এর সব ফিচার একই আছে)
 

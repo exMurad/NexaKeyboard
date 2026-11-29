@@ -60,6 +60,10 @@ class MainActivity : AppCompatActivity() {
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // v2.5.4-diag — super.onCreate-এর আগেই ক্র্যাশ হ্যান্ডলার
+        // বসানো, যাতে AppCompat চালু হওয়ার সময়ের ক্র্যাশও
+        // ধরা পড়ে CrashActivity দেখাতে পারে।
+        CrashHandler.install(this)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 

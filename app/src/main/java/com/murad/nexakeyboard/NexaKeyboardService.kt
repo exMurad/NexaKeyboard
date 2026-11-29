@@ -109,6 +109,13 @@ class NexaKeyboardService : InputMethodService() {
     private val redoStack = ArrayDeque<String>()
     private var speechRecognizer: SpeechRecognizer? = null
 
+    override fun onCreate() {
+        // v2.5.4-diag — সার্ভিসের ক্র্যাশও যাতে CrashActivity
+        // দেখাতে পারে, সেজন্য সার্ভিস চালুর শুরুতেই হ্যান্ডলার।
+        CrashHandler.install(this)
+        super.onCreate()
+    }
+
     override fun onCreateInputView(): View {
         loadSettings()
         return buildView()

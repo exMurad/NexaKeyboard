@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
+        android:name=".NexaApplication"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
@@ -21,6 +22,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- v2.5.4-diag — ক্র্যাশের কারণ স্ক্রিনে দেখানোর অ্যাক্টিভিটি।
+             AppCompat নয়, R ছোঁয় না; হোম থেকে খোলা যায় না। -->
+        <activity
+            android:name=".CrashActivity"
+            android:exported="false"
+            android:label="NexaKeyboard — ক্র্যাশ রিপোর্ট" />
 
         <service
             android:name=".NexaKeyboardService"
