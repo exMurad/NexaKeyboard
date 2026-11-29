@@ -1,10 +1,24 @@
-# NexaKeyboard — সংস্করণ v2.5 (CleverType সমন্বয় — প্রথম ধাপ)
+# NexaKeyboard — সংস্করণ v2.5.1 (ইনস্টল-ফিক্স)
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
 মুরাদের জন্য বানানো — নাম **NexaKeyboard**।
 
-NexaKeyboard v2.5 — Bangla + English Android keyboard in Kotlin,
+NexaKeyboard v2.5.1 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.5.1 — শুধু ইনস্টল-ফিক্স (v2.5-এর সব ফিচার একই আছে)
+
+- **ইনস্টল না হওয়ার সমস্যা ঠিক হয়েছে:** v2.5-এর APK ফোনে
+  "App not installed as app isn't compatible with your phone"
+  দেখাচ্ছিল। কারণ ছিল লোকাল ম্যানুয়াল বিল্ডে — APK-তে
+  `minSdk`/`targetSdk` কিছুই বসেনি (Gradle নিজে
+  build.gradle.kts থেকে `<uses-sdk>` বানায়, ম্যানুয়াল aapt2
+  লিংক তা করে না)। এখন বিল্ড স্ক্রিপ্টে ম্যানিফেস্টে সরাসরি
+  `<uses-sdk android:minSdkVersion="24"
+  android:targetSdkVersion="34" />` বসানো হয়েছে — Android 14+
+  ফোনেও ইনস্টল হবে।
+- **কোডে আর কিছু বদলায়নি:** v2.5-এর Rewrite, Ask AI, ১৩ টোন +
+  কাস্টম টোন, থিম প্রিসেট, ফন্ট সাইজ — সব একই আছে।
 
 ## v2.5 — CleverType সমন্বিত স্পেকের প্রথম ধাপ
 
