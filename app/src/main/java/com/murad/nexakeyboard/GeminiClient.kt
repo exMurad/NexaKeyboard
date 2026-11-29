@@ -78,6 +78,27 @@ object GeminiClient {
         generate(prompt, apiKey, callback)
     }
 
+    /** v2.5 — Rewrite / Paraphrase (CleverType-style, via Gemini):
+     *  restate the text in different words, same meaning, same
+     *  language. Returns only the rewritten text. */
+    fun rewriteText(text: String, apiKey: String, callback: (String?) -> Unit) {
+        val prompt = "Paraphrase the following text: rewrite it in different " +
+            "words, keeping the meaning, language and tone the same. " +
+            "Return only the rewritten text, with no explanation.\n\nText:\n$text"
+        generate(prompt, apiKey, callback)
+    }
+
+    /** v2.5 — Ask AI (Gemini), short Q&A only in this step — not a
+     *  full Ask AI panel. The question is the text the user has
+     *  typed; the answer is short (1–3 sentences) in the same
+     *  language as the question. Returns only the answer. */
+    fun askAi(question: String, apiKey: String, callback: (String?) -> Unit) {
+        val prompt = "Answer the following question briefly, in 1 to 3 " +
+            "sentences, in the same language as the question. " +
+            "Return only the answer, with no explanation.\n\nQuestion:\n$question"
+        generate(prompt, apiKey, callback)
+    }
+
     fun generate(prompt: String, apiKey: String, callback: (String?) -> Unit) {
         generateDetailed(prompt, apiKey) { result ->
             callback(if (result is GeminiResult.Ok) result.text else null)

@@ -37,7 +37,7 @@ sealed class UiKey {
 
 enum class SpecialKey {
     SHIFT, DELETE, LANG, SYMBOLS, ABC, EMOJI, SPACE, ENTER, DOT,
-    MIC, GRAMMAR, TONE, PASTE, UNDO, REDO, CLIPBOARD, PHRASES, SETTINGS
+    MIC, GRAMMAR, TONE, REWRITE, ASKAI, PASTE, UNDO, REDO, CLIPBOARD, PHRASES, SETTINGS
 }
 
 enum class Mode {
@@ -91,6 +91,7 @@ class NexaKeyboardService : InputMethodService() {
     private var keyColour = "grey"
     private var keyShape = "rounded"
     private var keyHeightDp = 54
+    private var keyFontSizeSp = 22f
     private var autocorrectBangla = false
     private var autocorrectEnglish = true
     private var toolbarOrder = SettingsStore.DEFAULT_TOOLBAR_ORDER
@@ -145,6 +146,12 @@ class NexaKeyboardService : InputMethodService() {
         toolbarOrder = SettingsStore.toolbarOrder(this)
         showNumberRow = SettingsStore.showNumberRow(this)
         useBijoyLayout = SettingsStore.isBijoyLayout(this)
+        // v2.5 — key font size from Settings (Small/Medium/Large).
+        keyFontSizeSp = when (SettingsStore.keyFontSize(this)) {
+            "small" -> 20f
+            "large" -> 24f
+            else -> 22f
+        }
     }
 
     private fun toast(msg: String) {
@@ -160,6 +167,10 @@ class NexaKeyboardService : InputMethodService() {
         return when (keyColour) {
             "dark" -> if (darkTheme) Color.parseColor("#3C4043") else Color.parseColor("#D0D0D0")
             "blue" -> if (darkTheme) Color.parseColor("#2B4A6F") else Color.parseColor("#D6E4F0")
+            // v2.5 theme presets.
+            "green" -> if (darkTheme) Color.parseColor("#1E4634") else Color.parseColor("#D9EAD3")
+            "purple" -> if (darkTheme) Color.parseColor("#3B2A5A") else Color.parseColor("#E8DEF8")
+            "warm" -> if (darkTheme) Color.parseColor("#4A3520") else Color.parseColor("#F5E6CC")
             // Gboard default grey.
             else -> if (darkTheme) Color.parseColor("#303134") else Color.parseColor("#FFFFFF")
         }
@@ -241,6 +252,9 @@ class NexaKeyboardService : InputMethodService() {
                 val (label, type) = when (item) {
                     "grammar" -> "✎" to SpecialKey.GRAMMAR
                     "tone" -> "🎭" to SpecialKey.TONE
+                    // v2.5 — Ask AI (Gemini, short Q&A) and Rewrite.
+                    "askai" -> "✦" to SpecialKey.ASKAI
+                    "rewrite" -> "↻" to SpecialKey.REWRITE
                     "clipboard" -> "📋" to SpecialKey.CLIPBOARD
                     "phrases" -> "💬" to SpecialKey.PHRASES
                     "paste" -> "📥" to SpecialKey.PASTE
@@ -460,6 +474,10 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun addRow(root: LinearLayout, keys: List<UiKey>, textSizeSp: Float = 22f) {
+        // v2.5 — letter rows use the default size (22f), which now
+        // follows the Settings font-size choice (Small 20 / Medium 22
+        // / Large 24). Number/symbol rows pass their own size.
+        val rowTextSize = if (textSizeSp == 22f) keyFontSizeSp else textSizeSp
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
@@ -497,7 +515,7 @@ class NexaKeyboardService : InputMethodService() {
                             null
                         }
                     row.addView(
-                        makeKeyView(label, alt, 1f, textSizeSp, { onCharKey(def) }, longPress)
+                        makeKeyView(label, alt, 1f, rowTextSize, { onCharKey(def) }, longPress)
                     )
                 }
                 is UiKey.Special -> {
@@ -892,6 +910,8 @@ class NexaKeyboardService : InputMethodService() {
             SpecialKey.MIC -> startVoiceTyping()
             SpecialKey.GRAMMAR -> runGrammarFix()
             SpecialKey.TONE -> runToneChange()
+            SpecialKey.REWRITE -> runRewrite()
+            SpecialKey.ASKAI -> runAskAi()
             SpecialKey.SETTINGS -> openSettings()
             SpecialKey.PASTE -> doPaste()
             SpecialKey.UNDO -> doUndo()
@@ -1149,7 +1169,9 @@ class NexaKeyboardService : InputMethodService() {
 
     private fun runToneChange() {
         val key = requireGeminiKey() ?: return
-        val tone = SettingsStore.tone(this)
+        // v2.5 — the effective tone: the user's custom tone text
+        // when "Custom" is picked, otherwise the chosen preset.
+        val tone = SettingsStore.effectiveTone(this)
         val (sentence, length) = currentSentence() ?: run {
             toast("আগে কিছু লিখুন")
             return
@@ -1162,6 +1184,48 @@ class NexaKeyboardService : InputMethodService() {
             pushUndoSnapshot()
             currentInputConnection?.deleteSurroundingText(length, 0)
             currentInputConnection?.commitText(rewritten, 1)
+            updateSuggestions()
+        }
+    }
+
+    /** v2.5 — Rewrite: restate the current sentence in different
+     *  words (same meaning), via Gemini. Same replace-the-sentence
+     *  pattern as Grammar Fix / Tone Change. */
+    private fun runRewrite() {
+        val key = requireGeminiKey() ?: return
+        val (sentence, length) = currentSentence() ?: run {
+            toast("আগে কিছু লিখুন")
+            return
+        }
+        GeminiClient.rewriteText(sentence, key) { rewritten ->
+            if (rewritten == null) {
+                toast("AI ব্যর্থ হয়েছে — আবার চেষ্টা করুন")
+                return@rewriteText
+            }
+            pushUndoSnapshot()
+            currentInputConnection?.deleteSurroundingText(length, 0)
+            currentInputConnection?.commitText(rewritten, 1)
+            updateSuggestions()
+        }
+    }
+
+    /** v2.5 — Ask AI (Gemini), short Q&A only in this step: the
+     *  typed sentence is the question, the short answer replaces
+     *  it. No full Ask AI panel, no ChatGPT. */
+    private fun runAskAi() {
+        val key = requireGeminiKey() ?: return
+        val (sentence, length) = currentSentence() ?: run {
+            toast("আগে প্রশ্নটা লিখুন")
+            return
+        }
+        GeminiClient.askAi(sentence, key) { answer ->
+            if (answer == null) {
+                toast("AI ব্যর্থ হয়েছে — আবার চেষ্টা করুন")
+                return@askAi
+            }
+            pushUndoSnapshot()
+            currentInputConnection?.deleteSurroundingText(length, 0)
+            currentInputConnection?.commitText(answer, 1)
             updateSuggestions()
         }
     }

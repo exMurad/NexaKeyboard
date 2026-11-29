@@ -11,12 +11,16 @@ import org.json.JSONArray
  * Keys:
  *  gemini_api_key      String, empty = not set
  *  toolbar_order       String, comma list of VISIBLE toolbar item keys,
- *                      e.g. "grammar,tone,clipboard,phrases,paste,undo,redo";
- *                      hidden items are not in the list (default: all visible)
+ *                      e.g. "grammar,tone,askai,rewrite,clipboard,settings";
+ *                      hidden items are not in the list (default: see
+ *                      DEFAULT_TOOLBAR_ORDER below)
  *  autocorrect_bangla  Boolean, default false
  *  autocorrect_english Boolean, default true
  *  dark_theme          Boolean, default true
- *  key_colour          String: "grey" | "dark" | "blue", default "grey"
+ *  key_colour          String: "grey" | "dark" | "blue" | "green" |
+ *                      "purple" | "warm", default "grey"
+ *  theme_preset        String, one of THEME_PRESETS names, default "Gboard"
+ *  key_font_size       String: "small" | "medium" | "large", default "medium"
  *  key_shape           String: "rounded" | "square", default "rounded"
  *  keyboard_height     String: "short" | "medium" | "tall", default "short"
  *                      (v2.4 — was "medium"; the keyboard was too tall and
@@ -25,7 +29,9 @@ import org.json.JSONArray
  *  bangla_layout       String: "gboard" | "bijoy", default "gboard"
  *                      (Gboard = direct Bengali alphabet layout;
  *                       Bijoy = old QWERTY mapping with English-letter keys)
- *  tone                String: "Professional" | "Casual" | "Formal" | "Friendly"
+ *  tone                String: one of TONES, or "Custom" (then
+ *                      custom_tone holds the user's own tone text)
+ *  custom_tone         String, the user's own tone text, default ""
  *  quick_phrases       String, JSON array of strings
  *  clipboard_history   String, JSON array of strings (last 10)
  */
@@ -36,14 +42,47 @@ object SettingsStore {
     // Toolbar: the ordered list of VISIBLE toolbar items. Hidden items
     // are simply not in the list; Settings shows all items with a
     // show/hide checkbox so a hidden one can be brought back.
-    // Keys: grammar, tone, clipboard, phrases, paste, undo, redo, settings.
-    val TOOLBAR_ITEMS = listOf("grammar", "tone", "clipboard", "phrases", "paste", "undo", "redo", "settings")
-    val DEFAULT_TOOLBAR_ORDER = TOOLBAR_ITEMS
+    // Keys: grammar, tone, askai, rewrite, clipboard, phrases, paste,
+    // undo, redo, settings. (v2.5: "askai" = Ask AI via Gemini — short
+    // question/answer only, not a full Ask AI panel; "rewrite" =
+    // Rewrite/Paraphrase via Gemini. No Translator in this step.)
+    // Mic is NOT a toolbar item: it always sits at the toolbar's
+    // right end, like Gboard.
+    val TOOLBAR_ITEMS = listOf(
+        "grammar", "tone", "askai", "rewrite", "clipboard",
+        "phrases", "paste", "undo", "redo", "settings"
+    )
+    // v2.5 default visible order (6 shortcuts): Grammar, Tone,
+    // Ask AI, Rewrite, Clipboard, Settings. The older items
+    // (phrases, paste, undo, redo) stay available in Settings —
+    // they are hidden by default, not deleted.
+    val DEFAULT_TOOLBAR_ORDER = listOf(
+        "grammar", "tone", "askai", "rewrite", "clipboard", "settings"
+    )
     val DEFAULT_PHRASES = listOf("ছয়গাঁও ফার্মেসি", "ধন্যবাদ", "আসসালামু আলাইকুম")
-    val TONES = listOf("Professional", "Casual", "Formal", "Friendly")
-    val KEY_COLOURS = listOf("grey", "dark", "blue")
+    // v2.5 — CleverType's 13 tones.
+    val TONES = listOf(
+        "Professional", "Friendly", "Formal", "Casual", "Confident",
+        "Polite", "Empathetic", "Funny", "Romantic", "Poetic",
+        "Sarcastic", "Angry", "Flirty"
+    )
+    val KEY_COLOURS = listOf("grey", "dark", "blue", "green", "purple", "warm")
     val KEY_SHAPES = listOf("rounded", "square")
     val KEYBOARD_HEIGHTS = listOf("short", "medium", "tall")
+
+    /** Theme presets (v2.5, CleverType-style): name, dark theme?, key colour. */
+    data class ThemePreset(val name: String, val dark: Boolean, val keyColour: String)
+
+    val THEME_PRESETS = listOf(
+        ThemePreset("Gboard", true, "grey"),
+        ThemePreset("Dark", true, "dark"),
+        ThemePreset("Blue", true, "blue"),
+        ThemePreset("Green", true, "green"),
+        ThemePreset("Purple", true, "purple"),
+        ThemePreset("Warm", false, "warm")
+    )
+
+    val KEY_FONT_SIZES = listOf("small", "medium", "large")
 
     fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -69,14 +108,28 @@ object SettingsStore {
         val ordered = list.filter { it in known }
         if (ordered.isEmpty()) return DEFAULT_TOOLBAR_ORDER
         // Migration from v2: the old saved list only had paste/undo/redo.
-        // Keep that order, and put the four newer items before it so
+        // Keep that order, and put the newer items before it so
         // nothing disappears for existing users.
         val oldOnly = ordered.all { it in listOf("paste", "undo", "redo") }
-        return if (oldOnly) {
-            listOf("grammar", "tone", "clipboard", "phrases") + ordered
+        val withNew = if (oldOnly) {
+            listOf("grammar", "tone", "askai", "rewrite", "clipboard", "phrases") + ordered
         } else {
-            ordered + known.filter { it !in ordered }
+            ordered
         }
+        // v2.5 migration: users who saved a list before "askai" /
+        // "rewrite" existed get them inserted in the default spots
+        // (after Tone), instead of silently appended at the end.
+        val result = withNew.toMutableList()
+        if ("askai" !in result) {
+            val afterTone = result.indexOf("tone")
+            if (afterTone >= 0) result.add(afterTone + 1, "askai") else result.add(0, "askai")
+        }
+        if ("rewrite" !in result) {
+            val afterAskAi = result.indexOf("askai")
+            if (afterAskAi >= 0) result.add(afterAskAi + 1, "rewrite")
+            else result.add("rewrite")
+        }
+        return result
     }
 
     fun saveToolbarOrder(context: Context, order: List<String>) {
@@ -112,6 +165,42 @@ object SettingsStore {
 
     fun tone(context: Context): String =
         prefs(context).getString("tone", "Professional") ?: "Professional"
+
+    /** The user's own tone text, used when tone() == "Custom". */
+    fun customTone(context: Context): String =
+        prefs(context).getString("custom_tone", "") ?: ""
+
+    fun saveCustomTone(context: Context, text: String) {
+        prefs(context).edit().putString("custom_tone", text.trim()).apply()
+    }
+
+    /** The tone Gemini should actually use: the custom text when the
+     *  user picked "Custom", otherwise the chosen preset tone. */
+    fun effectiveTone(context: Context): String {
+        val t = tone(context)
+        if (t != "Custom") return t
+        return customTone(context).ifBlank { "Professional" }
+    }
+
+    /** Theme preset name, default "Gboard". */
+    fun themePreset(context: Context): String =
+        prefs(context).getString("theme_preset", "Gboard") ?: "Gboard"
+
+    fun themePresetDef(context: Context): ThemePreset =
+        THEME_PRESETS.firstOrNull { it.name == themePreset(context) }
+            ?: THEME_PRESETS.first()
+
+    fun saveThemePreset(context: Context, name: String) {
+        prefs(context).edit().putString("theme_preset", name).apply()
+    }
+
+    /** Key font size: "small" | "medium" | "large", default "medium". */
+    fun keyFontSize(context: Context): String =
+        prefs(context).getString("key_font_size", "medium") ?: "medium"
+
+    fun saveKeyFontSize(context: Context, size: String) {
+        prefs(context).edit().putString("key_font_size", size).apply()
+    }
 
     fun quickPhrases(context: Context): List<String> {
         val raw = prefs(context).getString("quick_phrases", null) ?: return DEFAULT_PHRASES

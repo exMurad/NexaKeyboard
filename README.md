@@ -1,10 +1,47 @@
-# NexaKeyboard — সংস্করণ v2.4 (মাইক ঠিক, ছোট কীবোর্ড, পরিষ্কার Gemini কী)
+# NexaKeyboard — সংস্করণ v2.5 (CleverType সমন্বয় — প্রথম ধাপ)
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
 মুরাদের জন্য বানানো — নাম **NexaKeyboard**।
 
-NexaKeyboard v2.4 — Bangla + English Android keyboard in Kotlin,
+NexaKeyboard v2.5 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.5 — CleverType সমন্বিত স্পেকের প্রথম ধাপ
+
+- **আইকন-ভিত্তিক টুলবার, নতুন দুই শর্টকাট:** টুলবারে এখন নতুন দুটো
+  আইটেম — ✦ Ask AI আর ↻ Rewrite। ডিফল্ট ক্রম এখন ৬টি:
+  Grammar Fix, Tone, Ask AI, Rewrite, Clipboard, Settings — মাইক
+  আগের মতোই টুলবারের একদম ডানদিকে। পুরনো আইটেমগুলো (Phrases,
+  Paste, Undo, Redo) হারিয়ে যায়নি — সেটিংসের টুলবার এডিটরে
+  সেগুলো এখনো আছে, টিক দিয়ে আবার দেখানো যাবে। পুরনো ফোনে সেভ
+  করা টুলবারে Ask AI আর Rewrite নিজে থেকেই Tone-এর পরে বসে যাবে।
+- **Rewrite (Gemini দিয়ে):** ↻ বোতামে বর্তমান বাক্যটা অন্য ভাষায়
+  সাজিয়ে দেয় — অর্থ একই থাকে। Grammar Fix আর Tone Change-এর
+  মতোই বাক্যটা বদলে বসে।
+- **Ask AI (Gemini দিয়ে, ছোট প্রশ্ন/উত্তর):** ✦ বোতামে লেখা
+  প্রশ্নটার সংক্ষিপ্ত উত্তর (১–৩ বাক্য, প্রশ্নের ভাষাতেই) বসে।
+  এই ধাপে পূর্ণ Ask AI প্যানেল নয়, ChatGPT নয় — সব AI Gemini
+  দিয়েই, নিজের API কী-তে। কোনো পে-ওয়াল নেই।
+- **Tone Change — ১৩টি টোন + কাস্টম টোন:** CleverType-এর পুরো
+  তালিকা — Professional, Friendly, Formal, Casual, Confident,
+  Polite, Empathetic, Funny, Romantic, Poetic, Sarcastic, Angry,
+  Flirty। আর "Custom" বাছলে নিজের টোন লিখে সেভ করা যাবে
+  (যেমন "মজার কিন্তু ভদ্র") — কীবোর্ডের Tone বোতাম তখন সেই
+  ভঙ্গিতেই লেখা সাজাবে।
+- **অটোকারেক্ট — CleverType-ধাঁচে সাজানো:** সেটিংসের সেকশনটা এখন
+  "Typing › Auto-correction › By language" নামে আছে — বাংলা আর
+  ইংরেজির আলাদা সুইচ আগের মতোই কাজ করে, কোনো আচরণ বদলায়নি।
+- **থিম প্রিসেটের প্রথম সেট:** Gboard, Dark, Blue, Green, Purple,
+  Warm — প্রিসেট বাছলেই ডার্ক/লাইট থিম আর কি-র রং একসাথে বদলে
+  যায়। থিম এডিটরে কি-র রংয়ে Green, Purple, Warm-ও যোগ হয়েছে।
+- **কি-র ফন্ট সাইজ:** Small (২০sp) / Medium (২২sp — ডিফল্ট) /
+  Large (২৪sp) — অক্ষরের কি-র লেখার আকার বদলায়।
+- **যা বদলায়নি:** Gemini কী-র সেভ/টেস্টের বড় স্পষ্ট ফলাফল,
+  ভয়েস টাইপিংয়ের "🎤 শুনছি… / AI ঠিক করছে…" অবস্থা, বিপ ছাড়া
+  শোনা, মাইকের অনুমতির সারি — সব আগের মতোই আছে।
+- **এই ধাপে আসেনি:** গ্লাইড টাইপিং, ChatGPT, Premium পে-ওয়াল,
+  পূর্ণ Translator, GIF/স্টিকার/কাওমোজি প্যানেল, পরের-বাক্য
+  সাজেশন, Cloud Sync — এগুলো পরের ধাপের জন্য।
 
 ## v2.4 — মাইক অনুমতি, ছোট কীবোর্ড, পরিষ্কার Gemini কী
 

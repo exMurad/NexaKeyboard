@@ -23,12 +23,14 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
 /**
- * NexaKeyboard Settings (v2.4).
+ * NexaKeyboard Settings (v2.5).
  *
  * Sections (top to bottom): microphone permission, Gemini API key
  * (save / update / clear / REAL test that calls Gemini), enable /
- * pick keyboard, Tone chooser, per-language autocorrect, Bangla
- * layout, theme editor, toolbar order (Paste / Undo / Redo, Up/Down),
+ * pick keyboard, Tone chooser (13 tones + custom tone), per-language
+ * autocorrect (Settings › Typing › Auto-correction › By language),
+ * Bangla layout, theme editor (theme presets + key font size),
+ * toolbar order (reorderable/hideable, incl. Ask AI + Rewrite),
  * Quick Phrases (add/delete), clipboard history (clear).
  *
  * The full API key is never displayed — only "saved" / "not set",
@@ -47,6 +49,8 @@ class MainActivity : AppCompatActivity() {
     private val toolbarLabels = mapOf(
         "grammar" to "✎ Grammar Fix",
         "tone" to "🎭 Tone",
+        "askai" to "✦ Ask AI (Gemini)",
+        "rewrite" to "↻ Rewrite",
         "clipboard" to "📋 Clipboard",
         "phrases" to "💬 Phrases",
         "paste" to "📥 Paste",
@@ -166,18 +170,49 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // ---------- 3. Tone ----------
+        // ---------- 3. Tone (v2.5 — CleverType-এর ১৩টি টোন + কাস্টম টোন) ----------
         val toneGroup = findViewById<RadioGroup>(R.id.radio_tone)
         val toneToId = mapOf(
             "Professional" to R.id.radio_tone_professional,
             "Casual" to R.id.radio_tone_casual,
             "Formal" to R.id.radio_tone_formal,
-            "Friendly" to R.id.radio_tone_friendly
+            "Friendly" to R.id.radio_tone_friendly,
+            "Confident" to R.id.radio_tone_confident,
+            "Polite" to R.id.radio_tone_polite,
+            "Empathetic" to R.id.radio_tone_empathetic,
+            "Funny" to R.id.radio_tone_funny,
+            "Romantic" to R.id.radio_tone_romantic,
+            "Poetic" to R.id.radio_tone_poetic,
+            "Sarcastic" to R.id.radio_tone_sarcastic,
+            "Angry" to R.id.radio_tone_angry,
+            "Flirty" to R.id.radio_tone_flirty,
+            "Custom" to R.id.radio_tone_custom
         )
+        val customToneLayout = findViewById<LinearLayout>(R.id.layout_custom_tone)
+        val editCustomTone = findViewById<EditText>(R.id.edit_custom_tone)
+        editCustomTone.setText(SettingsStore.customTone(this))
+        fun refreshCustomToneRow() {
+            customToneLayout.visibility =
+                if (SettingsStore.tone(this) == "Custom") View.VISIBLE else View.GONE
+        }
         toneGroup.check(toneToId[SettingsStore.tone(this)] ?: R.id.radio_tone_professional)
+        refreshCustomToneRow()
         toneGroup.setOnCheckedChangeListener { _, checkedId ->
             val tone = toneToId.entries.firstOrNull { it.value == checkedId }?.key ?: "Professional"
             SettingsStore.prefs(this).edit().putString("tone", tone).apply()
+            refreshCustomToneRow()
+        }
+        findViewById<Button>(R.id.btn_save_custom_tone).setOnClickListener {
+            val text = editCustomTone.text.toString().trim()
+            if (text.isEmpty()) {
+                Toast.makeText(this, "কাস্টম টোন লিখুন", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            SettingsStore.saveCustomTone(this, text)
+            SettingsStore.prefs(this).edit().putString("tone", "Custom").apply()
+            toneGroup.check(R.id.radio_tone_custom)
+            refreshCustomToneRow()
+            Toast.makeText(this, "কাস্টম টোন সেভ হয়েছে ✓", Toast.LENGTH_SHORT).show()
         }
 
         // ---------- 4. Autocorrect per language ----------
@@ -215,7 +250,10 @@ class MainActivity : AppCompatActivity() {
         val colourToId = mapOf(
             "grey" to R.id.radio_colour_grey,
             "dark" to R.id.radio_colour_dark,
-            "blue" to R.id.radio_colour_blue
+            "blue" to R.id.radio_colour_blue,
+            "green" to R.id.radio_colour_green,
+            "purple" to R.id.radio_colour_purple,
+            "warm" to R.id.radio_colour_warm
         )
         colourGroup.check(colourToId[SettingsStore.keyColour(this)] ?: R.id.radio_colour_grey)
         colourGroup.setOnCheckedChangeListener { _, checkedId ->
@@ -251,6 +289,46 @@ class MainActivity : AppCompatActivity() {
         swNumberRow.isChecked = SettingsStore.showNumberRow(this)
         swNumberRow.setOnCheckedChangeListener { _, checked ->
             SettingsStore.prefs(this).edit().putBoolean("number_row", checked).apply()
+        }
+
+        // ---------- v2.5 — থিম প্রিসেট ----------
+        // Picking a preset applies its dark/light + key colour at
+        // once, and keeps the editor controls above in sync.
+        val presetGroup = findViewById<RadioGroup>(R.id.radio_theme_preset)
+        val presetToId = mapOf(
+            "Gboard" to R.id.radio_preset_gboard,
+            "Dark" to R.id.radio_preset_dark,
+            "Blue" to R.id.radio_preset_blue,
+            "Green" to R.id.radio_preset_green,
+            "Purple" to R.id.radio_preset_purple,
+            "Warm" to R.id.radio_preset_warm
+        )
+        presetGroup.check(presetToId[SettingsStore.themePreset(this)] ?: R.id.radio_preset_gboard)
+        presetGroup.setOnCheckedChangeListener { _, checkedId ->
+            val name = presetToId.entries.firstOrNull { it.value == checkedId }?.key ?: "Gboard"
+            val preset = SettingsStore.THEME_PRESETS.firstOrNull { it.name == name }
+                ?: SettingsStore.THEME_PRESETS.first()
+            SettingsStore.saveThemePreset(this, preset.name)
+            SettingsStore.prefs(this).edit()
+                .putBoolean("dark_theme", preset.dark)
+                .putString("key_colour", preset.keyColour)
+                .apply()
+            swTheme.isChecked = preset.dark
+            colourGroup.check(colourToId[preset.keyColour] ?: R.id.radio_colour_grey)
+            Toast.makeText(this, "থিম প্রিসেট: ${preset.name} ✓", Toast.LENGTH_SHORT).show()
+        }
+
+        // ---------- v2.5 — কি-র ফন্ট সাইজ ----------
+        val fontGroup = findViewById<RadioGroup>(R.id.radio_key_font_size)
+        val fontToId = mapOf(
+            "small" to R.id.radio_font_small,
+            "medium" to R.id.radio_font_medium,
+            "large" to R.id.radio_font_large
+        )
+        fontGroup.check(fontToId[SettingsStore.keyFontSize(this)] ?: R.id.radio_font_medium)
+        fontGroup.setOnCheckedChangeListener { _, checkedId ->
+            val size = fontToId.entries.firstOrNull { it.value == checkedId }?.key ?: "medium"
+            SettingsStore.saveKeyFontSize(this, size)
         }
 
         // ---------- 6. Toolbar order ----------
