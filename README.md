@@ -1,10 +1,25 @@
-# NexaKeyboard — সংস্করণ v2.5.2 (ক্র্যাশ-ফিক্স)
+# NexaKeyboard — সংস্করণ v2.5.3 (আসল ক্র্যাশ-ফিক্স)
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
 মুরাদের জন্য বানানো — নাম **NexaKeyboard**।
 
-NexaKeyboard v2.5.2 — Bangla + English Android keyboard in Kotlin,
+NexaKeyboard v2.5.3 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.5.3 — আসল ক্র্যাশ-ফিক্স (v2.5.2-এর সব ফিচার একই আছে)
+
+- **অ্যাপ খুলেই বন্ধ হয়ে যাওয়ার আসল কারণ ধরা পড়েছে:** v2.5.2-এর
+  dex-এ `R` ক্লাস একটাও ছিল না — `R.java` ঠিকই তৈরি হতো, কিন্তু
+  kotlinc .java ফাইল কম্পাইল করে .class বানায় না, শুধু রেফারেন্স
+  হিসেবে পড়ে। তাই `R.class` কোনোদিন dex-এ যায়নি, আর
+  MainActivity.onCreate-এর প্রথমেই `setContentView(R.layout.activity_main)`
+  R-কে ছোঁয়ামাত্র NoClassDefFoundError-এ অ্যাপ স্প্ল্যাশ দেখিয়ে
+  বন্ধ হয়ে যেত। v2.4 থেকে প্রতিটা ম্যানুয়াল বিল্ডেই এই দোষ ছিল,
+  তাই ফোনে কোনো ভার্সনই চলেনি। এখন বিল্ড স্ক্রিপ্টে kotlinc-এর পরে
+  javac দিয়ে `R.java` কম্পাইল করে `$WORK/classes`-এ ফেলা হয় —
+  dex-এ `R`, `R$layout`, `R$id` সহ সব R ক্লাস আছে।
+- **কোডে আর কিছু বদলায়নি:** v2.5.2-এর Rewrite, Ask AI, ১৩ টোন +
+  কাস্টম টোন, থিম প্রিসেট, ফন্ট সাইজ — সব একই আছে।
 
 ## v2.5.2 — শুধু ক্র্যাশ-ফিক্স (v2.5.1-এর সব ফিচার একই আছে)
 
