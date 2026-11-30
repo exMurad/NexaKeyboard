@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Gboard-style 3x3 grid menu icon (toolbar menu button, v2.5.17).
+         fillColor is black; the tint is set at runtime (grey). -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M4,4h5v5H4zM10,4h4v5h-4zM15,4h5v5h-5zM4,10h5v4H4zM10,10h4v4h-4zM15,10h5v4h-5zM4,15h5v5H4zM10,15h4v5h-4zM15,15h5v5h-5z" />
+</vector>

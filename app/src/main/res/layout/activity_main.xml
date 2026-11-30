@@ -367,7 +367,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:checked="true"
-            android:text="Number row দেখান (বাংলা সংখ্যা — বন্ধ করলে Gboard-এর মতো দেখাবে)" />
+            android:text="Number row দেখান (শুধু ইংরেজি — বাংলা এখন Gboard-এর মতো, নম্বরের সারি ছাড়া)" />
 
         <!-- v2.5 — থিম প্রিসেট (CleverType-ধাঁচের তৈরি থিম) -->
         <TextView

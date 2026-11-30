@@ -2,6 +2,7 @@ package com.murad.nexakeyboard
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -25,22 +26,24 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.util.ArrayDeque
 import java.util.Locale
 
 sealed class UiKey {
-    data class Char(val def: KeyDef) : UiKey()
+    data class Char(val def: KeyDef, val weight: Float = 1f) : UiKey()
     data class Special(val type: SpecialKey, val label: String, val weight: Float = 1f) : UiKey()
 }
 
 enum class SpecialKey {
-    SHIFT, DELETE, LANG, SYMBOLS, ABC, EMOJI, SPACE, ENTER, DOT,
+    SHIFT, DELETE, LANG, SYMBOLS, SYMBOLS_PAGE, ABC, EMOJI, SPACE, ENTER, DOT,
     MIC, GRAMMAR, TONE, REWRITE, ASKAI, PASTE, UNDO, REDO, CLIPBOARD, PHRASES, SETTINGS
 }
 
@@ -99,6 +102,12 @@ class NexaKeyboardService : InputMethodService() {
     private var autocorrectBangla = false
     private var autocorrectEnglish = true
     private var toolbarOrder = SettingsStore.DEFAULT_TOOLBAR_ORDER
+    // v2.5.17 — টুলবার মেনু প্যানেল (Gboard-এর মতো): বাম কোণের
+    // গ্রিড বাটনে ক্লিক করলে খোলে; ড্র্যাগ-ড্রপে ফিচার সাজানো যায়।
+    private var toolbarPanelView: View? = null
+    private var toolbarView: LinearLayout? = null
+    // v2.5.17 — নম্বর মোডের পেজ: 0 = নম্বর প্যাড, 1 = চিহ্নের পেজ।
+    private var symbolsPage = 0
     private var showNumberRow = true
 
     private val suggestionViews = mutableListOf<TextView>()
@@ -318,6 +327,8 @@ class NexaKeyboardService : InputMethodService() {
         clipboardChipView = null
         clipboardFullText = null
         suggestionStripView = null
+        toolbarPanelView = null
+        toolbarView = null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor())
@@ -339,41 +350,28 @@ class NexaKeyboardService : InputMethodService() {
             // আইকন: গ্লিফগুলো (✎ ✦ ↻ ↩ ↪) আগেই monochrome
             // টেক্সট, আর 🎭 📋 💬 📥 ⚙️-এর জায়গায় vector
             // drawable — tint textColor() (ধূসর)।
+            // v2.5.17 — বাম কোণে মেনু বাটন (Gboard-এর মতো গ্রিড
+            // আইকন): ক্লিক করলে ফিচার প্যানেল খোলে। এটা সবসময়
+            // থাকে, ড্র্যাগ করা যায় না, টুলবার অর্ডারে ঢোকে না।
+            val menuButton = makeToolbarIconButton(R.drawable.ic_grid) { toggleToolbarPanel() }
+            toolbar.addView(
+                menuButton,
+                LinearLayout.LayoutParams(0, dp(32), 1f)
+            )
             for (item in toolbarOrder) {
-                val type = when (item) {
-                    "grammar" -> SpecialKey.GRAMMAR
-                    "tone" -> SpecialKey.TONE
-                    // v2.5 — Ask AI (Gemini, short Q&A) and Rewrite.
-                    "askai" -> SpecialKey.ASKAI
-                    "rewrite" -> SpecialKey.REWRITE
-                    "clipboard" -> SpecialKey.CLIPBOARD
-                    "phrases" -> SpecialKey.PHRASES
-                    "paste" -> SpecialKey.PASTE
-                    "undo" -> SpecialKey.UNDO
-                    "redo" -> SpecialKey.REDO
-                    "settings" -> SpecialKey.SETTINGS
-                    else -> continue
-                }
-                val iconRes = when (item) {
-                    "tone" -> R.drawable.ic_tone
-                    "clipboard" -> R.drawable.ic_clipboard
-                    "phrases" -> R.drawable.ic_chat
-                    "paste" -> R.drawable.ic_paste
-                    "settings" -> R.drawable.ic_settings
-                    else -> null
-                }
-                val label = when (item) {
-                    "grammar" -> "✎"
-                    "askai" -> "✦"
-                    "rewrite" -> "↻"
-                    "undo" -> "↩"
-                    "redo" -> "↪"
-                    else -> null
-                }
+                val type = toolbarItemType(item) ?: continue
+                val iconRes = toolbarItemIconRes(item)
+                val label = toolbarItemGlyph(item)
                 val view = if (iconRes != null) {
                     makeToolbarIconButton(iconRes) { onSpecialKey(type) }
                 } else {
                     makeToolbarButton(label ?: "") { onSpecialKey(type) }
+                }
+                // v2.5.17 — টুলবার আইকন long-press করে ধরে প্যানেলের
+                // দিকে টানলে সেটা টুলবার থেকে সরে (লুকানো) যাবে।
+                view.setOnLongClickListener {
+                    startToolbarDrag(view, item)
+                    true
                 }
                 toolbar.addView(
                     view,
@@ -391,6 +389,8 @@ class NexaKeyboardService : InputMethodService() {
                 micButton,
                 LinearLayout.LayoutParams(0, dp(32), 1f)
             )
+            toolbarView = toolbar
+            toolbar.setOnDragListener { _, event -> onToolbarDrag(event) }
 
             val strip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -436,6 +436,11 @@ class NexaKeyboardService : InputMethodService() {
                 )
             }
             root.addView(strip)
+            // v2.5.17 — ফিচার প্যানেল: স্ট্রিপ আর টুলবারের মাঝে
+            // থাকে, শুরুতে লুকানো (GONE)।
+            val panel = buildToolbarPanel()
+            toolbarPanelView = panel
+            root.addView(panel)
             // v2.5.14 — সাজেশন বার উপরে, টুলবার তার নিচে।
             root.addView(toolbar)
         }
@@ -450,6 +455,8 @@ class NexaKeyboardService : InputMethodService() {
         // v2.5.14 — rebuild-এর পরেও স্ট্রিপের visibility ঠিক থাকুক
         // (refreshKeyboard-এ onStartInputView চলে না)।
         updateSuggestions()
+        // v2.5.17 — নিচের ন্যাভিগেশন বার কীবোর্ডের রঙে (Gboard-এর মতো)।
+        applyWindowColors()
         return root
     }
 
@@ -494,7 +501,8 @@ class NexaKeyboardService : InputMethodService() {
     /**
      * One FLAT Gboard-style key: a vertical mini-layout with a tiny
      * secondary symbol (9sp, muted grey) at the top-right corner and
-     * the big main letter (22sp) centred below — exactly the look
+     * the big main letter (22sp) centred in the key (overlapping, like
+     * Gboard) — exactly the look
      * Murad showed in the Gboard screenshots. The key itself has a
      * TRANSPARENT background (no box at all); only the spacebar and
      * Enter key get a pill background via [bg].
@@ -519,39 +527,45 @@ class NexaKeyboardService : InputMethodService() {
         // v2.5.16 — iconRes থাকলে লেখার বদলে ধূসর vector
         // আইকন দেখায় (🌐/😀-এর জায়গায়); rowHeightDp দিয়ে
         // সারির উচ্চতা বদলানো যায় (বাংলা কি ছোট করতে)।
+        // v2.5.17 — iconSizeDp: Shift/Enter-এর তীর বড় (২৮dp)।
         iconRes: Int? = null,
-        rowHeightDp: Int = keyHeightDp
+        rowHeightDp: Int = keyHeightDp,
+        iconSizeDp: Int = 24
     ): View {
-        // v2.5.16 — ছোট সারিতে (বাংলা) ভেতরের ব্যবধান আর
-        // ছোট চিহ্নও একই অনুপাতে ছোট হয়, নাহলে লেখা আঁটে না।
-        val hScale = rowHeightDp.toFloat() / keyHeightDp
-        val key = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+        // v2.5.17 — Gboard-এর মতো overlap লেআউট: ছোট বিকল্প চিহ্ন
+        // (৯sp, আগের সাইজই) কি-র উপরের ডান কোণে, আর মূল অক্ষর
+        // (পূর্ণ সাইজ) কি-র মাঝখানে — একটার উপরে আরেকটা বসে,
+        // তাই ছোট কি-তেও (বাংলা ০.৮/০.৬ স্কেল) লেখা আঁটে।
+        // প্যাডিং/মার্জিন/আইকনের সাইজও আর ছোট করা হয় না।
+        val key = FrameLayout(this).apply {
             if (bg != null) background = bg else setBackgroundColor(Color.TRANSPARENT)
             layoutParams = LinearLayout.LayoutParams(0, dp(rowHeightDp), weight).apply {
-                setMargins(dp(2), (dp(3) * hScale).toInt().coerceAtLeast(1), dp(2), (dp(3) * hScale).toInt().coerceAtLeast(1))
+                setMargins(dp(2), dp(3), dp(2), dp(3))
             }
             isClickable = true
             isFocusable = false
         }
-        val altView = TextView(this).apply {
-            text = alt ?: ""
-            textSize = 9f * hScale
-            setTextColor(altTextColor())
-            gravity = Gravity.END
-            setPadding(0, 0, dp(4), 0)
+        if (alt != null) {
+            val altView = TextView(this).apply {
+                text = alt
+                textSize = 9f
+                setTextColor(altTextColor())
+                gravity = Gravity.END
+                setPadding(0, 0, dp(4), 0)
+            }
+            key.addView(
+                altView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                ).apply { gravity = Gravity.TOP or Gravity.END }
+            )
         }
         val mainView: View = if (iconRes != null) {
             ImageView(this).apply {
                 setImageResource(iconRes)
                 setColorFilter(textColorOverride ?: textColor())
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
-                layoutParams = LinearLayout.LayoutParams(
-                    (dp(24) * hScale).toInt(), (dp(24) * hScale).toInt()
-                ).apply {
-                    gravity = Gravity.CENTER
-                }
             }
         } else {
             TextView(this).apply {
@@ -563,18 +577,17 @@ class NexaKeyboardService : InputMethodService() {
             }
         }
         key.addView(
-            altView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (dp(11) * hScale).toInt().coerceAtLeast(7)
-            )
-        )
-        key.addView(
             mainView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            if (iconRes != null) {
+                FrameLayout.LayoutParams(dp(iconSizeDp), dp(iconSizeDp)).apply {
+                    gravity = Gravity.CENTER
+                }
+            } else {
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                ).apply { gravity = Gravity.CENTER }
+            }
         )
         if (holdRepeat != null) {
             key.setOnTouchListener { _, event ->
@@ -635,8 +648,10 @@ class NexaKeyboardService : InputMethodService() {
         // v2.5 — letter rows use the default size (22f), which now
         // follows the Settings font-size choice (Small 20 / Medium 22
         // / Large 24). Number/symbol rows pass their own size.
-        // v2.5.16 — ছোট কি-তে লেখাও একই অনুপাতে ছোট হয়।
-        val rowTextSize = (if (textSizeSp == 22f) keyFontSizeSp else textSizeSp) * heightScale
+        // v2.5.17 — লেখার সাইজ ছোট করা যাবে না (v2.5.16-এ এটাই
+        // ভুল ছিল — বাংলায় অক্ষর ছোট দেখাত)। কি ছোট হলেও
+        // অক্ষর ইংরেজির সমান বড় থাকবে, Gboard-এর মতো।
+        val rowTextSize = if (textSizeSp == 22f) keyFontSizeSp else textSizeSp
         val rowKeyHeight = (keyHeightDp * heightScale).toInt()
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -670,19 +685,18 @@ class NexaKeyboardService : InputMethodService() {
                     val letterBg = if (keyColour == "white") letterKeyBg() else null
                     row.addView(
                         makeKeyView(
-                            label, alt, 1f, rowTextSize, { onCharKey(def) }, longPress,
+                            label, alt, k.weight, rowTextSize, { onCharKey(def) }, longPress,
                             bg = letterBg, textColorOverride = keyTextColor(),
                             rowHeightDp = rowKeyHeight
                         )
                     )
                 }
                 is UiKey.Special -> {
-                    // v2.5.16 — ছোট সারিতে (বাংলা) ফাংশন কি-র
-                    // লেখাও একই অনুপাতে ছোট হয়।
-                    val size = (when (k.type) {
+                    // v2.5.17 — ফাংশন কি-র লেখাও ছোট করা যাবে না।
+                    val size = when (k.type) {
                         SpecialKey.SPACE -> 13f
                         else -> 17f
-                    }) * heightScale
+                    }
                     // Spacebar and Enter are pills (Gboard); the other
                     // function keys are flat, like the letter keys.
                     val pillBg: GradientDrawable? = when (k.type) {
@@ -696,6 +710,15 @@ class NexaKeyboardService : InputMethodService() {
                             cornerRadius = dp(24).toFloat()
                             setColor(enterBg())
                         }
+                        // v2.5.17 — Shift চালু থাকলে কি-টা ভরা দেখায়
+                        // (আইকন একই থাকে, Gboard-এর মতো)।
+                        SpecialKey.SHIFT -> if (shift) {
+                            GradientDrawable().apply {
+                                shape = GradientDrawable.RECTANGLE
+                                cornerRadius = dp(24).toFloat()
+                                setColor(specialBg())
+                            }
+                        } else null
                         else -> null
                     }
                     val textOverride =
@@ -707,11 +730,16 @@ class NexaKeyboardService : InputMethodService() {
                             null
                         }
                     // v2.5.16 — 🌐/😀 emoji নয়, ধূসর vector আইকন।
+                    // v2.5.17 — Shift আর Enter-ও বড় তীর আইকনে।
                     val iconRes = when (k.type) {
                         SpecialKey.LANG -> R.drawable.ic_globe
                         SpecialKey.EMOJI -> R.drawable.ic_smiley
+                        SpecialKey.SHIFT -> R.drawable.ic_shift
+                        SpecialKey.ENTER -> R.drawable.ic_enter
                         else -> null
                     }
+                    // v2.5.17 — Shift/Enter-এর তীর বড় করে (২৮dp)।
+                    val iconSizeDp = if (k.type == SpecialKey.SHIFT || k.type == SpecialKey.ENTER) 28 else 24
                     // v2.5.16 — LANG কি হোল্ড করলে ইনপুট মেথড
                     // পিকার খোলে (অন্য কীবোর্ড বেছে নেওয়া যায়)।
                     val longPress: (() -> Unit)? =
@@ -725,7 +753,7 @@ class NexaKeyboardService : InputMethodService() {
                             k.label, null, k.weight, size,
                             { onSpecialKey(k.type) }, longPress,
                             pillBg, textOverride, holdRepeat,
-                            iconRes, rowKeyHeight
+                            iconRes, rowKeyHeight, iconSizeDp
                         )
                     )
                 }
@@ -750,25 +778,288 @@ class NexaKeyboardService : InputMethodService() {
         imm?.showInputMethodPicker()
     }
 
+    // ---------- v2.5.17 — টুলবার মেনু প্যানেল + ড্র্যাগ-ড্রপ ----------
+
+    /** প্যানেলে দেখানোর জন্য প্রতিটি টুলবার ফিচারের বাংলা নাম। */
+    private val toolbarItemLabels = mapOf(
+        "grammar" to "ব্যাকরণ",
+        "tone" to "টোন",
+        "askai" to "AI জিজ্ঞেস",
+        "rewrite" to "আবার লেখা",
+        "clipboard" to "ক্লিপবোর্ড",
+        "phrases" to "ফ্রেজ",
+        "paste" to "পেস্ট",
+        "undo" to "আনডু",
+        "redo" to "রিডু",
+        "settings" to "সেটিংস"
+    )
+
+    private fun toolbarItemType(item: String): SpecialKey? = when (item) {
+        "grammar" -> SpecialKey.GRAMMAR
+        "tone" -> SpecialKey.TONE
+        "askai" -> SpecialKey.ASKAI
+        "rewrite" -> SpecialKey.REWRITE
+        "clipboard" -> SpecialKey.CLIPBOARD
+        "phrases" -> SpecialKey.PHRASES
+        "paste" -> SpecialKey.PASTE
+        "undo" -> SpecialKey.UNDO
+        "redo" -> SpecialKey.REDO
+        "settings" -> SpecialKey.SETTINGS
+        else -> null
+    }
+
+    private fun toolbarItemIconRes(item: String): Int? = when (item) {
+        "tone" -> R.drawable.ic_tone
+        "clipboard" -> R.drawable.ic_clipboard
+        "phrases" -> R.drawable.ic_chat
+        "paste" -> R.drawable.ic_paste
+        "settings" -> R.drawable.ic_settings
+        else -> null
+    }
+
+    private fun toolbarItemGlyph(item: String): String? = when (item) {
+        "grammar" -> "✎"
+        "askai" -> "✦"
+        "rewrite" -> "↻"
+        "undo" -> "↩"
+        "redo" -> "↪"
+        else -> null
+    }
+
+    /** টুলবার আইটেমের আইকন ভিউ (vector বা monochrome গ্লিফ)। */
+    private fun toolbarItemIconView(item: String): View {
+        val iconRes = toolbarItemIconRes(item)
+        return if (iconRes != null) {
+            ImageView(this).apply {
+                setImageResource(iconRes)
+                setColorFilter(textColor())
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+            }
+        } else {
+            TextView(this).apply {
+                text = toolbarItemGlyph(item) ?: ""
+                textSize = 18f
+                setTextColor(textColor())
+                gravity = Gravity.CENTER
+            }
+        }
+    }
+
+    /** ফিচার প্যানেল: উপরে টুলবারে থাকা আইটেম, নিচে লুকানো আইটেম।
+     *  কার্ডে ট্যাপ করলে ফিচারটা চলে; long-press করে ড্র্যাগ করলে
+     *  টুলবারে তোলা যায়। */
+    private fun buildToolbarPanel(): LinearLayout {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bgColor())
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            visibility = View.GONE
+        }
+        val visible = toolbarOrder
+        val hidden = SettingsStore.TOOLBAR_ITEMS.filter { it !in visible }
+        panel.addView(sectionHeader("টুলবারে আছে"))
+        panel.addView(featureGrid(visible))
+        if (hidden.isNotEmpty()) {
+            panel.addView(sectionHeader("আরও ফিচার"))
+            panel.addView(featureGrid(hidden))
+        }
+        panel.setOnDragListener { _, event -> onPanelDrag(event) }
+        return panel
+    }
+
+    private fun sectionHeader(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 13f
+        setTextColor(altTextColor())
+        setPadding(dp(8), dp(6), dp(8), dp(2))
+    }
+
+    /** ৪ কলামের কার্ড-গ্রিড (সারি করে LinearLayout দিয়ে)। */
+    private fun featureGrid(items: List<String>): LinearLayout {
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        for (chunk in items.chunked(4)) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            for (item in chunk) {
+                row.addView(
+                    featureCard(item),
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(dp(3), dp(3), dp(3), dp(3))
+                    }
+                )
+            }
+            // শেষ সারি ৪-এর কম হলে ফাঁকা জায়গা পূরণ (কার্ড সমান থাকে)।
+            repeat(4 - chunk.size) {
+                row.addView(
+                    View(this),
+                    LinearLayout.LayoutParams(0, 0, 1f)
+                )
+            }
+            grid.addView(row)
+        }
+        return grid
+    }
+
+    private fun featureCard(item: String): LinearLayout {
+        val type = toolbarItemType(item)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(10), dp(4), dp(10))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(10).toFloat()
+                setColor(specialBg())
+            }
+        }
+        card.addView(toolbarItemIconView(item))
+        card.addView(TextView(this).apply {
+            text = toolbarItemLabels[item] ?: item
+            textSize = 12f
+            setTextColor(textColor())
+            gravity = Gravity.CENTER
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(4), 0, 0)
+        })
+        card.setOnClickListener {
+            closeToolbarPanel()
+            if (type != null) onSpecialKey(type)
+        }
+        card.setOnLongClickListener {
+            startToolbarDrag(card, item)
+            true
+        }
+        return card
+    }
+
+    private fun toggleToolbarPanel() {
+        val panel = toolbarPanelView ?: return
+        panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    }
+
+    private fun closeToolbarPanel() {
+        toolbarPanelView?.visibility = View.GONE
+    }
+
+    /** টুলবার আইটেমের ড্র্যাগ শুরু (long-press থেকে)। */
+    private fun startToolbarDrag(view: View, itemKey: String): Boolean {
+        val data = ClipData.newPlainText("toolbar-item", itemKey)
+        return view.startDragAndDrop(data, View.DragShadowBuilder(view), null, 0)
+    }
+
+    /** টুলবারের উপরে ড্রপ: প্যানেল থেকে টানা আইটেম বারে যোগ হয়
+     *  (ছাড়ার জায়গা অনুযায়ী ক্রমে), আর বারের আইটেম টেনে
+     *  এনে ছাড়লে সেটা ওই জায়গায় সরে যায়। */
+    private fun onToolbarDrag(event: android.view.DragEvent): Boolean {
+        val toolbar = toolbarView ?: return false
+        when (event.action) {
+            android.view.DragEvent.ACTION_DRAG_STARTED -> {
+                if (event.clipDescription?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true) {
+                    toolbar.setBackgroundColor(specialBg())
+                    return true
+                }
+                return false
+            }
+            android.view.DragEvent.ACTION_DRAG_ENTERED -> {
+                toolbar.setBackgroundColor(specialBg())
+                return true
+            }
+            android.view.DragEvent.ACTION_DRAG_EXITED -> {
+                toolbar.setBackgroundColor(bgColor())
+                return true
+            }
+            android.view.DragEvent.ACTION_DROP -> {
+                toolbar.setBackgroundColor(bgColor())
+                val itemKey = event.clipData?.getItemAt(0)?.text?.toString() ?: return true
+                if (itemKey !in SettingsStore.TOOLBAR_ITEMS) return true
+                // ছাড়ার x থেকে বারের কোন জায়গায় বসবে বের করো:
+                // children = [মেনু][আইটেম…][মাইক]; মেনু আর মাইক বাদ।
+                var insertAt = toolbarOrder.size
+                for (i in 1 until toolbar.childCount - 1) {
+                    val child = toolbar.getChildAt(i)
+                    if (event.x < child.x + child.width / 2f) {
+                        insertAt = i - 1
+                        break
+                    }
+                }
+                val newOrder = toolbarOrder.toMutableList()
+                newOrder.remove(itemKey)
+                newOrder.add(insertAt.coerceIn(0, newOrder.size), itemKey)
+                toolbarOrder = newOrder
+                SettingsStore.saveToolbarOrder(this, newOrder)
+                closeToolbarPanel()
+                refreshKeyboard()
+                return true
+            }
+            android.view.DragEvent.ACTION_DRAG_ENDED -> {
+                toolbar.setBackgroundColor(bgColor())
+                return true
+            }
+            else -> return false
+        }
+    }
+
+    /** প্যানেলের উপরে ড্রপ: টুলবারের আইটেম টেনে এনে ছাড়লে
+     *  সেটা টুলবার থেকে সরে (লুকানো) যায়। */
+    private fun onPanelDrag(event: android.view.DragEvent): Boolean {
+        when (event.action) {
+            android.view.DragEvent.ACTION_DRAG_STARTED -> {
+                return event.clipDescription?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true
+            }
+            android.view.DragEvent.ACTION_DROP -> {
+                val itemKey = event.clipData?.getItemAt(0)?.text?.toString() ?: return true
+                if (itemKey in toolbarOrder) {
+                    val newOrder = toolbarOrder.toMutableList()
+                    newOrder.remove(itemKey)
+                    toolbarOrder = newOrder
+                    SettingsStore.saveToolbarOrder(this, newOrder)
+                    closeToolbarPanel()
+                    refreshKeyboard()
+                }
+                return true
+            }
+            else -> return false
+        }
+    }
+
+    // ---------- v2.5.17 — নিচের ন্যাভিগেশন বার কীবোর্ডের রঙে ----------
+
+    /** IME উইন্ডোর ন্যাভিগেশন বার (⌄ চিহ্নের জায়গা) কীবোর্ডের
+     *  ব্যাকগ্রাউন্ডের রঙে মেলানো — Gboard-এর মতো। নাহলে সেটা
+     *  কালো থেকে যায়, ডার্ক ধূসর কীবোর্ডের নিচে আলাদা দেখায়।
+     *  থিম বদলালে buildView() আবার চললে এটাও আবার সেট হয়।
+     *  (InputMethodService.getWindow() একটি Dialog দেয়, তাই
+     *  আসল Window পেতে window.window পথে যেতে হয়।) */
+    private fun applyWindowColors() {
+        val w = window?.window ?: return
+        w.navigationBarColor = bgColor()
+        // লাইট থিমে ন্যাভ বারের আইকন/⌄ যাতে দেখা যায়।
+        WindowInsetsControllerCompat(w, w.decorView).isAppearanceLightNavigationBars = !darkTheme
+    }
+
     private fun addLetterRows(root: LinearLayout) {
         val isBangla = mode == Mode.BANGLA
         if (isBangla) {
             // v2.3 — Gboard direct Bengali layout: the alphabet in
             // order, exactly like Murad's Gboard screenshot. (v2.5.15 —
             // Bijoy layout deleted; this is the only Bangla layout.)
-            // v2.5.16 — বাংলায় অক্ষরের সারি বেশি (নম্বর সারিসহ
-            // ৬ সারি; ইংরেজিতে ৪ সারি) বলে একই কি-উচ্চতায়
-            // বাংলা কীবোর্ড অনেক লম্বা হয়ে যেত। তাই বাংলায়
-            // কি-র উচ্চতা আনুপাতিকভাবে ছোট করা হয়, যাতে মোট
-            // উচ্চতা ইংরেজির সমান হয়। নিচের shared bottom row
-            // আর উপরের টুলবার/সাজেশন স্ট্রিপ দুই ভাষায় একই,
-            // তাই শুধু অক্ষর-সারির ব্লকটা মেলালেই হয়।
+            // v2.5.17 — Gboard-এর মতো বাংলা মূল লেয়ারে নম্বরের
+            // সারি নেই: ৫ সারি অক্ষর (row1-4 + row5)। নম্বর
+            // পাওয়া যাবে ?১২৩ সিম্বল লেয়ারে আর কি-র উপরের
+            // ছোট বিকল্প চিহ্ন long-press করে। showNumberRow
+            // এখন শুধু ইংরেজি লেআউটে প্রযোজ্য। বাংলায় ৫ সারি,
+            // ইংরেজিতে নম্বর সারিসহ ৪ / ছাড়া ৩ — তাই কি-র
+            // উচ্চতা ৪/৫ (০.৮) বা ৩/৫ (০.৬) স্কেল হয়, যাতে
+            // মোট উচ্চতা ইংরেজির সমান হয়। লেখার সাইজ কিন্তু
+            // স্কেল হয় না (v2.5.17-এর addRow/makeKeyView)।
             val englishRows = if (showNumberRow) 4 else 3
-            val banglaRows = if (showNumberRow) 6 else 5
+            val banglaRows = 5
             val banglaScale = englishRows.toFloat() / banglaRows
-            if (showNumberRow) {
-                addRow(root, GboardBanglaLayout.numberRow.map { UiKey.Char(it) }, 18f, banglaScale)
-            }
             if (shift) {
                 // Shift layer: vowel signs, hasanta/conjuncts, numerals.
                 addRow(root, GboardBanglaLayout.shiftRow1.map { UiKey.Char(it) }, 22f, banglaScale)
@@ -830,25 +1121,171 @@ class NexaKeyboardService : InputMethodService() {
                 UiKey.Special(SpecialKey.EMOJI, "", 1.1f),
                 UiKey.Special(SpecialKey.SPACE, spaceLabel(), 3f),
                 UiKey.Special(SpecialKey.DOT, if (isBangla) "।" else ".", 1f),
-                UiKey.Special(SpecialKey.ENTER, "⏎", 1.2f)
+                UiKey.Special(SpecialKey.ENTER, "⏎", 1.5f)
             )
         )
     }
 
+    /** v2.5.17 — নম্বর মোড Gboard-এর মতো: পেজ ০ = নম্বর প্যাড
+     *  (মাঝে ৩×৩ বড় নম্বর, বামে + − *, ডানে % ⏎ ⌫, নিচে
+     *  / ABC , !?# ০ = . Enter), পেজ ১ = বাকি চিহ্ন।
+     *  ভাষা অনুযায়ী নম্বর: বাংলায় ১২৩, ইংরেজিতে 123। */
     private fun addSymbolRows(root: LinearLayout) {
-        addRow(root, SymbolsLayout.row1.map { UiKey.Char(it) })
-        addRow(root, SymbolsLayout.row2.map { UiKey.Char(it) })
-        addRow(root, SymbolsLayout.row3.map { UiKey.Char(it) })
-        addRow(root, SymbolsLayout.row4.map { UiKey.Char(it) })
-        addRow(
-            root,
-            listOf(
-                UiKey.Special(SpecialKey.ABC, "ABC", 1.5f),
-                UiKey.Special(SpecialKey.LANG, if (lastLangMode == Mode.BANGLA) "EN" else "বাং", 1.2f),
-                UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
-                UiKey.Special(SpecialKey.ENTER, "⏎", 1.2f)
+        val isBangla = lastLangMode == Mode.BANGLA
+        if (symbolsPage == 1) {
+            // চিহ্নের পেজ: বাকি চিহ্নগুলো, আগের সারিগুলোই।
+            addRow(root, SymbolsLayout.row1.map { UiKey.Char(it) })
+            addRow(root, SymbolsLayout.row2.map { UiKey.Char(it) })
+            addRow(root, SymbolsLayout.row3.map { UiKey.Char(it) })
+            addRow(root, SymbolsLayout.row4.map { UiKey.Char(it) })
+            addRow(
+                root,
+                listOf(
+                    UiKey.Special(SpecialKey.ABC, "ABC", 1.5f),
+                    UiKey.Special(SpecialKey.SYMBOLS_PAGE, if (isBangla) "১২৩" else "123", 1.2f),
+                    UiKey.Special(SpecialKey.LANG, if (isBangla) "EN" else "বাং", 1.2f),
+                    UiKey.Special(SpecialKey.SPACE, spaceLabel(), 3f),
+                    UiKey.Special(SpecialKey.ENTER, "⏎", 1.5f)
+                )
             )
+            return
+        }
+        // নম্বর প্যাড।
+        val d = if (isBangla) {
+            listOf("১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯", "০")
+        } else {
+            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+        }
+        // উপরের ব্লক: বাম কলাম (+ − *), মাঝে ৩×৩ নম্বর,
+        // ডান কলাম (% ⏎ ⌫)।
+        val pad = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val leftCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        for (op in listOf("+", "-", "*")) {
+            leftCol.addView(makePadKey(op, 20f, onClick = { onCharKey(KeyDef(op, op)) }))
+        }
+        pad.addView(
+            leftCol,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f)
         )
+        val midCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        for (r in 0 until 3) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            for (c in 0 until 3) {
+                val ch = d[r * 3 + c]
+                row.addView(
+                    makeKeyView(ch, null, 1f, keyFontSizeSp, { onCharKey(KeyDef(ch, ch)) })
+                )
+            }
+            midCol.addView(
+                row,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        pad.addView(
+            midCol,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 3.6f)
+        )
+        val rightCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        rightCol.addView(makePadKey("%", 20f, onClick = { onCharKey(KeyDef("%", "%")) }))
+        rightCol.addView(
+            makePadKey("", 20f, iconRes = R.drawable.ic_enter, iconSizeDp = 28,
+                onClick = { onSpecialKey(SpecialKey.ENTER) })
+        )
+        rightCol.addView(
+            makePadKey("⌫", 20f, holdRepeat = { onSpecialKey(SpecialKey.DELETE) },
+                onClick = { onSpecialKey(SpecialKey.DELETE) })
+        )
+        pad.addView(
+            rightCol,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f)
+        )
+        root.addView(pad)
+        // নিচের সারি: বামে / (বাম কলামের প্রস্থ), মাঝে ABC , !?# ০ = .
+        // (০ ঠিক মাঝখানে — বাম-ডানের ওজন সমান), ডানে Enter (ডান
+        // কলামের প্রস্থ, ধূসর pill)।
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        bottom.addView(
+            makeKeyView("/", null, 1f, 20f, { onCharKey(KeyDef("/", "/")) }),
+            LinearLayout.LayoutParams(0, dp(keyHeightDp), 0.8f).apply {
+                setMargins(dp(2), dp(3), dp(2), dp(3))
+            }
+        )
+        val midBottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val midBottomKeys: List<Triple<String, Float, () -> Unit>> = listOf(
+            Triple("ABC", 1.0f, { onSpecialKey(SpecialKey.ABC) }),
+            Triple(",", 0.6f, { onCharKey(KeyDef(",", ",")) }),
+            Triple("!?#", 0.9f, { onSpecialKey(SpecialKey.SYMBOLS_PAGE) }),
+            Triple(d[9], 1.0f, { onCharKey(KeyDef(d[9], d[9])) }),
+            Triple("=", 1.2f, { onCharKey(KeyDef("=", "=")) }),
+            Triple(".", 1.3f, { onCharKey(KeyDef(".", ".")) })
+        )
+        for ((label, w, action) in midBottomKeys) {
+            midBottom.addView(
+                makeKeyView(label, null, 1f, 20f, action),
+                LinearLayout.LayoutParams(0, dp(keyHeightDp), w).apply {
+                    setMargins(dp(2), dp(3), dp(2), dp(3))
+                }
+            )
+        }
+        bottom.addView(
+            midBottom,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 3.6f)
+        )
+        val enterPill = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(24).toFloat()
+            setColor(enterBg())
+        }
+        bottom.addView(
+            makeKeyView("⏎", null, 1f, 20f, { onSpecialKey(SpecialKey.ENTER) },
+                null, enterPill, enterTextColor(), null, R.drawable.ic_enter, keyHeightDp, 28),
+            LinearLayout.LayoutParams(0, dp(keyHeightDp), 1.3f).apply {
+                setMargins(dp(2), dp(3), dp(2), dp(3))
+            }
+        )
+        root.addView(bottom)
+    }
+
+    /** নম্বর প্যাডের সরু কলামের কি: উল্লম্ব কলামে বসে, তাই
+     *  প্রস্থ MATCH_PARENT, উচ্চতা কি-র উচ্চতাই। */
+    private fun makePadKey(
+        label: String,
+        textSizeSp: Float,
+        onLongClick: (() -> Unit)? = null,
+        bg: GradientDrawable? = null,
+        textColorOverride: Int? = null,
+        holdRepeat: (() -> Unit)? = null,
+        iconRes: Int? = null,
+        iconSizeDp: Int = 24,
+        onClick: () -> Unit
+    ): View {
+        val v = makeKeyView(
+            label, null, 1f, textSizeSp, onClick, onLongClick,
+            bg, textColorOverride, holdRepeat, iconRes, keyHeightDp, iconSizeDp
+        )
+        v.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(keyHeightDp)
+        ).apply {
+            setMargins(dp(2), dp(3), dp(2), dp(3))
+        }
+        return v
     }
 
     private fun addEmojiRows(root: LinearLayout) {
@@ -861,7 +1298,7 @@ class NexaKeyboardService : InputMethodService() {
                 UiKey.Special(SpecialKey.ABC, "ABC", 1.5f),
                 UiKey.Special(SpecialKey.LANG, if (lastLangMode == Mode.BANGLA) "EN" else "বাং", 1.2f),
                 UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
-                UiKey.Special(SpecialKey.ENTER, "⏎", 1.2f)
+                UiKey.Special(SpecialKey.ENTER, "⏎", 1.5f)
             )
         )
     }
@@ -897,7 +1334,7 @@ class NexaKeyboardService : InputMethodService() {
             listOf(
                 UiKey.Special(SpecialKey.ABC, "ABC", 1.5f),
                 UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
-                UiKey.Special(SpecialKey.ENTER, "⏎", 1.2f)
+                UiKey.Special(SpecialKey.ENTER, "⏎", 1.5f)
             )
         )
     }
@@ -917,7 +1354,7 @@ class NexaKeyboardService : InputMethodService() {
             listOf(
                 UiKey.Special(SpecialKey.ABC, "ABC", 1.5f),
                 UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
-                UiKey.Special(SpecialKey.ENTER, "⏎", 1.2f)
+                UiKey.Special(SpecialKey.ENTER, "⏎", 1.5f)
             )
         )
     }
@@ -1023,6 +1460,7 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun onCharKey(def: KeyDef) {
+        closeToolbarPanel()
         val ic = currentInputConnection ?: return
         pushUndoSnapshot()
         val out = if (shift) def.shiftOutput ?: def.output else def.output
@@ -1044,6 +1482,7 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun onSpecialKey(type: SpecialKey) {
+        closeToolbarPanel()
         val ic = currentInputConnection
         when (type) {
             SpecialKey.SHIFT -> {
@@ -1082,7 +1521,13 @@ class NexaKeyboardService : InputMethodService() {
             SpecialKey.SYMBOLS -> {
                 flushPending()
                 mode = Mode.SYMBOLS
+                symbolsPage = 0
                 shift = false
+                refreshKeyboard()
+            }
+            SpecialKey.SYMBOLS_PAGE -> {
+                // নম্বর প্যাড ↔ চিহ্নের পেজ।
+                symbolsPage = 1 - symbolsPage
                 refreshKeyboard()
             }
             SpecialKey.ABC -> {
@@ -1267,6 +1712,22 @@ class NexaKeyboardService : InputMethodService() {
             toast("এই ফোনে ভয়েস টাইপিং পাওয়া যাচ্ছে না")
             return
         }
+        // v2.5.17 — শোনার ভাষা আর কীবোর্ডের লেআউট থেকে ঠিক
+        // হয় না: recognizer নিজেই বলা ভাষা চিনবে (বাংলা/ইংরেজি)।
+        // Android 13+ (API 33)-এর ভাষা-চেনা extra — Google-এর
+        // recognizer এটা মানে (Gboard-ও এভাবেই করে):
+        //   EXTRA_ENABLE_LANGUAGE_DETECTION = true +
+        //   EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES = ["bn-BD", "en-US"]
+        //   EXTRA_ENABLE_LANGUAGE_SWITCH = LANGUAGE_SWITCH_BALANCED +
+        //   EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES = ["bn-BD", "en-US"]
+        // switch-ই আসল কাজটা করে — বলা ভাষায় লেখা ওঠে, এক
+        // ভাষায় আটকে থাকে না; detection শুধু চেনা ভাষাটা
+        // onLanguageDetection-এ জানায়। সাবধান: EXTRA_SUPPORTED_LANGUAGES
+        // এ কাজের extra নয় — ওটা ACTION_GET_LANGUAGE_DETAILS-এর
+        // উত্তরে আসে, শোনার অনুরোধে দিলে recognizer উপেক্ষা করে
+        // (Android ডক দেখে যাচাই করা)। EXTRA_LANGUAGE আগের
+        // মতোই থাকে — recognizer detection না মানলে (বা মডেল
+        // না থাকলে) আগের আচরণই হবে, কিছু ভাঙবে না।
         val locale = if (mode == Mode.BANGLA || lastLangMode == Mode.BANGLA) {
             Locale.forLanguageTag("bn-BD")
         } else {
@@ -1275,6 +1736,19 @@ class NexaKeyboardService : InputMethodService() {
         voiceIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                arrayListOf("bn-BD", "en-US")
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
+                RecognizerIntent.LANGUAGE_SWITCH_BALANCED
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                arrayListOf("bn-BD", "en-US")
+            )
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             // v2.4 — partial results were handled in onPartialResults
             // but never actually requested, so the live "শুনছি…"
@@ -1412,6 +1886,13 @@ class NexaKeyboardService : InputMethodService() {
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
 
+            // v2.5.17 — onLanguageDetection ইচ্ছে করে বসানো
+            // হয়নি: এটা RecognitionListener-এর Java default
+            // মেথড (API 33+), kotlinc 1.9.24 সেটা override করতে
+            // দেয় না ("overrides nothing" — javac দেয়, kotlinc
+            // দেয় না, ছোট repro দিয়ে যাচাই করা)। callback শুধু
+            // তথ্য জানাত — শোনার ভাষা recognizer নিজেই বদলে নেয়
+            // (switch extra), তাই এটা ছাড়াই আসল কাজটা হয়।
             override fun onError(error: Int) {
                 // পুরনো recognizer-এর callback — নতুন সেশনকে ছোঁবে না।
                 if (!isCurrent()) return
@@ -1586,7 +2067,13 @@ class NexaKeyboardService : InputMethodService() {
             setVoiceStatus(null)
             return
         }
-        val isBangla = mode == Mode.BANGLA || lastLangMode == Mode.BANGLA
+        // v2.5.17 — লোকাল যতিচিহ্ন ফলব্যাকের ভাষা আর
+        // কীবোর্ডের লেআউট থেকে নেওয়া হয় না (ইংরেজি লেআউটে
+        // বাংলা বললে লেখা বাংলাতেই আসে) — প্রতিটা ভাগের লেখা
+        // দেখে ধরা হয় (isBanglaSpoken)। Gemini refine-এর
+        // প্রম্পটে কিছু বদলায়নি — সেটা আগের মতোই "keep the
+        // same language as the transcript" বলে, বাংলা লেখায়
+        // "।" আর ইংরেজিতে "." বসায়।
         // লিস্টের কপি রাখো — refine async, এর মধ্যে নতুন সেশনের
         // সেগমেন্ট জমতে পারে; সেগুলোর সাথে গুলিয়ে যাবে না।
         val segments = voiceSegments.toList()
@@ -1601,7 +2088,7 @@ class NexaKeyboardService : InputMethodService() {
         if (key.isBlank()) {
             // কী নেই — প্রতি সেগমেন্টে লোকাল যতিচিহ্ন বসিয়ে বসাও।
             pushUndoSnapshot()
-            ic.commitText("${punctuateVoiceBuffer(segments, isBangla)} ", 1)
+            ic.commitText("${punctuateVoiceBuffer(segments, isBanglaSpoken(segments.joinToString(" ")))} ", 1)
             setVoiceStatus(null)
             updateSuggestions()
             return
@@ -1616,7 +2103,7 @@ class NexaKeyboardService : InputMethodService() {
         // হয়। ছোট লেখায় আগের মতোই একবারে refine হয়।
         val chunks = splitVoiceSegments(segments)
         if (chunks.size <= 1) {
-            refineAndCommitVoice(chunks.first(), key, isBangla)
+            refineAndCommitVoice(chunks.first(), key, isBanglaSpoken(chunks.first().joinToString(" ")))
             return
         }
         val refinedParts = mutableListOf<String>()
@@ -1641,7 +2128,7 @@ class NexaKeyboardService : InputMethodService() {
                     is GeminiClient.GeminiResult.Ok -> refinedParts.add(result.text)
                     is GeminiClient.GeminiResult.Fail -> {
                         anyRefineFailed = true
-                        refinedParts.add(punctuateVoiceBuffer(chunks[index], isBangla))
+                        refinedParts.add(punctuateVoiceBuffer(chunks[index], isBanglaSpoken(chunks[index].joinToString(" "))))
                     }
                 }
                 refineNext(index + 1)
@@ -1697,6 +2184,13 @@ class NexaKeyboardService : InputMethodService() {
         if (current.isNotEmpty()) chunks.add(current)
         return chunks
     }
+
+    /** v2.5.17 — এই লেখার ভাষা বাংলা কি না: বাংলা ইউনিকোড
+     *  অক্ষর (U+0980–U+09FF) থাকলেই বাংলা, না থাকলে ইংরেজি।
+     *  লোকাল যতিচিহ্ন ফলব্যাকে ("।" না ".") শুধু এটাই ভাষা
+     *  ঠিক করে; Gemini refine নিজেই ভাষা ধরে। */
+    private fun isBanglaSpoken(text: String): Boolean =
+        text.any { it.code in 0x0980..0x09FF }
 
     /** লোকাল ফলব্যাক (Gemini কী না থাকলে, বা refine ব্যর্থ হলে):
      *  প্রতিটি জমানো সেগমেন্টে আলাদা করে যতিচিহ্ন বসিয়ে জোড়া
