@@ -1207,16 +1207,17 @@ class NexaKeyboardService : InputMethodService() {
         } else {
             listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
         }
-        // উপরের ব্লক: বাম কলাম (+ − *), মাঝে ৩×৩ নম্বর,
-        // ডান কলাম (% ⏎ ⌫)।
+        // v2.6.1 — কি-গুলো রেফারেন্স (Gboard-ধাঁচের) স্যাম্পল
+        // অনুযায়ী মুভ করা (থিম আমাদেরটাই): উপরের ব্লক: বাম কলাম
+        // (+ % /), মাঝে ৩×৩ নম্বর, ডান কলাম (× – ⌫)।
         val pad = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
         val leftCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        for (op in listOf("+", "-", "*")) {
-            leftCol.addView(makePadKey(op, 24f, rowHeightDp = padH, onClick = { onCharKey(KeyDef(op, op)) }))
+        for (op in listOf("+", "%", "/")) {
+            leftCol.addView(makePadKey(op, keyFontSizeSp, rowHeightDp = padH, onClick = { onCharKey(KeyDef(op, op)) }))
         }
         pad.addView(
             leftCol,
@@ -1250,13 +1251,13 @@ class NexaKeyboardService : InputMethodService() {
         val rightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        rightCol.addView(makePadKey("%", 24f, rowHeightDp = padH, onClick = { onCharKey(KeyDef("%", "%")) }))
+        rightCol.addView(makePadKey("×", keyFontSizeSp, rowHeightDp = padH, onClick = { onCharKey(KeyDef("×", "×")) }))
         rightCol.addView(
-            makePadKey("", 24f, iconRes = R.drawable.ic_enter, iconSizeDp = 28, rowHeightDp = padH,
-                onClick = { onSpecialKey(SpecialKey.ENTER) })
+            makePadKey("–", keyFontSizeSp, rowHeightDp = padH,
+                onClick = { onCharKey(KeyDef("-", "-")) })
         )
         rightCol.addView(
-            makePadKey("⌫", 24f, holdRepeat = { onSpecialKey(SpecialKey.DELETE) }, rowHeightDp = padH,
+            makePadKey("⌫", keyFontSizeSp, holdRepeat = { onSpecialKey(SpecialKey.DELETE) }, rowHeightDp = padH,
                 onClick = { onSpecialKey(SpecialKey.DELETE) })
         )
         pad.addView(
@@ -1264,48 +1265,38 @@ class NexaKeyboardService : InputMethodService() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f)
         )
         root.addView(pad)
-        // নিচের সারি: বামে / (বাম কলামের প্রস্থ), মাঝে ABC , !?# ০ = .
-        // (০ ঠিক মাঝখানে — বাম-ডানের ওজন সমান), ডানে Enter (ডান
-        // কলামের প্রস্থ, ধূসর pill)।
+        // v2.6.1 — নিচের সারি: একটাই পূর্ণ-চওড়া সারি (ABC , ?123 ০ = .
+        // ENTER) — আগের "/" কি-টা বাদ, "!?" এখন "?123" (অ্যাকশন একই —
+        // SYMBOLS_PAGE টগল)। ওজন মোট 5.7f (প্যাডের মোট প্রস্থের সমান):
+        // "0"-র বামে 2.25f, ডানে 2.25f — কেন্দ্র ঠিক ৫০%-এ, মাঝের নম্বর
+        // কলামের (২–৫–৮) বরাবর নিচে; "0" চওড়া 1.2f = নম্বর কি-র সমান।
+        // থিম আমাদেরটাই: ধূসর Enter pill, padH উচ্চতা, keyFontSizeSp লেবেল।
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        bottom.addView(
-            makeKeyView("/", null, 1f, 24f, { onCharKey(KeyDef("/", "/")) }),
-            LinearLayout.LayoutParams(0, dp(padH), 0.8f).apply {
-                setMargins(dp(2), dp(3), dp(2), dp(3))
-            }
+        val bottomKeys: List<Triple<String, Float, () -> Unit>> = listOf(
+            Triple("ABC", 1.0f, { onSpecialKey(SpecialKey.ABC) }),
+            Triple(",", 0.5f, { onCharKey(KeyDef(",", ",")) }),
+            Triple("?123", 0.75f, { onSpecialKey(SpecialKey.SYMBOLS_PAGE) }),
+            Triple(d[9], 1.2f, { onCharKey(KeyDef(d[9], d[9])) }),
+            Triple("=", 0.55f, { onCharKey(KeyDef("=", "=")) }),
+            Triple(".", 0.4f, { onCharKey(KeyDef(".", ".")) })
         )
-        val midBottom = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val midBottomKeys: List<Triple<String, Float, () -> Unit>> = listOf(
-            Triple("ABC", 1.4f, { onSpecialKey(SpecialKey.ABC) }),
-            Triple(",", 0.6f, { onCharKey(KeyDef(",", ",")) }),
-            Triple("!?#", 0.9f, { onSpecialKey(SpecialKey.SYMBOLS_PAGE) }),
-            Triple(d[9], 1.0f, { onCharKey(KeyDef(d[9], d[9])) }),
-            Triple("=", 1.1f, { onCharKey(KeyDef("=", "=")) }),
-            Triple(".", 1.2f, { onCharKey(KeyDef(".", ".")) })
-        )
-        for ((label, w, action) in midBottomKeys) {
-            midBottom.addView(
-                makeKeyView(label, null, 1f, 24f, action),
+        for ((label, w, action) in bottomKeys) {
+            bottom.addView(
+                makeKeyView(label, null, 1f, keyFontSizeSp, action),
                 LinearLayout.LayoutParams(0, dp(padH), w).apply {
                     setMargins(dp(2), dp(3), dp(2), dp(3))
                 }
             )
         }
-        bottom.addView(
-            midBottom,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 3.6f)
-        )
         val enterPill = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(24).toFloat()
             setColor(enterBg())
         }
         bottom.addView(
-            makeKeyView("⏎", null, 1f, 24f, { onSpecialKey(SpecialKey.ENTER) },
+            makeKeyView("⏎", null, 1f, keyFontSizeSp, { onSpecialKey(SpecialKey.ENTER) },
                 null, enterPill, enterTextColor(), null, R.drawable.ic_enter, padH, 28),
             LinearLayout.LayoutParams(0, dp(padH), 1.3f).apply {
                 setMargins(dp(2), dp(3), dp(2), dp(3))
