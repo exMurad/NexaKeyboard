@@ -61,11 +61,12 @@ object GeminiClient {
         audioBytes: ByteArray,
         apiKey: String,
         verbatim: Boolean = false,
+        professional: Boolean = false,
         callback: (GeminiResult) -> Unit
     ) {
         Thread {
             val result = try {
-                postAudio(audioBytes, apiKey, verbatim)
+                postAudio(audioBytes, apiKey, verbatim, professional)
             } catch (e: java.net.UnknownHostException) {
                 GeminiResult.Fail("No internet — check connection")
             } catch (e: java.net.SocketTimeoutException) {
@@ -128,6 +129,41 @@ object GeminiClient {
             "in Bengali script; if it is English, keep it in English. Drop filler " +
             "words like 'um', 'uh' and repeated self-corrections, and return ONLY " +
             "the refined text, with no explanation and no quotes around it.\n\n" +
+            "Transcript:\n$raw"
+        generateDetailed(prompt, apiKey, callback)
+    }
+
+    /** v2.7.4 — Professional ভয়েস: refine + প্রফেশনাল ঢঙ —
+     *  একটাই কল (refine-এর পর changeTone করলে দুটো কল হতো —
+     *  দেরি আর খরচ দুটোই বাড়ত)। ব্যাকরণ/দাঁড়ি-কমা ঠিক করে,
+     *  তারপর প্রফেশনাল/ফরমাল ঢঙে নতুন করে লেখে — অর্থ আর
+     *  ভাষা একই থাকে। */
+    fun refineVoiceTextProfessionalDetailed(
+        raw: String,
+        apiKey: String,
+        callback: (GeminiResult) -> Unit
+    ) {
+        val prompt = "You are cleaning up a voice-typing transcript. " +
+            "The transcript may contain several sentences spoken one after " +
+            "another — punctuate every sentence correctly, keeping them in " +
+            "the same order. " +
+            "Add correct punctuation: end each sentence with a full stop " +
+            "('।' for Bengali text, '.' for English text), and add commas, " +
+            "question marks and exclamation marks wherever they fit. " +
+            "IMPORTANT: if a sentence is a question (for example in Bengali " +
+            "'কেমন আছেন', 'কি খবর', 'কবে আসবে', or in English a sentence " +
+            "starting with what/where/when/why/how), end it with a question " +
+            "mark '?', NOT with a full stop '।' or '.'. Only ordinary " +
+            "statements end with '।' (Bengali) or '.' (English). Fix words " +
+            "that were misheard, using the context to choose the right word. " +
+            "Keep the meaning exactly and keep the same language as the " +
+            "transcript (use Bengali punctuation for Bengali text). If the " +
+            "transcript is Bengali written in Latin (Roman) letters, rewrite it " +
+            "in Bengali script; if it is English, keep it in English. Drop filler " +
+            "words like 'um', 'uh' and repeated self-corrections. Finally, " +
+            "rewrite the result in a professional, formal tone, keeping the " +
+            "meaning and the language exactly the same. Return ONLY the " +
+            "rewritten text, with no explanation and no quotes around it.\n\n" +
             "Transcript:\n$raw"
         generateDetailed(prompt, apiKey, callback)
     }
@@ -230,7 +266,7 @@ object GeminiClient {
      *  inlineData অডিও (WAV, base64) — একই এন্ডপয়েন্ট, একই কী,
      *  একই x-goog-api-key হেডার। উত্তর থেকে markdown/কোট
      *  পরিষ্কার করে শুধু লেখাটা ফেরত দেয়। */
-    private fun postAudio(audioBytes: ByteArray, apiKey: String, verbatim: Boolean = false): GeminiResult {
+    private fun postAudio(audioBytes: ByteArray, apiKey: String, verbatim: Boolean = false, professional: Boolean = false): GeminiResult {
         val prompt = if (verbatim) {
             "Transcribe the speech in this audio exactly as spoken, " +
                 "word for word. Do not correct grammar, do not add " +
@@ -238,6 +274,14 @@ object GeminiClient {
                 "anything. If Bengali, write in Bengali script. If " +
                 "English, write in English. Return ONLY the " +
                 "transcription, with no explanation and no quotes " +
+                "around it."
+        } else if (professional) {
+            "Transcribe the speech in this audio exactly, in the " +
+                "language spoken. If Bengali, write in Bengali script. If " +
+                "English, write in English. Add proper punctuation. Then " +
+                "rewrite the transcription in a professional, formal tone, " +
+                "keeping the meaning and the language exactly the same. Return " +
+                "ONLY the rewritten text, with no explanation and no quotes " +
                 "around it."
         } else {
             "Transcribe the speech in this audio exactly, in the " +

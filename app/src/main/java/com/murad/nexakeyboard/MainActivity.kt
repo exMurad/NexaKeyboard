@@ -185,11 +185,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // ---------- 3. Tone (v2.5.16 — only 2: Original and Refine) ----------
+        // ---------- 3. Tone (v2.5.16 — only 2; v2.7.4 — now 3: Original, Refine, Professional) ----------
         // v2.7.0 — segmented row instead of a vertical RadioGroup.
         setupSegmented(
             findViewById(R.id.segment_tone),
-            listOf("Original" to "Original", "Refine" to "Refine"),
+            listOf("Original" to "Original", "Refine" to "Refine", "Professional" to "Professional"),
             SettingsStore.tone(this)
         ) { tone ->
             SettingsStore.prefs(this).edit().putString("tone", tone).apply()

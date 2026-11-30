@@ -58,9 +58,10 @@ object SettingsStore {
         "grammar", "tone", "askai", "rewrite", "clipboard", "settings"
     )
     val DEFAULT_PHRASES = listOf("ছয়গাঁও ফার্মেসি", "ধন্যবাদ", "আসসালামু আলাইকুম")
-    // v2.5.16 — শুধু ২টা টোন: Original (কোনো বদল নয়) আর
-    // Refine (Gemini দিয়ে লেখা পরিষ্কার করা)।
-    val TONES = listOf("Original", "Refine")
+    // v2.5.16 — শুধু ২টা টোন ছিল: Original আর Refine।
+    // v2.7.4 — এখন ৩টা: Professional যোগ হলো (প্রফেশনাল/
+    // ফরমাল ঢঙে নতুন করে লেখা)।
+    val TONES = listOf("Original", "Refine", "Professional")
     val KEY_COLOURS = listOf("white", "dark")
     val KEY_SHAPES = listOf("rounded", "square")
     val KEYBOARD_HEIGHTS = listOf("short", "medium", "tall")
@@ -239,14 +240,12 @@ object SettingsStore {
     fun showNumberRow(context: Context): Boolean =
         prefs(context).getBoolean("number_row", true)
 
-    // v2.5.16 — শুধু "Original" | "Refine". v2.7.3 — ডিফল্ট
-    // "Original" (আগে "Refine" ছিল): লেখা হুবহু যেমন আছে
-    // তেমনই থাকবে, AI কিছু বদলাবে না — Refine চাইলে নিজে
-    // সিলেক্ট করতে হবে। আগের সেভ করা অচেনা টোন থাকলে
-    // "Original" ধরে নেওয়া হয়।
+    // v2.7.4 — ডিফল্ট আবার "Refine" (v2.7.3-এ "Original" করা
+    // হয়েছিল — মুরাদ বললেন ইনস্টলের পর Refine-ই থাকবে)।
+    // আগের সেভ করা অচেনা টোন থাকলে "Refine" ধরে নেওয়া হয়।
     fun tone(context: Context): String {
-        val t = prefs(context).getString("tone", "Original") ?: "Original"
-        return if (t in TONES) t else "Original"
+        val t = prefs(context).getString("tone", "Refine") ?: "Refine"
+        return if (t in TONES) t else "Refine"
     }
 
     /** The tone Gemini should actually use. */
