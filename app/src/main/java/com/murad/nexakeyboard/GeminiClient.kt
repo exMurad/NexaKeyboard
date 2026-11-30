@@ -43,6 +43,34 @@ object GeminiClient {
         generateDetailed("Say OK", apiKey, callback)
     }
 
+    /**
+     * v2.6.0 — Gemini-অডিও ট্রান্সক্রিপশন (Smart Voice Writer-এর
+     * পদ্ধতি, নিজে বানানো — ওদের কোড নয়): রেকর্ড করা অডিও
+     * (WAV bytes) generateContent-এ inlineData হিসেবে পাঠিয়ে
+     * Gemini-কেই লেখায় রূপান্তর করতে বলা হয়। Gemini নিজে বলা
+     * ভাষা শোনে — বাংলা বললে বাংলা অক্ষরে, ইংরেজি বললে
+     * ইংরেজিতে লেখে; কোনো language-switch লাগে না।
+     * মডেল আগের মতোই gemini-3.5-flash-lite — যাচাই করা, ও
+     * অডিও ইনপুট নেয়। অডিও আপলোড + প্রসেসিংয়ের জন্য
+     * timeout লম্বা (৩০/১২০ সেকেন্ড)।
+     */
+    fun transcribeAudio(audioBytes: ByteArray, apiKey: String, callback: (GeminiResult) -> Unit) {
+        Thread {
+            val result = try {
+                postAudio(audioBytes, apiKey)
+            } catch (e: java.net.UnknownHostException) {
+                GeminiResult.Fail("No internet — check connection")
+            } catch (e: java.net.SocketTimeoutException) {
+                GeminiResult.Fail("No internet — connection timed out")
+            } catch (e: java.io.IOException) {
+                GeminiResult.Fail("No internet — ${e.message ?: "network error"}")
+            } catch (e: Exception) {
+                GeminiResult.Fail("Gemini error: ${e.message ?: "unknown error"}")
+            }
+            mainHandler.post { callback(result) }
+        }.start()
+    }
+
     fun refineVoiceText(raw: String, apiKey: String, callback: (String?) -> Unit) {
         val prompt = "You are cleaning up a voice-typing transcript. " +
             "The transcript may contain several sentences spoken one after " +
@@ -180,6 +208,64 @@ object GeminiClient {
     }
 
     private fun post(prompt: String, apiKey: String): GeminiResult {
+        val body = JSONObject()
+            .put("contents", org.json.JSONArray().put(
+                JSONObject().put("parts", org.json.JSONArray().put(
+                    JSONObject().put("text", prompt)
+                ))
+            ))
+            .toString()
+        return postBody(body, apiKey, 20000, 30000)
+    }
+
+    /** v2.6.0 — অডিও ট্রান্সক্রিপশনের POST: টেক্সট প্রম্পট +
+     *  inlineData অডিও (WAV, base64) — একই এন্ডপয়েন্ট, একই কী,
+     *  একই x-goog-api-key হেডার। উত্তর থেকে markdown/কোট
+     *  পরিষ্কার করে শুধু লেখাটা ফেরত দেয়। */
+    private fun postAudio(audioBytes: ByteArray, apiKey: String): GeminiResult {
+        val prompt = "Transcribe the speech in this audio exactly, in the " +
+            "language spoken. If Bengali, write in Bengali script. If " +
+            "English, write in English. Add proper punctuation. Return " +
+            "ONLY the transcription, with no explanation and no quotes " +
+            "around it."
+        val audioBase64 = android.util.Base64.encodeToString(audioBytes, android.util.Base64.NO_WRAP)
+        val parts = org.json.JSONArray()
+            .put(JSONObject().put("text", prompt))
+            .put(JSONObject().put("inlineData", JSONObject()
+                .put("mimeType", "audio/wav")
+                .put("data", audioBase64)))
+        val body = JSONObject()
+            .put("contents", org.json.JSONArray().put(
+                JSONObject().put("parts", parts)
+            ))
+            .toString()
+        return when (val result = postBody(body, apiKey, 30000, 120000)) {
+            is GeminiResult.Ok -> GeminiResult.Ok(cleanTranscript(result.text))
+            else -> result
+        }
+    }
+
+    /** Gemini-র উত্তরে markdown ফেন্স বা ঘিরে থাকা কোট থাকলে
+     *  সরিয়ে শুধু লেখাটা নাও (refine-উত্তর পরিষ্কারের মতো)। */
+    private fun cleanTranscript(text: String): String {
+        var t = text.trim()
+        if (t.startsWith("```")) {
+            t = t.removePrefix("```")
+            val nl = t.indexOf('\n')
+            t = if (nl >= 0) t.substring(nl + 1) else t
+            if (t.endsWith("```")) t = t.removeSuffix("```")
+            t = t.trim()
+        }
+        if (t.length >= 2 && t.startsWith("\"") && t.endsWith("\"")) {
+            t = t.substring(1, t.length - 1).trim()
+        }
+        return t
+    }
+
+    /** generateContent POST-এর শেয়ার করা HTTP অংশ: পাঠানো,
+     *  কোড দেখা, ভুল হলে plain-language reason, ঠিক হলে
+     *  candidates[0] থেকে লেখা। */
+    private fun postBody(body: String, apiKey: String, connectTimeoutMs: Int, readTimeoutMs: Int): GeminiResult {
         val url = URL(URL_STRING)
         val conn = url.openConnection() as HttpURLConnection
         try {
@@ -187,16 +273,8 @@ object GeminiClient {
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("x-goog-api-key", apiKey)
             conn.doOutput = true
-            conn.connectTimeout = 20000
-            conn.readTimeout = 30000
-
-            val body = JSONObject()
-                .put("contents", org.json.JSONArray().put(
-                    JSONObject().put("parts", org.json.JSONArray().put(
-                        JSONObject().put("text", prompt)
-                    ))
-                ))
-                .toString()
+            conn.connectTimeout = connectTimeoutMs
+            conn.readTimeout = readTimeoutMs
 
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
 

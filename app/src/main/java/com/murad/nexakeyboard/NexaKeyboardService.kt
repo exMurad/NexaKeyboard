@@ -158,6 +158,15 @@ class NexaKeyboardService : InputMethodService() {
     // পরপর ৫ বার এলে তবেই থামা। সফল ফলাফল/partial এলে রিসেট।
     private var voiceRestartAttempts = 0
     private var voiceUnknownErrorStreak = 0
+    // v2.6.0 — Gemini-অডিও ভয়েস টাইপিং (Smart Voice Writer-এর
+    // পদ্ধতি, নিজে বানানো): মাইক থেকে অডিও রেকর্ড করে Gemini-কে
+    // পাঠিয়ে লেখা হয় — recognizer আর language-switch লাগে না।
+    // কী না থাকলে / Gemini ব্যর্থ হলে আগের SpeechRecognizer
+    // ফ্লো-ই চলে (ফলব্যাক)। geminiAudioSession: থামার পর
+    // আসা পুরনো transcribe-উত্তর যাতে নতুন সেশনে লেখা না বসায়।
+    private var geminiAudioRecorder: GeminiAudioRecorder? = null
+    private var voiceUseGeminiAudio = false
+    private var geminiAudioSession = 0
     // v2.5.11 — শুনে জমাও, থামলে ঠিক করে বসাও: কথা বলার সময়
     // ফিল্ডে/সাজেশন বারে কিছু ওঠে না; প্রতিটি সেগমেন্ট
     // voiceSegments-এ জমা হয়, আর চলমান সেগমেন্টের শেষ partial
@@ -1773,9 +1782,96 @@ class NexaKeyboardService : InputMethodService() {
         if (isVoiceListening) stopVoiceTyping() else startVoiceTyping()
     }
 
-    /** চূড়ান্তভাবে ভয়েস টাইপিং থামানো: restart রদ, recognizer
-     *  destroy, মিউট খোলা, স্ট্যাটাস ও মাইক আইকন স্বাভাবিক। */
+    /** v2.6.0 — ভয়েস টাইপিং থামানো (ডিসপ্যাচার): Gemini-অডিও
+     *  মোডে থাকলে অডিও-থামার ফ্লো, না থাকলে আগের recognizer ফ্লো। */
     private fun stopVoiceTyping() {
+        if (voiceUseGeminiAudio) {
+            stopGeminiAudioVoiceTyping()
+            return
+        }
+        stopRecognizerVoiceTyping()
+    }
+
+    /**
+     * v2.6.0 — Gemini-অডিও থামানো: রেকর্ড থামিয়ে WAV bytes
+     * পড়ে temp ফাইল মুছে ফেলো (অডিও ফোনে রাখা হয় না), তারপর
+     * "✍️ লিখছি…" দেখিয়ে Gemini-কে ট্রান্সক্রাইব করতে দাও।
+     * উত্তর এলে পুরো লেখা একবারে ফিল্ডে বসে (বলার সময় ফিল্ডে
+     * কিছু ওঠে না — আগের commitVoiceBuffer আচরণের মতো)।
+     * ব্যর্থ হলে পুরনো SpeechRecognizer ফ্লো শুরু হয়, যাতে
+     * আবার বললেই লেখা ওঠে।
+     */
+    private fun stopGeminiAudioVoiceTyping() {
+        val recorder = geminiAudioRecorder
+        geminiAudioRecorder = null
+        voiceUseGeminiAudio = false
+        isVoiceListening = false
+        updateMicIcon()
+        val session = geminiAudioSession
+        val wav = try {
+            recorder?.stop()
+        } catch (e: Exception) {
+            null
+        }
+        if (wav == null || !wav.exists() || wav.length() <= 44) {
+            // কিছু বলা হয়নি / রেকর্ড হয়নি — কিছুই বসবে না।
+            wav?.delete()
+            setVoiceStatus(null)
+            return
+        }
+        val audioBytes = try {
+            wav.readBytes()
+        } catch (e: Exception) {
+            null
+        }
+        wav.delete()
+        if (audioBytes == null || audioBytes.size <= 44) {
+            setVoiceStatus(null)
+            return
+        }
+        val key = SettingsStore.geminiKey(this)
+        if (key.isBlank()) {
+            // থামার মাঝে কী মুছে গেলে Gemini-অডিও চলবে না —
+            // পুরনো ফ্লো-ই চলবে।
+            toast("Gemini কী বসানো নেই — ফোনের ভয়েস টাইপিং চলবে")
+            setVoiceStatus(null)
+            startRecognizerVoiceTyping()
+            return
+        }
+        setVoiceStatus("✍️ লিখছি…")
+        GeminiClient.transcribeAudio(audioBytes, key) { result ->
+            // নতুন অডিও সেশন শুরু হয়ে গিয়ে থাকলে পুরনো
+            // উত্তর আর বসানো যাবে না।
+            if (session != geminiAudioSession) return@transcribeAudio
+            if (!isVoiceListening) setVoiceStatus(null)
+            val target = currentInputConnection
+            when (result) {
+                is GeminiClient.GeminiResult.Ok -> {
+                    val text = result.text.trim()
+                    if (text.isNotEmpty() && target != null) {
+                        pushUndoSnapshot()
+                        target.commitText("$text ", 1)
+                        updateSuggestions()
+                    }
+                }
+                is GeminiClient.GeminiResult.Fail -> {
+                    toast("Gemini-অডিও ব্যর্থ হয়েছে (${result.reason}) — ফোনের ভয়েস টাইপিং দিয়ে আবার বলুন")
+                    startRecognizerVoiceTyping()
+                }
+            }
+        }
+    }
+
+    /** v2.6.0 — ৪ মিনিটের সীমায় রেকর্ড নিজে থামলে থামার ফ্লো চালাও। */
+    private fun onGeminiAudioMaxDuration() {
+        if (!isVoiceListening || !voiceUseGeminiAudio) return
+        toast("৪ মিনিট হয়ে গেছে — লেখা হচ্ছে…")
+        stopVoiceTyping()
+    }
+
+    /** চূড়ান্তভাবে (recognizer) ভয়েস টাইপিং থামানো: restart রদ,
+     *  recognizer destroy, মিউট খোলা, স্ট্যাটাস ও মাইক আইকন স্বাভাবিক। */
+    private fun stopRecognizerVoiceTyping() {
         isVoiceListening = false
         voiceDetectedLanguage = null
         voiceRestartAttempts = 0
@@ -1840,6 +1936,13 @@ class NexaKeyboardService : InputMethodService() {
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000)
         }
 
+    /**
+     * v2.6.0 — ভয়েস টাইপিং শুরু (ডিসপ্যাচার): Gemini কী বসানো
+     * থাকলে Gemini-অডিও (রেকর্ড → Gemini-তে পাঠিয়ে লেখা —
+     * বাংলা বললে বাংলা অক্ষরে, ইংরেজি বললে ইংরেজিতে, কোনো
+     * language-switch লাগে না); কী না থাকলে বা রেকর্ড শুরু
+     * করা না গেলে আগের SpeechRecognizer ফ্লো-ই চলে।
+     */
     private fun startVoiceTyping() {
         // v2.4 — BUG FIX: RECORD_AUDIO was declared in the manifest
         // but NEVER requested at runtime, so SpeechRecognizer failed
@@ -1855,6 +1958,33 @@ class NexaKeyboardService : InputMethodService() {
             openSettings()
             return
         }
+        val key = SettingsStore.geminiKey(this)
+        if (key.isBlank()) {
+            // কী নেই — Gemini-অডিও চলবে না; পুরনো ফ্লো-ই চলবে।
+            toast("Gemini কী বসানো নেই — ফোনের ভয়েস টাইপিং চলবে (সেটিংসে কী বসালে Gemini-অডিও চলবে)")
+            startRecognizerVoiceTyping()
+            return
+        }
+        val recorder = GeminiAudioRecorder(cacheDir) { onGeminiAudioMaxDuration() }
+        if (!recorder.start()) {
+            // রেকর্ড শুরু করা যায়নি — পুরনো ফ্লো-ই চলবে।
+            toast("অডিও রেকর্ড শুরু করা যায়নি — ফোনের ভয়েস টাইপিং চলবে")
+            startRecognizerVoiceTyping()
+            return
+        }
+        geminiAudioRecorder = recorder
+        geminiAudioSession++
+        voiceUseGeminiAudio = true
+        isVoiceListening = true
+        voiceDetectedLanguage = null
+        setVoiceStatus("🎤 শুনছি…")
+        updateMicIcon()
+    }
+
+    /** v2.6.0 — আগের SpeechRecognizer-ভিত্তিক ভয়েস টাইপিং
+     *  (ফলব্যাক): কী না থাকলে, রেকর্ড শুরু না হলে, বা
+     *  Gemini-অডিও ব্যর্থ হলে এটাই চলে। */
+    private fun startRecognizerVoiceTyping() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             toast("এই ফোনে ভয়েস টাইপিং পাওয়া যাচ্ছে না")
             return
