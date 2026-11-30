@@ -112,6 +112,11 @@ class NexaKeyboardService : InputMethodService() {
     private var isVoiceListening = false
     private var voiceIntent: Intent? = null
     private var voiceErrorStreak = 0
+    // v2.5.9 — restart-এ হার মানবে না: সেগমেন্ট শুরু ব্যর্থ হলে
+    // সর্বোচ্চ ৫ বার চেষ্টা (দেরি বাড়িয়ে), অজানা error কোড
+    // পরপর ৫ বার এলে তবেই থামা। সফল ফলাফল/partial এলে রিসেট।
+    private var voiceRestartAttempts = 0
+    private var voiceUnknownErrorStreak = 0
     private var micButtonView: Button? = null
     private val voiceRestartHandler = Handler(Looper.getMainLooper())
     private var voiceRestartRunnable: Runnable? = null
@@ -1027,6 +1032,9 @@ class NexaKeyboardService : InputMethodService() {
      *  destroy, মিউট খোলা, স্ট্যাটাস ও মাইক আইকন স্বাভাবিক। */
     private fun stopVoiceTyping() {
         isVoiceListening = false
+        voiceRestartAttempts = 0
+        voiceUnknownErrorStreak = 0
+        voiceErrorStreak = 0
         voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
         voiceRestartRunnable = null
         speechRecognizer?.destroy()
@@ -1073,16 +1081,25 @@ class NexaKeyboardService : InputMethodService() {
             // but never actually requested, so the live "শুনছি…"
             // feedback often never appeared.
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            // v2.5.9 — silence-সহনশীলতা: কথা বলার ফাঁকে ৫ সেকেন্ড
+            // নীরবতায় যাতে সেগমেন্ট শেষ না হয়। এগুলো recognizer-কে
+            // দেওয়া hint; না মানলে ক্ষতি নেই।
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10000)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000)
         }
         isVoiceListening = true
         voiceErrorStreak = 0
+        voiceRestartAttempts = 0
+        voiceUnknownErrorStreak = 0
         setVoiceBeepsMuted(true)
         setVoiceStatus("🎤 শুনছি…")
         updateMicIcon()
         toast("বলুন…")
         if (!beginVoiceSegment()) {
-            stopVoiceTyping()
-            toast("ভয়েস টাইপিং শুরু করা যায়নি")
+            // v2.5.9 — প্রথম চেষ্টা ব্যর্থ হলেই থামবে না: সর্বোচ্চ
+            // ৫ বার চেষ্টা হবে (দেরি বাড়িয়ে); ৫ বারেও না হলে
+            // তবেই থামবে আর টোস্ট দেখাবে।
+            scheduleVoiceRestart()
         }
     }
 
@@ -1109,20 +1126,30 @@ class NexaKeyboardService : InputMethodService() {
         }
     }
 
-    /** ~৪০০ms পরে পরের সেগমেন্ট শোনা শুরু — শুধু যদি ব্যবহারকারী
-     *  এখনো শুনতে চান (isVoiceListening সত্যি থাকে)। */
-    private fun scheduleVoiceRestart() {
+    /** পরের সেগমেন্ট শোনা শুরু — শুধু যদি ব্যবহারকারী এখনো শুনতে
+     *  চান (isVoiceListening সত্যি থাকে)। v2.5.9 — হার মানবে না:
+     *  `beginVoiceSegment()` ব্যর্থ হলে দেরি বাড়িয়ে (৪০০ms, ৮০০ms,
+     *  ১২০০ms...) সর্বোচ্চ ৫ বার চেষ্টা; ৫ বারেও শুরু না হলে তবেই
+     *  থামবে আর টোস্ট দেখাবে। সফল শুরুতে কাউন্টার রিসেট হয়। */
+    private fun scheduleVoiceRestart(delayMs: Long = 400) {
         voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
         val r = Runnable {
             voiceRestartRunnable = null
             if (!isVoiceListening) return@Runnable
             if (!beginVoiceSegment()) {
-                stopVoiceTyping()
-                toast("ভয়েস টাইপিং শুরু করা যায়নি")
+                voiceRestartAttempts++
+                if (voiceRestartAttempts >= 5) {
+                    stopVoiceTyping()
+                    toast("ভয়েস টাইপিং শুরু করা যায়নি")
+                } else {
+                    scheduleVoiceRestart(400L * (voiceRestartAttempts + 1))
+                }
+            } else {
+                voiceRestartAttempts = 0
             }
         }
         voiceRestartRunnable = r
-        voiceRestartHandler.postDelayed(r, 400)
+        voiceRestartHandler.postDelayed(r, delayMs)
     }
 
     /**
@@ -1159,8 +1186,10 @@ class NexaKeyboardService : InputMethodService() {
                     ?.firstOrNull()
                     ?.trim()
                 if (!partial.isNullOrEmpty()) {
-                    // আংশিক ফলাফল মানেই শোনা চলছে — error-স্ট্রিক রিসেট।
+                    // আংশিক ফলাফল মানেই শোনা চলছে — সব স্ট্রিক রিসেট।
                     voiceErrorStreak = 0
+                    voiceRestartAttempts = 0
+                    voiceUnknownErrorStreak = 0
                     val shown = if (partial.length > 25) partial.take(25) + "…" else partial
                     setVoiceStatus("🎤 $shown")
                 }
@@ -1208,8 +1237,17 @@ class NexaKeyboardService : InputMethodService() {
                         }
                     }
                     else -> {
-                        stopVoiceTyping()
-                        toast("ভয়েস টাইপিং ব্যর্থ হয়েছে — আবার চেষ্টা করুন")
+                        // v2.5.9 — অজানা error কোড: কিছু ফোনের
+                        // recognizer ডকুমেন্টের বাইরের কোড পাঠাতে
+                        // পারে — সাথে সাথে থামবে না, আবার শোনা শুরু
+                        // করবে। পরপর ৫ বার অজানা error হলে তবেই থামা।
+                        voiceUnknownErrorStreak++
+                        if (voiceUnknownErrorStreak >= 5) {
+                            stopVoiceTyping()
+                            toast("ভয়েস টাইপিং ব্যর্থ হয়েছে — আবার চেষ্টা করুন")
+                        } else {
+                            scheduleVoiceRestart()
+                        }
                     }
                 }
             }
@@ -1226,8 +1264,10 @@ class NexaKeyboardService : InputMethodService() {
                     if (isVoiceListening) scheduleVoiceRestart()
                     return
                 }
-                // সফল ফলাফল — error-স্ট্রিক রিসেট।
+                // সফল ফলাফল — সব স্ট্রিক রিসেট।
                 voiceErrorStreak = 0
+                voiceRestartAttempts = 0
+                voiceUnknownErrorStreak = 0
                 commitVoiceText(raw)
                 // v2.5.8 — পরের সেগমেন্ট সাথে সাথে নয়, ৪০০ms দেরিতে:
                 // destroy আর create-এর মাঝে একটু ফাঁক থাকলে কিছু
@@ -1274,7 +1314,35 @@ class NexaKeyboardService : InputMethodService() {
      * v2.5.7 — লোকাল যতিচিহ্ন ফলব্যাক (Gemini কী না থাকলে):
      * সেগমেন্টের শেষে যতিচিহ্ন না থাকলে বসিয়ে দাও — বাংলায় "।",
      * ইংরেজিতে "."। ইংরেজিতে প্রথম অক্ষর বড় হাতের করো।
+     * v2.5.9 — প্রশ্ন চিনলে শেষে "?" বসে, দাঁড়ি নয়: বাংলায়
+     * কেমন/কি/কী/কবে/কোথায়/কেন/কিভাবে/কখন/কত/কোন থাকলে, আর
+     * ইংরেজিতে what/where/when/why/how/who/which/is/are/do/does/
+     * did/can/could/will/would দিয়ে শুরু হলে।
      */
+    private fun isVoiceQuestion(text: String, isBangla: Boolean): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        return if (isBangla) {
+            // শব্দ ধরে ধরে মেলানো — শুধু contains দিলে "কিছু"-র
+            // ভেতরের "কি"-ও মিলে যেত, সেটা প্রশ্ন নয়।
+            val questionWords = setOf(
+                "কেমন", "কি", "কী", "কবে", "কোথায়", "কেন", "কিভাবে",
+                "কখন", "কত", "কোন", "কোনটা", "কোনটি", "কয়টা", "কয়টি"
+            )
+            t.split("\\s+".toRegex()).any { word ->
+                word.trim('।', '.', '?', '!', ',', '…') in questionWords
+            }
+        } else {
+            val first = t.split("\\s+".toRegex()).firstOrNull()
+                ?.trim('.', '?', '!', ',')?.lowercase() ?: ""
+            first in setOf(
+                "what", "where", "when", "why", "how", "who", "which",
+                "whose", "whom", "is", "are", "do", "does", "did",
+                "can", "could", "will", "would", "shall", "should", "am"
+            )
+        }
+    }
+
     private fun applyLocalPunctuation(text: String, isBangla: Boolean): String {
         val t = text.trim()
         if (t.isEmpty()) return t
@@ -1283,6 +1351,9 @@ class NexaKeyboardService : InputMethodService() {
             last == '?' || last == '…' || last == ','
         if (hasPunctuation) {
             return if (isBangla) t else t.replaceFirstChar { it.uppercaseChar() }
+        }
+        if (isVoiceQuestion(t, isBangla)) {
+            return if (isBangla) "$t?" else "${t.replaceFirstChar { it.uppercaseChar() }}?"
         }
         return if (isBangla) {
             "$t।"

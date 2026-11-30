@@ -45,8 +45,18 @@ object GeminiClient {
 
     fun refineVoiceText(raw: String, apiKey: String, callback: (String?) -> Unit) {
         val prompt = "You are cleaning up a voice-typing transcript. " +
-            "Fix spelling and punctuation, drop filler words like 'um', 'uh' and " +
-            "repeated self-corrections, keep the meaning exactly, and return ONLY " +
+            "Add correct punctuation: end each sentence with a full stop " +
+            "('।' for Bengali text, '.' for English text), and add commas, " +
+            "question marks and exclamation marks wherever they fit. " +
+            "IMPORTANT: if a sentence is a question (for example in Bengali " +
+            "'কেমন আছেন', 'কি খবর', 'কবে আসবে', or in English a sentence " +
+            "starting with what/where/when/why/how), end it with a question " +
+            "mark '?', NOT with a full stop '।' or '.'. Only ordinary " +
+            "statements end with '।' (Bengali) or '.' (English). Fix words " +
+            "that were misheard, using the context to choose the right word. " +
+            "Keep the meaning exactly and keep the same language as the " +
+            "transcript (use Bengali punctuation for Bengali text). Drop filler " +
+            "words like 'um', 'uh' and repeated self-corrections, and return ONLY " +
             "the refined text, with no explanation and no quotes around it.\n\n" +
             "Transcript:\n$raw"
         generate(prompt, apiKey, callback)
@@ -59,8 +69,18 @@ object GeminiClient {
         callback: (GeminiResult) -> Unit
     ) {
         val prompt = "You are cleaning up a voice-typing transcript. " +
-            "Fix spelling and punctuation, drop filler words like 'um', 'uh' and " +
-            "repeated self-corrections, keep the meaning exactly, and return ONLY " +
+            "Add correct punctuation: end each sentence with a full stop " +
+            "('।' for Bengali text, '.' for English text), and add commas, " +
+            "question marks and exclamation marks wherever they fit. " +
+            "IMPORTANT: if a sentence is a question (for example in Bengali " +
+            "'কেমন আছেন', 'কি খবর', 'কবে আসবে', or in English a sentence " +
+            "starting with what/where/when/why/how), end it with a question " +
+            "mark '?', NOT with a full stop '।' or '.'. Only ordinary " +
+            "statements end with '।' (Bengali) or '.' (English). Fix words " +
+            "that were misheard, using the context to choose the right word. " +
+            "Keep the meaning exactly and keep the same language as the " +
+            "transcript (use Bengali punctuation for Bengali text). Drop filler " +
+            "words like 'um', 'uh' and repeated self-corrections, and return ONLY " +
             "the refined text, with no explanation and no quotes around it.\n\n" +
             "Transcript:\n$raw"
         generateDetailed(prompt, apiKey, callback)
