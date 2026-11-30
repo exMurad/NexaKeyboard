@@ -1,10 +1,33 @@
-# NexaKeyboard — সংস্করণ v2.5.9
+# NexaKeyboard — সংস্করণ v2.5.10
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
 মুরাদের জন্য বানানো — নাম **NexaKeyboard**।
 
-NexaKeyboard v2.5.9 — Bangla + English Android keyboard in Kotlin,
+NexaKeyboard v2.5.10 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.5.10 — লাইভ composing: বলা কথা সরাসরি মেসেজ ঘরে (v2.5.9-এর সব ফিচার একই আছে)
+
+- **সমস্যা:** মুরাদ নতুন ভিডিও পাঠিয়ে জানান (v2.5.9) — ম্যানুয়াল
+  বন্ধ এবার ঠিক হয়েছে, কিন্তু বলা কথা শুধু সাজেশন বারে ওঠে
+  ("হ্যালো"), WhatsApp-এর Message ঘরে কিছুই আসে না। মাইক বন্ধ
+  করলে বলা কথাগুলো হারিয়ে যায়।
+- **কারণ:** partial ফলাফল শুধু সাজেশন বারে দেখানো হতো, ইনপুট
+  ফিল্ডে লেখা হতো না। চূড়ান্ত লেখা শুধু `onResults`-এ বসতো —
+  আর মাঝপথে মাইক বন্ধ করলে (recognizer destroy) চলমান
+  সেগমেন্টের ফলাফলই আসতো না, বলা কথাগুলো হারিয়ে যেত।
+- **ফিক্স:** লাইভ composing (Gboard-এর মতো) — `onPartialResults`-এ
+  partial লেখাটা সরাসরি ইনপুট ফিল্ডে composing text হিসেবে বসে
+  (`setComposingText`), ফলে কথা বলার সাথে সাথে WhatsApp-এর
+  মেসেজ ঘরে লেখা উঠতে থাকে। সাজেশন বারে শুধু "🎤 শুনছি…"
+  স্ট্যাটাস দেখায়, partial লেখা আর দেখায় না। `onResults`-এ
+  composing লেখাটা পাকা করে মুছে যতিচিহ্নসহ চূড়ান্ত লেখা +
+  স্পেস বসানো হয় (`lastVoiceSpan`-এ রাখা হয়); Gemini কী থাকলে
+  refine এসে ওই অংশটুকুই বদলে refined লেখা বসায়, না থাকলে
+  লোকাল ফলব্যাকেই কাজ শেষ। ম্যানুয়াল বন্ধে (আর error-এ থেমে
+  গেলেও) composing লেখাটা `finishComposingText()` দিয়ে পাকা
+  করে তারপর recognizer destroy করা হয় — মাঝপথে থামালেও বলা
+  কথা মেসেজ ঘরে থেকে যায়।
 
 ## v2.5.9 — restart-এ হার মানবে না + প্রশ্নে "?" (v2.5.8-এর সব ফিচার একই আছে)
 

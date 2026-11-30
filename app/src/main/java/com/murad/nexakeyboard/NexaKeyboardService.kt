@@ -117,6 +117,12 @@ class NexaKeyboardService : InputMethodService() {
     // পরপর ৫ বার এলে তবেই থামা। সফল ফলাফল/partial এলে রিসেট।
     private var voiceRestartAttempts = 0
     private var voiceUnknownErrorStreak = 0
+    // v2.5.10 — লাইভ composing: partial লেখা সরাসরি ইনপুট ফিল্ডে
+    // composing text হিসেবে বসে (Gboard-এর মতো); চূড়ান্ত ফলাফলে
+    // সেটা পাকা করে যতিচিহ্নসহ লেখা বসানো হয়। lastVoiceSpan হলো
+    // শেষ সেগমেন্টের বসানো লেখা, refine এলে সেটাই বদলানো হয়।
+    private var voiceComposing: String? = null
+    private var lastVoiceSpan: String? = null
     private var micButtonView: Button? = null
     private val voiceRestartHandler = Handler(Looper.getMainLooper())
     private var voiceRestartRunnable: Runnable? = null
@@ -1037,11 +1043,34 @@ class NexaKeyboardService : InputMethodService() {
         voiceErrorStreak = 0
         voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
         voiceRestartRunnable = null
+        // v2.5.10 — থামার আগে composing লেখাটা পাকা করো, যাতে
+        // মাঝপথে থামালেও বলা কথা মেসেজ ঘরে থেকে যায়।
+        finishVoiceComposing()
         speechRecognizer?.destroy()
         speechRecognizer = null
         setVoiceBeepsMuted(false)
         setVoiceStatus(null)
         updateMicIcon()
+    }
+
+    /** composing লেখা থাকলে সেটা ফিল্ডে পাকা করো (সাধারণ লেখা
+     *  হয়ে যায়), আর voiceComposing মোছো। */
+    private fun finishVoiceComposing() {
+        if (voiceComposing == null) return
+        voiceComposing = null
+        try {
+            currentInputConnection?.finishComposingText()
+        } catch (e: Exception) {
+            // পাকা করা না গেলেও থামা আটকাবে না।
+        }
+    }
+
+    /** কার্সরের ঠিক আগের লেখা কি [text] দিয়ে শেষ হচ্ছে? */
+    private fun textBeforeEndsWith(text: String): Boolean {
+        if (text.isEmpty()) return false
+        val before = currentInputConnection
+            ?.getTextBeforeCursor(text.length, 0)?.toString() ?: return false
+        return before == text
     }
 
     /** টুলবারের মাইক আইকন: শুনতে থাকলে 🔴, না শুনলে 🎤। */
@@ -1180,7 +1209,6 @@ class NexaKeyboardService : InputMethodService() {
             override fun onEndOfSpeech() {}
             override fun onPartialResults(partialResults: Bundle?) {
                 if (!isCurrent()) return
-                // Live feedback: show what the recognizer hears so far.
                 val partial = partialResults
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
@@ -1190,8 +1218,16 @@ class NexaKeyboardService : InputMethodService() {
                     voiceErrorStreak = 0
                     voiceRestartAttempts = 0
                     voiceUnknownErrorStreak = 0
-                    val shown = if (partial.length > 25) partial.take(25) + "…" else partial
-                    setVoiceStatus("🎤 $shown")
+                    // v2.5.10 — লাইভ composing (Gboard-এর মতো):
+                    // partial লেখা সরাসরি ইনপুট ফিল্ডে composing
+                    // text হিসেবে বসে, যাতে কথা বলার সাথে সাথে
+                    // মেসেজ ঘরে লেখা উঠতে থাকে। সাজেশন বারে শুধু
+                    // "শুনছি…" স্ট্যাটাস দেখায়, partial লেখা নয়।
+                    if (partial != voiceComposing) {
+                        voiceComposing = partial
+                        currentInputConnection?.setComposingText(partial, 1)
+                    }
+                    setVoiceStatus("🎤 শুনছি…")
                 }
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -1261,6 +1297,8 @@ class NexaKeyboardService : InputMethodService() {
                     ?.trim()
                 if (raw.isNullOrEmpty()) {
                     // খালি সেগমেন্ট — টোস্ট নয়, শুনতে থাকলে আবার শোনা।
+                    // composing লেখা (partial) থাকলে সেটা যেমন আছে
+                    // তেমনই থাকে; পরের partial এসে সেটা বদলে দেবে।
                     if (isVoiceListening) scheduleVoiceRestart()
                     return
                 }
@@ -1276,37 +1314,88 @@ class NexaKeyboardService : InputMethodService() {
             }
         }
 
-    /** ভয়েস সেগমেন্টের লেখা বসানো: Gemini কী থাকলে AI রিফাইন
-     *  (দাঁড়ি-কমা সহ), না থাকলে লোকাল যতিচিহ্ন ফলব্যাক। রিফাইন
-     *  ব্যর্থ হলেও আসল লেখাটা ফলব্যাক যতিচিহ্ন সহ বসে। */
+    /** ভয়েস সেগমেন্টের লেখা বসানো (v2.5.10 — লাইভ composing):
+     *  ১. composing লেখাটা পাকা করে মুছে ফেলে যতিচিহ্নসহ চূড়ান্ত
+     *     লেখা + স্পেস বসানো হয় (lastVoiceSpan-এ রাখা হয়)।
+     *  ২. Gemini কী থাকলে refine চলে; Ok হলে lastVoiceSpan-টুকু
+     *     বদলে refined লেখা বসে, Fail হলে যতিচিহ্নসহ আসল লেখাটাই
+     *     থেকে যায়। কী না থাকলে ১ নম্বর ধাপেই কাজ শেষ। */
     private fun commitVoiceText(raw: String) {
         val isBangla = mode == Mode.BANGLA || lastLangMode == Mode.BANGLA
-        val key = SettingsStore.geminiKey(this)
-        if (key.isBlank()) {
-            setVoiceStatus(null)
-            pushUndoSnapshot()
-            currentInputConnection?.commitText("${applyLocalPunctuation(raw, isBangla)} ", 1)
-            updateSuggestions()
-            return
+        // composing লেখাটা পাকা করে মুছে ফেলো — মুছার আগে দেখো
+        // কার্সরের আগের লেখা সত্যিই ওই composing লেখা দিয়ে শেষ
+        // হচ্ছে কিনা; না হলে মুছবে না।
+        val composing = voiceComposing
+        voiceComposing = null
+        val ic = currentInputConnection
+        if (composing != null && ic != null) {
+            ic.finishComposingText()
+            if (textBeforeEndsWith(composing)) {
+                ic.deleteSurroundingText(composing.length, 0)
+            }
         }
+        pushUndoSnapshot()
+        val finalText = "${applyLocalPunctuation(raw, isBangla)} "
+        ic?.commitText(finalText, 1)
+        lastVoiceSpan = finalText
+        updateSuggestions()
+        val key = SettingsStore.geminiKey(this)
+        if (key.isBlank()) return
         // Show that Gemini is working on the transcript, so the
         // user knows it is not stuck.
         setVoiceStatus("AI ঠিক করছে…")
+        val spanAtRefineStart = finalText
         GeminiClient.refineVoiceTextDetailed(raw, key) { result ->
             // রিফাইন শেষ হতে হতে পরের সেগমেন্ট শুরু হয়ে গিয়ে থাকলে
             // স্ট্যাটাস মোছা যাবে না — সেটা নতুন সেগমেন্টের "শুনছি…"।
             if (!isVoiceListening) setVoiceStatus(null)
-            pushUndoSnapshot()
             when (result) {
                 is GeminiClient.GeminiResult.Ok -> {
-                    currentInputConnection?.commitText("${result.text} ", 1)
+                    replaceVoiceSpan(spanAtRefineStart, "${result.text} ")
                 }
                 is GeminiClient.GeminiResult.Fail -> {
-                    currentInputConnection?.commitText("${applyLocalPunctuation(raw, isBangla)} ", 1)
-                    toast("AI রিফাইন ব্যর্থ হয়েছে — আসল লেখাটাই বসানো হলো (${result.reason})")
+                    // যতিচিহ্নসহ আসল লেখাটা আগেই বসানো আছে — শুধু
+                    // টোস্ট দেখাও, আর কিছু বসাবে না।
+                    if (lastVoiceSpan == spanAtRefineStart) {
+                        toast("AI রিফাইন ব্যর্থ হয়েছে — আসল লেখাটাই বসানো হলো (${result.reason})")
+                    }
                 }
             }
             updateSuggestions()
+        }
+    }
+
+    /** refine-এর ফলাফল দিয়ে শেষ সেগমেন্টের বসানো লেখা ([oldSpan])
+     *  বদলানো: কার্সরের আগের লেখা oldSpan দিয়ে শেষ হলে সেটুকু
+     *  মুছে নতুন লেখা বসাও। পরের সেগমেন্টের composing লেখা চালু
+     *  থাকলে (oldSpan + composing) মুছে নতুন লেখা বসিয়ে composing
+     *  আবার লাগিয়ে দাও। ব্যবহারকারী মাঝে কিছু লিখে/মুছে ফেললে
+     *  (কোনোটাই না মিললে) কিছু না মুছে শুধু নতুন লেখাটা বসাও।
+     *  আরেকটা সেগমেন্ট ইতিমধ্যে বসে গিয়ে থাকলে (oldSpan আর
+     *  বর্তমান span নয়) কিছু করবে না — পুরনো refine-এর ফলাফল
+     *  নতুন লেখা নষ্ট করবে না। */
+    private fun replaceVoiceSpan(oldSpan: String, newText: String) {
+        if (lastVoiceSpan != oldSpan) return
+        val ic = currentInputConnection ?: return
+        val composing = voiceComposing
+        val beforeLen = oldSpan.length + (composing?.length ?: 0)
+        val before = ic.getTextBeforeCursor(beforeLen, 0)?.toString() ?: ""
+        when {
+            composing != null && before.endsWith(oldSpan + composing) -> {
+                ic.deleteSurroundingText(beforeLen, 0)
+                ic.commitText(newText, 1)
+                lastVoiceSpan = newText
+                ic.setComposingText(composing, 1)
+            }
+            before.endsWith(oldSpan) -> {
+                ic.deleteSurroundingText(oldSpan.length, 0)
+                ic.commitText(newText, 1)
+                lastVoiceSpan = newText
+            }
+            else -> {
+                ic.commitText(newText, 1)
+                lastVoiceSpan = newText
+            }
         }
     }
 
