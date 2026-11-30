@@ -108,6 +108,13 @@ class NexaKeyboardService : InputMethodService() {
     private val undoStack = ArrayDeque<String>()
     private val redoStack = ArrayDeque<String>()
     private var speechRecognizer: SpeechRecognizer? = null
+    // v2.5.7 — একটানা ভয়েস টাইপিং: মাইক টগল, সেগমেন্ট শেষে আবার শোনা।
+    private var isVoiceListening = false
+    private var voiceIntent: Intent? = null
+    private var voiceErrorStreak = 0
+    private var micButtonView: Button? = null
+    private val voiceRestartHandler = Handler(Looper.getMainLooper())
+    private var voiceRestartRunnable: Runnable? = null
 
     override fun onCreate() {
         // v2.5.4-diag — সার্ভিসের ক্র্যাশও যাতে CrashActivity
@@ -129,11 +136,15 @@ class NexaKeyboardService : InputMethodService() {
         updateSuggestions()
     }
 
+    override fun onFinishInputView(finishingInput: Boolean) {
+        // v2.5.7 — কীবোর্ড বন্ধ হলে মাইকও থামবে, চালু থাকবে না।
+        stopVoiceTyping()
+        super.onFinishInputView(finishingInput)
+    }
+
     override fun onDestroy() {
         stopHoldRepeat()
-        setVoiceBeepsMuted(false)
-        speechRecognizer?.destroy()
-        speechRecognizer = null
+        stopVoiceTyping()
         super.onDestroy()
     }
 
@@ -277,8 +288,11 @@ class NexaKeyboardService : InputMethodService() {
             }
             // v2.3 — mic at the TOP-RIGHT of the toolbar, like Gboard
             // (it used to sit in the bottom letter row).
+            // v2.5.7 — টগল মাইক: শুনতে থাকলে লাল 🔴, না শুনলে 🎤।
+            val micButton = makeToolbarButton(if (isVoiceListening) "🔴" else "🎤") { toggleVoiceTyping() }
+            micButtonView = micButton
             toolbar.addView(
-                makeToolbarButton("🎤") { startVoiceTyping() },
+                micButton,
                 LinearLayout.LayoutParams(0, dp(32), 1f)
             )
             root.addView(toolbar)
@@ -914,7 +928,7 @@ class NexaKeyboardService : InputMethodService() {
                 ic?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
                 ic?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
             }
-            SpecialKey.MIC -> startVoiceTyping()
+            SpecialKey.MIC -> toggleVoiceTyping()
             SpecialKey.GRAMMAR -> runGrammarFix()
             SpecialKey.TONE -> runToneChange()
             SpecialKey.REWRITE -> runRewrite()
@@ -997,6 +1011,36 @@ class NexaKeyboardService : InputMethodService() {
         }
     }
 
+    /**
+     * v2.5.7 — একটানা ভয়েস টাইপিং (টগল মাইক): মাইক বাটনে একবার
+     * চাপলে শোনা শুরু, আবার চাপলে তবেই থামে। SpeechRecognizer এক
+     * সেগমেন্টেই থামে (onResults / নীরবতা-timeout), তাই প্রতিটি
+     * সেগমেন্ট শেষে নতুন recognizer দিয়ে আবার শোনা শুরু করা হয় —
+     * ব্যবহারকারী থামানো পর্যন্ত চলতেই থাকে। শোনার পুরো সেশন
+     * জুড়ে বিপ মিউট থাকে; শুধু চূড়ান্তভাবে থামলেই মিউট খোলে।
+     */
+    private fun toggleVoiceTyping() {
+        if (isVoiceListening) stopVoiceTyping() else startVoiceTyping()
+    }
+
+    /** চূড়ান্তভাবে ভয়েস টাইপিং থামানো: restart রদ, recognizer
+     *  destroy, মিউট খোলা, স্ট্যাটাস ও মাইক আইকন স্বাভাবিক। */
+    private fun stopVoiceTyping() {
+        isVoiceListening = false
+        voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
+        voiceRestartRunnable = null
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        setVoiceBeepsMuted(false)
+        setVoiceStatus(null)
+        updateMicIcon()
+    }
+
+    /** টুলবারের মাইক আইকন: শুনতে থাকলে 🔴, না শুনলে 🎤। */
+    private fun updateMicIcon() {
+        micButtonView?.text = if (isVoiceListening) "🔴" else "🎤"
+    }
+
     private fun startVoiceTyping() {
         // v2.4 — BUG FIX: RECORD_AUDIO was declared in the manifest
         // but NEVER requested at runtime, so SpeechRecognizer failed
@@ -1016,15 +1060,12 @@ class NexaKeyboardService : InputMethodService() {
             toast("এই ফোনে ভয়েস টাইপিং পাওয়া যাচ্ছে না")
             return
         }
-        speechRecognizer?.destroy()
         val locale = if (mode == Mode.BANGLA || lastLangMode == Mode.BANGLA) {
             Locale.forLanguageTag("bn-BD")
         } else {
             Locale.US
         }
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
-        speechRecognizer = recognizer
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        voiceIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.toLanguageTag())
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
@@ -1033,23 +1074,93 @@ class NexaKeyboardService : InputMethodService() {
             // feedback often never appeared.
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
-        recognizer.setRecognitionListener(object : RecognitionListener {
+        isVoiceListening = true
+        voiceErrorStreak = 0
+        setVoiceBeepsMuted(true)
+        setVoiceStatus("🎤 শুনছি…")
+        updateMicIcon()
+        toast("বলুন…")
+        if (!beginVoiceSegment()) {
+            stopVoiceTyping()
+            toast("ভয়েস টাইপিং শুরু করা যায়নি")
+        }
+    }
+
+    /**
+     * এক সেগমেন্ট শোনা শুরু: পুরনো recognizer destroy করে নতুন
+     * তৈরি করা হয় (একই recognizer-এ আবার startListening করলে
+     * ERROR_RECOGNIZER_BUSY / ERROR_CLIENT আসতে পারে)। ব্যর্থ হলে
+     * false ফেরত দেয়।
+     */
+    private fun beginVoiceSegment(): Boolean {
+        val intent = voiceIntent ?: return false
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        return try {
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = recognizer
+            recognizer.setRecognitionListener(makeVoiceListener(recognizer))
+            recognizer.startListening(intent)
+            true
+        } catch (e: Exception) {
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+            false
+        }
+    }
+
+    /** ~৪০০ms পরে পরের সেগমেন্ট শোনা শুরু — শুধু যদি ব্যবহারকারী
+     *  এখনো শুনতে চান (isVoiceListening সত্যি থাকে)। */
+    private fun scheduleVoiceRestart() {
+        voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
+        val r = Runnable {
+            voiceRestartRunnable = null
+            if (!isVoiceListening) return@Runnable
+            if (!beginVoiceSegment()) {
+                stopVoiceTyping()
+                toast("ভয়েস টাইপিং শুরু করা যায়নি")
+            }
+        }
+        voiceRestartRunnable = r
+        voiceRestartHandler.postDelayed(r, 400)
+    }
+
+    /**
+     * v2.5.8 — stale-listener guard: প্রতিটি listener তার নিজের
+     * recognizer ইনস্ট্যান্সের সাথে বাঁধা। recognizer destroy করলে
+     * Android তার পুরনো listener-কে onError(ERROR_CLIENT) পাঠায়;
+     * সেই callback নতুন সেশনের হতে পারে না — owner আর বর্তমান
+     * speechRecognizer এক না হলে callback পুরোপুরি উপেক্ষা করা হয়।
+     * v2.5.7-এ এই গার্ড ছিল না বলে পুরনো listener-এর ERROR_CLIENT
+     * নতুন সেশনটাকেও মেরে ফেলছিল (মাইক ৫ সেকেন্ড পর বন্ধ হয়ে যেত)।
+     */
+    private fun makeVoiceListener(owner: SpeechRecognizer): RecognitionListener =
+        object : RecognitionListener {
+            /** এই listener কি এখনো বর্তমান সেশনের? না হলে উপেক্ষা। */
+            private fun isCurrent(): Boolean =
+                isVoiceListening && speechRecognizer === owner
+
             override fun onReadyForSpeech(params: Bundle?) {
+                if (!isCurrent()) return
                 setVoiceStatus("🎤 শুনছি…")
             }
             override fun onBeginningOfSpeech() {
+                if (!isCurrent()) return
                 setVoiceStatus("🎤 শুনছি…")
             }
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onPartialResults(partialResults: Bundle?) {
+                if (!isCurrent()) return
                 // Live feedback: show what the recognizer hears so far.
                 val partial = partialResults
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
                     ?.trim()
                 if (!partial.isNullOrEmpty()) {
+                    // আংশিক ফলাফল মানেই শোনা চলছে — error-স্ট্রিক রিসেট।
+                    voiceErrorStreak = 0
                     val shown = if (partial.length > 25) partial.take(25) + "…" else partial
                     setVoiceStatus("🎤 $shown")
                 }
@@ -1057,81 +1168,126 @@ class NexaKeyboardService : InputMethodService() {
             override fun onEvent(eventType: Int, params: Bundle?) {}
 
             override fun onError(error: Int) {
-                setVoiceStatus(null)
-                setVoiceBeepsMuted(false)
-                val msg = when (error) {
+                // পুরনো recognizer-এর callback — নতুন সেশনকে ছোঁবে না।
+                if (!isCurrent()) return
+                when (error) {
+                    // v2.5.8 — ERROR_CLIENT আর কখনো থামাবে না: এটা
+                    // আমাদের নিজের destroy-এর কারণে আসে (পুরনো
+                    // recognizer destroy করে নতুন বানানোর সময়)।
+                    // ব্যবহারকারী মাইক চেপে থামালে stopVoiceTyping()
+                    // আগেই isVoiceListening=false করে, তাই তখনকার
+                    // ERROR_CLIENT উপরের isCurrent() গার্ডেই আটকে যায়।
+                    SpeechRecognizer.ERROR_CLIENT -> {
+                        // উপেক্ষা — শোনা চলতেই থাকবে।
+                    }
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                        stopVoiceTyping()
+                        toast("মাইক্রোফোনের অনুমতি দিন — সেটিংসে গিয়ে অনুমতি দিন")
+                    }
+                    SpeechRecognizer.ERROR_AUDIO -> {
+                        stopVoiceTyping()
+                        toast("মাইক পাওয়া যাচ্ছে না — মাইক চেক করুন")
+                    }
                     SpeechRecognizer.ERROR_NO_MATCH,
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                        "কিছু শোনা যায়নি — আবার বলুন"
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
                     SpeechRecognizer.ERROR_NETWORK,
-                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                        "ইন্টারনেট লাগবে — ভয়েস টাইপিং ব্যর্থ হয়েছে"
-                    SpeechRecognizer.ERROR_AUDIO ->
-                        "মাইক পাওয়া যাচ্ছে না — মাইক চেক করুন"
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                        "মাইক্রোফোনের অনুমতি দিন — সেটিংসে গিয়ে অনুমতি দিন"
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                        "ভয়েস টাইপিং ব্যস্ত — একটু পরে আবার চেষ্টা করুন"
-                    SpeechRecognizer.ERROR_SERVER ->
-                        "ভয়েস সার্ভারে সমস্যা — আবার চেষ্টা করুন"
-                    SpeechRecognizer.ERROR_CLIENT ->
-                        "ভয়েস টাইপিং বন্ধ হয়ে গেছে — আবার চেষ্টা করুন"
-                    else -> "ভয়েস টাইপিং ব্যর্থ হয়েছে — আবার চেষ্টা করুন"
+                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                    SpeechRecognizer.ERROR_SERVER -> {
+                        // নীরবতা / ব্যস্ত / নেটওয়ার্ক — চুপচাপ আবার শোনা।
+                        // নেটওয়ার্ক/সার্ভার error পরপর ৩ বার হলে তবেই থামা।
+                        voiceErrorStreak++
+                        val isNetworkError = error == SpeechRecognizer.ERROR_NETWORK ||
+                            error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                            error == SpeechRecognizer.ERROR_SERVER
+                        if (isNetworkError && voiceErrorStreak >= 3) {
+                            stopVoiceTyping()
+                            toast("ইন্টারনেট লাগবে — ভয়েস টাইপিং ব্যর্থ হয়েছে")
+                        } else {
+                            scheduleVoiceRestart()
+                        }
+                    }
+                    else -> {
+                        stopVoiceTyping()
+                        toast("ভয়েস টাইপিং ব্যর্থ হয়েছে — আবার চেষ্টা করুন")
+                    }
                 }
-                toast(msg)
-                recognizer.destroy()
-                if (speechRecognizer == recognizer) speechRecognizer = null
             }
 
             override fun onResults(results: Bundle?) {
+                // পুরনো recognizer-এর ফলাফল — নতুন সেশনের নয়।
+                if (!isCurrent()) return
                 val raw = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
                     ?.trim()
-                setVoiceBeepsMuted(false)
-                recognizer.destroy()
-                if (speechRecognizer == recognizer) speechRecognizer = null
                 if (raw.isNullOrEmpty()) {
-                    setVoiceStatus(null)
-                    toast("কিছু শোনা যায়নি — আবার বলুন")
+                    // খালি সেগমেন্ট — টোস্ট নয়, শুনতে থাকলে আবার শোনা।
+                    if (isVoiceListening) scheduleVoiceRestart()
                     return
                 }
-                val key = SettingsStore.geminiKey(this@NexaKeyboardService)
-                if (key.isBlank()) {
-                    setVoiceStatus(null)
-                    pushUndoSnapshot()
-                    currentInputConnection?.commitText("$raw ", 1)
-                    updateSuggestions()
-                    return
+                // সফল ফলাফল — error-স্ট্রিক রিসেট।
+                voiceErrorStreak = 0
+                commitVoiceText(raw)
+                // v2.5.8 — পরের সেগমেন্ট সাথে সাথে নয়, ৪০০ms দেরিতে:
+                // destroy আর create-এর মাঝে একটু ফাঁক থাকলে কিছু
+                // ফোনে ERROR_RECOGNIZER_BUSY কমে।
+                if (isVoiceListening) scheduleVoiceRestart()
+            }
+        }
+
+    /** ভয়েস সেগমেন্টের লেখা বসানো: Gemini কী থাকলে AI রিফাইন
+     *  (দাঁড়ি-কমা সহ), না থাকলে লোকাল যতিচিহ্ন ফলব্যাক। রিফাইন
+     *  ব্যর্থ হলেও আসল লেখাটা ফলব্যাক যতিচিহ্ন সহ বসে। */
+    private fun commitVoiceText(raw: String) {
+        val isBangla = mode == Mode.BANGLA || lastLangMode == Mode.BANGLA
+        val key = SettingsStore.geminiKey(this)
+        if (key.isBlank()) {
+            setVoiceStatus(null)
+            pushUndoSnapshot()
+            currentInputConnection?.commitText("${applyLocalPunctuation(raw, isBangla)} ", 1)
+            updateSuggestions()
+            return
+        }
+        // Show that Gemini is working on the transcript, so the
+        // user knows it is not stuck.
+        setVoiceStatus("AI ঠিক করছে…")
+        GeminiClient.refineVoiceTextDetailed(raw, key) { result ->
+            // রিফাইন শেষ হতে হতে পরের সেগমেন্ট শুরু হয়ে গিয়ে থাকলে
+            // স্ট্যাটাস মোছা যাবে না — সেটা নতুন সেগমেন্টের "শুনছি…"।
+            if (!isVoiceListening) setVoiceStatus(null)
+            pushUndoSnapshot()
+            when (result) {
+                is GeminiClient.GeminiResult.Ok -> {
+                    currentInputConnection?.commitText("${result.text} ", 1)
                 }
-                // Show that Gemini is working on the transcript, so the
-                // user knows it is not stuck.
-                setVoiceStatus("AI ঠিক করছে…")
-                GeminiClient.refineVoiceTextDetailed(raw, key) { result ->
-                    setVoiceStatus(null)
-                    pushUndoSnapshot()
-                    when (result) {
-                        is GeminiClient.GeminiResult.Ok -> {
-                            currentInputConnection?.commitText("${result.text} ", 1)
-                        }
-                        is GeminiClient.GeminiResult.Fail -> {
-                            currentInputConnection?.commitText("$raw ", 1)
-                            toast("AI রিফাইন ব্যর্থ হয়েছে — আসল লেখাটাই বসানো হলো (${result.reason})")
-                        }
-                    }
-                    updateSuggestions()
+                is GeminiClient.GeminiResult.Fail -> {
+                    currentInputConnection?.commitText("${applyLocalPunctuation(raw, isBangla)} ", 1)
+                    toast("AI রিফাইন ব্যর্থ হয়েছে — আসল লেখাটাই বসানো হলো (${result.reason})")
                 }
             }
-        })
-        try {
-            setVoiceBeepsMuted(true)
-            recognizer.startListening(intent)
-            setVoiceStatus("🎤 শুনছি…")
-            toast("বলুন…")
-        } catch (e: Exception) {
-            setVoiceBeepsMuted(false)
-            setVoiceStatus(null)
-            toast("ভয়েস টাইপিং শুরু করা যায়নি")
+            updateSuggestions()
+        }
+    }
+
+    /**
+     * v2.5.7 — লোকাল যতিচিহ্ন ফলব্যাক (Gemini কী না থাকলে):
+     * সেগমেন্টের শেষে যতিচিহ্ন না থাকলে বসিয়ে দাও — বাংলায় "।",
+     * ইংরেজিতে "."। ইংরেজিতে প্রথম অক্ষর বড় হাতের করো।
+     */
+    private fun applyLocalPunctuation(text: String, isBangla: Boolean): String {
+        val t = text.trim()
+        if (t.isEmpty()) return t
+        val last = t.last()
+        val hasPunctuation = last == '.' || last == '।' || last == '!' ||
+            last == '?' || last == '…' || last == ','
+        if (hasPunctuation) {
+            return if (isBangla) t else t.replaceFirstChar { it.uppercaseChar() }
+        }
+        return if (isBangla) {
+            "$t।"
+        } else {
+            "${t.replaceFirstChar { it.uppercaseChar() }}."
         }
     }
 
