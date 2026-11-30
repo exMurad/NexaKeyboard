@@ -53,7 +53,7 @@ sealed class UiKey {
 
 enum class SpecialKey {
     SHIFT, DELETE, LANG, SYMBOLS, SYMBOLS_PAGE, ABC, EMOJI, SPACE, ENTER, DOT,
-    MIC, GRAMMAR, TONE, REWRITE, ASKAI, PASTE, UNDO, REDO, CLIPBOARD, PHRASES, SETTINGS
+    MIC, GRAMMAR, TONE, REWRITE, ASKAI, PASTE, UNDO, REDO, SELECT_ALL, CLIPBOARD, PHRASES, SETTINGS
 }
 
 enum class Mode {
@@ -110,6 +110,20 @@ class NexaKeyboardService : InputMethodService() {
     private var autoShiftSuppressed = false
     private var shiftKeyView: View? = null
     private var lastShownShiftState: Boolean? = null
+    // v2.7.5 — ক্যাপস লক (Gboard-ধাঁচে): Shift ডাবল-ক্লিকে চালু;
+    // lastShiftTapTime = শেষ Shift ট্যাপের সময় (ডাবল-ক্লিক ধরতে,
+    // ৩৫০ms-এর ভেতরে দ্বিতীয় ট্যাপ)। shiftIconView = Shift কি-র
+    // ভেতরের তীর আইকন (ক্যাপস লকে আলাদা আইকন দেখাতে)।
+    private var capsLock = false
+    private var lastShiftTapTime = 0L
+    private var shiftIconView: ImageView? = null
+    private var lastShownCapsLock: Boolean? = null
+    // v2.7.5 — ভয়েস ক্যান্সেল: শোনা/লেখার সময় সাজেশন বারে
+    // দেখানো Cancel বাটন; voiceCommitSession = ভয়েস কমিটের
+    // সেশন নম্বর — ক্যান্সেল করলে বাড়ে, যাতে ইতিমধ্যে চলা
+    // Gemini উত্তরের লেখা আর বসে না।
+    private var voiceCancelButtonView: View? = null
+    private var voiceCommitSession = 0
     private var pendingPreBase: String? = null
 
     private var darkTheme = true
@@ -304,6 +318,7 @@ class NexaKeyboardService : InputMethodService() {
             lastBuiltLayoutFingerprint = currentLayoutFingerprint()
         }
         shift = false
+        capsLock = false
         autoShiftSuppressed = false
         pendingPreBase = null
         updateSuggestions()
@@ -475,6 +490,9 @@ class NexaKeyboardService : InputMethodService() {
         toolbarView = null
         shiftKeyView = null
         lastShownShiftState = null
+        shiftIconView = null
+        lastShownCapsLock = null
+        voiceCancelButtonView = null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor())
@@ -560,6 +578,29 @@ class NexaKeyboardService : InputMethodService() {
                 gravity = Gravity.CENTER
             }
             suggestionStripView = strip
+            // v2.7.5 — ভয়েস ক্যান্সেল (Cancel): শোনা বা "লিখছে"
+            // অবস্থায় সাজেশন বারের বামে দেখায়; চাপলে রেকর্ডিং/
+            // লেখা বাতিল হয়, কিছুই বসে না। rebuild-এর সময়
+            // micAnimState দেখে আবার দেখানো হয় (নিচে)।
+            val cancelBtn = Button(this).apply {
+                text = "✕ Cancel"
+                textSize = 14f
+                isAllCaps = false
+                minimumHeight = 0
+                setTextColor(Color.parseColor("#FF8A80"))
+                setBackgroundColor(Color.TRANSPARENT)
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                visibility = if (micAnimState != 0) View.VISIBLE else View.GONE
+                setOnClickListener { cancelVoiceTyping() }
+            }
+            voiceCancelButtonView = cancelBtn
+            strip.addView(
+                cancelBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
             // Clipboard preview chip (v2.2): last item of the strip
             // (right side, v2.7.4 — আগে বাম পাশে ছিল)। Shows a short
             // preview of whatever text is on the system clipboard;
@@ -572,11 +613,13 @@ class NexaKeyboardService : InputMethodService() {
                 setPadding(dp(8), dp(6), dp(8), dp(6))
                 isSingleLine = true
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(12).toFloat()
-                    setColor(specialBg())
-                }
+                // v2.7.5 — চিপ ট্রান্সপারেন্ট (ধূসর ব্যাকগ্রাউন্ড
+                // তুলে দেওয়া); লেখার আগে কপি আইকন (ic_paste)।
+                background = null
+                setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_paste, 0, 0, 0)
+                compoundDrawableTintList =
+                    android.content.res.ColorStateList.valueOf(suggestionColor())
+                compoundDrawablePadding = dp(6)
                 visibility = View.GONE
                 setOnClickListener { onClipboardChipClicked() }
             }
@@ -602,13 +645,14 @@ class NexaKeyboardService : InputMethodService() {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f)
             )
             root.addView(strip)
-            // v2.5.17 — ফিচার প্যানেল: স্ট্রিপ আর টুলবারের মাঝে
-            // থাকে, শুরুতে লুকানো (GONE)।
+            // v2.7.5 — ফিচার প্যানেল: টুলবারের নিচে খোলে
+            // (অক্ষরের সারির জায়গায়) — মেনু চাপলে টুলবার
+            // নড়ে না; শুরুতে লুকানো (GONE)।
             val panel = buildToolbarPanel()
             toolbarPanelView = panel
-            root.addView(panel)
             // v2.5.14 — সাজেশন বার উপরে, টুলবার তার নিচে।
             root.addView(toolbar)
+            root.addView(panel)
         }
 
         // v2.7.1 — অক্ষর/প্যাডের সারিগুলো আলাদা কন্টেইনারে:
@@ -907,8 +951,8 @@ class NexaKeyboardService : InputMethodService() {
                     // (onCharKey def.output ব্যবহার করে)। বাংলা
                     // অক্ষরে কেস নেই, তাই বাংলা আগের মতোই।
                     val label = if (mode == Mode.BANGLA) {
-                        if (shift) def.shiftOutput ?: def.output else def.output
-                    } else if (shift && def.shiftLabel != null) {
+                        if (effectiveShift()) def.shiftOutput ?: def.output else def.output
+                    } else if (effectiveShift() && def.shiftLabel != null) {
                         def.shiftLabel
                     } else {
                         def.label.uppercase()
@@ -918,9 +962,12 @@ class NexaKeyboardService : InputMethodService() {
                     val alt = def.alt
                     // v2.5.18 — long-press-এ Gboard-এর মতো পপআপ:
                     // alt সরাসরি টাইপ হয় না, পপআপে বড় করে দেখায়।
+                    // v2.7.5 — একটাই hidden alt থাকলে চেপে ধরলেই
+                    // সেটা অটো বসে (পপআপ নয়, সোয়াইপ নয়); একাধিক
+                    // alt থাকলে আগের মতো পপআপ + গ্লাইড-সিলেক্ট।
                     val longPress: ((View) -> Unit)? =
                         if (alt != null) {
-                            { anchor -> showAltPopup(anchor, listOf(alt)) }
+                            { anchor -> handleAltLongPress(anchor, listOf(alt)) }
                         } else {
                             null
                         }
@@ -952,24 +999,19 @@ class NexaKeyboardService : InputMethodService() {
                     // ট্রান্সপারেন্ট (লেবেল/তীর আগের মতোই দেখাবে)।
                     // Shift চালু থাকলে আগের মতোই ভরা থাকে।
                     val pillBg: GradientDrawable? = when (k.type) {
-                        // v2.7.4 — Space: ব্যাকগ্রাউন্ড ট্রান্সপারেন্টই
-                        // থাকে, তবে চারপাশে চিকন সাদা বর্ডার — নইলে
-                        // স্পেস বার কতটুকু জায়গা জুড়ে আছে বোঝা যায় না।
+                        // v2.7.5 — Space: সাদা বর্ডার তুলে হালকা ধূসর
+                        // ভরাট — বর্ডার ছাড়াই এরিয়াটা বোঝা যায়।
                         SpecialKey.SPACE -> GradientDrawable().apply {
                             shape = GradientDrawable.RECTANGLE
                             cornerRadius = 0f
-                            setColor(Color.TRANSPARENT)
-                            setStroke(dp(1), Color.WHITE)
+                            setColor(spaceFillColor())
                         }
-                        // v2.5.17 — Shift চালু থাকলে কি-টা ভরা দেখায়
-                        // (আইকন একই থাকে, Gboard-এর মতো)।
-                        SpecialKey.SHIFT -> if (effectiveShift()) {
-                            GradientDrawable().apply {
-                                shape = GradientDrawable.RECTANGLE
-                                cornerRadius = dp(24).toFloat()
-                                setColor(specialBg())
-                            }
-                        } else null
+                        // v2.7.5 — Shift: সবসময় ২dp মোটা বর্ডার;
+                        // চালু থাকলে ভেতরটা ভরা (ইনফিল)।
+                        SpecialKey.SHIFT -> shiftKeyBackground(effectiveShift())
+                        // v2.7.5 — Enter: নতুন চিকন বর্ডার — স্পেসের
+                        // পুরনো ১dp বর্ডারের চেয়েও চিকন হেয়ারলাইন।
+                        SpecialKey.ENTER -> enterBorderBackground()
                         else -> null
                     }
                     val textOverride =
@@ -1007,7 +1049,11 @@ class NexaKeyboardService : InputMethodService() {
                             sideMarginDp = if (tight && k.type != SpecialKey.SPACE) 1 else 2,
                             rowHeightPx = rowHeightPx
                         )
-                    if (k.type == SpecialKey.SHIFT) shiftKeyView = keyView
+                    if (k.type == SpecialKey.SHIFT) {
+                        shiftKeyView = keyView
+                        shiftIconView =
+                            (keyView as? android.view.ViewGroup)?.getChildAt(0) as? ImageView
+                    }
                     row.addView(keyView)
                 }
             }
@@ -1044,6 +1090,7 @@ class NexaKeyboardService : InputMethodService() {
         "paste" to "Paste",
         "undo" to "Undo",
         "redo" to "Redo",
+        "selectall" to "Select All",
         "settings" to "Settings"
     )
 
@@ -1057,6 +1104,7 @@ class NexaKeyboardService : InputMethodService() {
         "paste" -> SpecialKey.PASTE
         "undo" -> SpecialKey.UNDO
         "redo" -> SpecialKey.REDO
+        "selectall" -> SpecialKey.SELECT_ALL
         "settings" -> SpecialKey.SETTINGS
         else -> null
     }
@@ -1072,6 +1120,7 @@ class NexaKeyboardService : InputMethodService() {
         "rewrite" -> R.drawable.ic_rewrite
         "undo" -> R.drawable.ic_undo
         "redo" -> R.drawable.ic_redo
+        "selectall" -> R.drawable.ic_select_all
         else -> null
     }
 
@@ -1551,11 +1600,12 @@ class NexaKeyboardService : InputMethodService() {
                 }
             )
         }
-        // v2.7.3 — প্যাডের Enter-ও ধূসর পিল নয়: ট্রান্সপারেন্ট
-        // রেক্ট্যাঙ্গুলার বক্স (অক্ষরের সারির Enter-এর মতোই)।
+        // v2.7.5 — প্যাডের Enter-ও ধূসর পিল নয়: ট্রান্সপারেন্ট
+        // রেক্ট্যাঙ্গুলার বক্স + অক্ষরের সারির Enter-এর মতোই
+        // চিকন বর্ডার।
         bottom.addView(
             makeKeyView("⏎", null, 1f, keyFontSizeSp, { onSpecialKey(SpecialKey.ENTER) },
-                null, null, enterTextColor(), null, R.drawable.ic_enter, padH, 28),
+                null, enterBorderBackground(), enterTextColor(), null, R.drawable.ic_enter, padH, 28),
             LinearLayout.LayoutParams(0, dp(padH), 1.3f).apply {
                 setMargins(dp(2), dp(3), dp(2), dp(3))
             }
@@ -1995,6 +2045,22 @@ class NexaKeyboardService : InputMethodService() {
         }
     }
 
+    /** v2.7.5 — টুলবারে Select All: বর্তমান ফিল্ডের সব লেখা
+     *  সিলেক্ট করো — তারপর ব্যাকস্পেস দিলেই সব মুছে যাবে।
+     *  লেখা না থাকলে কিছু করে না (হালকা টোস্ট)। */
+    private fun selectAllText() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(100000, 0)?.toString() ?: ""
+        val after = ic.getTextAfterCursor(100000, 0)?.toString() ?: ""
+        val total = before.length + after.length
+        if (total == 0) {
+            toast("Nothing to select")
+            return
+        }
+        ic.setSelection(0, total)
+        updateSuggestions()
+    }
+
     /** Long-press a key: type its small secondary symbol. A Latin
      *  letter is never typed in Bangla mode (safety guard — the
      *  direct layout has no Latin alternates). */
@@ -2026,6 +2092,17 @@ class NexaKeyboardService : InputMethodService() {
      *  commitHighlightedAltPopup দেখো)। সরাসরি ট্যাপও আগের
      *  মতোই কাজ করে (item-এর OnClickListener)। ব্যাক চাপলে
      *  পপআপ বন্ধ হয় — onKeyDown দেখো। */
+    /** v2.7.5 — long-press-এ alt বসানো: একটাই alt থাকলে চেপে
+     *  ধরলেই অটো বসে যায় (পপআপ আসে না, উপরে সোয়াইপ করতে হয়
+     *  না); একাধিক alt থাকলে আগের মতো পপআপ + গ্লাইড-সিলেক্ট। */
+    private fun handleAltLongPress(anchor: View, alts: List<String>) {
+        if (alts.size == 1) {
+            commitAlt(alts[0])
+            return
+        }
+        showAltPopup(anchor, alts)
+    }
+
     private fun showAltPopup(anchor: View, alts: List<String>) {
         dismissAltPopup()
         val row = LinearLayout(this).apply {
@@ -2163,32 +2240,57 @@ class NexaKeyboardService : InputMethodService() {
     private fun autoShiftActive(): Boolean =
         mode == Mode.ENGLISH && !autoShiftSuppressed && isSentenceStart()
 
-    /** আসল Shift অবস্থা: হাতে চাপা Shift, বা অটো-শিফট। */
-    private fun effectiveShift(): Boolean = shift || autoShiftActive()
+    /** আসল Shift অবস্থা: হাতে চাপা Shift, ক্যাপস লক, বা অটো-শিফট। */
+    private fun effectiveShift(): Boolean = shift || capsLock || autoShiftActive()
 
     /** অটো-ক্যাপিটাল শুধু ইংরেজি অক্ষরের কি-তে (a–z) — নম্বর/
      *  চিহ্নের কি-তে Shift-এর নিজের আউটপুটই থাকবে। */
     private fun isAutoCapitalLetter(def: KeyDef): Boolean =
         mode == Mode.ENGLISH && def.output.length == 1 && def.output[0] in 'a'..'z'
 
+    /** v2.7.5 — Shift কি-র ব্যাকগ্রাউন্ড: সবসময় ২dp মোটা
+     *  বর্ডার; চালু থাকলে (হাতে Shift / অটো-শিফট / ক্যাপস লক)
+     *  ভেতরটা ভরা (ইনফিল), বন্ধ থাকলে শুধু বর্ডার। */
+    private fun shiftKeyBackground(active: Boolean): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(10).toFloat()
+            setColor(if (active) specialBg() else Color.TRANSPARENT)
+            setStroke(dp(2), altTextColor())
+        }
+
+    /** v2.7.5 — Space বারের ভরাট: হালকা ধূসর (বর্ডার নেই)। */
+    private fun spaceFillColor() = specialBg()
+
+    /** v2.7.5 — Enter-এর বর্ডার: ০.৫dp হেয়ারলাইন — স্পেসের
+     *  পুরনো ১dp বর্ডারের চেয়ে চিকন; ভেতর ট্রান্সপারেন্ট। */
+    private fun enterBorderBackground(): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 0f
+            setColor(Color.TRANSPARENT)
+            setStroke(enterBorderWidthPx(), altTextColor())
+        }
+
+    private fun enterBorderWidthPx(): Int =
+        (resources.displayMetrics.density * 0.5f).toInt().coerceAtLeast(1)
+
     /** v2.7.4 — Shift কি-র ভরা/খালি অবস্থা জায়গাতেই বদলাও
      *  (পুরো ভিউ rebuild না করে): বাক্যের শুরুতে অটো-শিফট
      *  চালু দেখাবে, অক্ষর বসলে বা Shift অফ করলে খালি হবে।
      *  updateSuggestions() থেকে ডাকা হয় — প্রতিটা কমিট/
-     *  ডিলিটের পরেই চলে। */
+     *  ডিলিটের পরেই চলে। v2.7.5 — ক্যাপস লক থাকলে তীর
+     *  আইকনটাও বদলে লক-আইকন হয় (নিচে দাগসহ তীর)। */
     private fun updateShiftKeyVisual() {
         val active = effectiveShift()
-        if (lastShownShiftState == active) return
+        val locked = capsLock
+        if (lastShownShiftState == active && lastShownCapsLock == locked) return
         lastShownShiftState = active
-        shiftKeyView?.background = if (active) {
-            GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(24).toFloat()
-                setColor(specialBg())
-            }
-        } else {
-            null
-        }
+        lastShownCapsLock = locked
+        shiftKeyView?.background = shiftKeyBackground(active)
+        shiftIconView?.setImageResource(
+            if (locked) R.drawable.ic_shift_lock else R.drawable.ic_shift
+        )
     }
 
     private fun onCharKey(def: KeyDef) {
@@ -2199,7 +2301,9 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.4 — অটো-ক্যাপিটাল: বাক্যের শুরুতে (শুধু ইংরেজি,
         // শুধু অক্ষরের কি) Shift যেন চালু — নম্বর/চিহ্নের কি-তে
         // হাতে চাপা Shift-এর আউটপুটই থাকবে।
-        val effShift = shift || (autoShiftActive() && isAutoCapitalLetter(def))
+        // v2.7.5 — ক্যাপস লক থাকলে সেটাই জেতে; অক্ষর বসলে
+        // ক্যাপস লক অফ হয় না (শুধু Shift চাপলেই অফ)।
+        val effShift = capsLock || shift || (autoShiftActive() && isAutoCapitalLetter(def))
         val out = if (effShift) def.shiftOutput ?: def.output else def.output
         val outIsConsonant = if (effShift) def.shiftIsConsonant else def.isConsonant
         val outIsPreBase = if (effShift) def.shiftIsPreBase else def.isPreBase
@@ -2213,7 +2317,7 @@ class NexaKeyboardService : InputMethodService() {
         // যেকোনো অক্ষর বসলেই অটো-শিফটের suppression রিসেট —
         // পরের বাক্যের শুরুতে আবার অটো-শিফট চালু হবে।
         autoShiftSuppressed = false
-        if (effShift) {
+        if (effShift && !capsLock) {
             shift = false
             refreshKeyboard()
         } else {
@@ -2227,10 +2331,25 @@ class NexaKeyboardService : InputMethodService() {
         val ic = currentInputConnection
         when (type) {
             SpecialKey.SHIFT -> {
-                // v2.7.4 — অটো-শিফট চালু থাকলে (বাক্যের শুরু) Shift
-                // চাপা মানে সেটা অফ করা — মুরাদের ইচ্ছাই জিতবে;
-                // নইলে আগের মতো টগল।
-                if (autoShiftActive() && !shift) {
+                // v2.7.5 — ক্যাপস লক (Gboard-ধাঁচে): ৩৫০ms-এর
+                // ভেতরে দ্বিতীয় ট্যাপ = ক্যাপস লক টগল (সব অক্ষর
+                // বড় হাতের, শুধু Shift চাপলেই অফ); একক ট্যাপ =
+                // শুধু পরের অক্ষর বড় হাতের (আগের মতো)। ক্যাপস
+                // লক চালু থাকলে একক ট্যাপে সেটা বন্ধ হয়।
+                val now = SystemClock.uptimeMillis()
+                val doubleTap = now - lastShiftTapTime < 350L
+                lastShiftTapTime = now
+                if (doubleTap) {
+                    capsLock = !capsLock
+                    shift = false
+                    autoShiftSuppressed = false
+                } else if (capsLock) {
+                    capsLock = false
+                    shift = false
+                } else if (autoShiftActive() && !shift) {
+                    // v2.7.4 — অটো-শিফট চালু থাকলে (বাক্যের শুরু)
+                    // Shift চাপা মানে সেটা অফ করা — মুরাদের ইচ্ছাই
+                    // জিতবে; নইলে আগের মতো টগল।
                     autoShiftSuppressed = true
                 } else {
                     shift = !shift
@@ -2267,6 +2386,7 @@ class NexaKeyboardService : InputMethodService() {
                 mode = if (mode == Mode.BANGLA) Mode.ENGLISH else Mode.BANGLA
                 lastLangMode = mode
                 shift = false
+                capsLock = false
                 autoShiftSuppressed = false
                 refreshKeyboard()
             }
@@ -2275,6 +2395,7 @@ class NexaKeyboardService : InputMethodService() {
                 mode = Mode.SYMBOLS
                 symbolsPage = 0
                 shift = false
+                capsLock = false
                 autoShiftSuppressed = false
                 toolbarPanelOpen = false
                 refreshKeyboard()
@@ -2290,6 +2411,7 @@ class NexaKeyboardService : InputMethodService() {
                 clipboardEditMode = false
                 toolbarPanelOpen = false
                 shift = false
+                capsLock = false
                 autoShiftSuppressed = false
                 refreshKeyboard()
             }
@@ -2337,6 +2459,7 @@ class NexaKeyboardService : InputMethodService() {
             SpecialKey.PASTE -> doPaste()
             SpecialKey.UNDO -> doUndo()
             SpecialKey.REDO -> doRedo()
+            SpecialKey.SELECT_ALL -> selectAllText()
         }
     }
 
@@ -2503,7 +2626,9 @@ class NexaKeyboardService : InputMethodService() {
                     }
                 }
                 is GeminiClient.GeminiResult.Fail -> {
-                    toast("Gemini audio failed (${result.reason}) — try speaking again with phone voice typing")
+                    // v2.7.5 — ব্যর্থতা নীরবে নয়: লম্বা টোস্টে
+                    // কারণসহ জানাও, তারপর ফোনের ভয়েসে ফেরো।
+                    Toast.makeText(this, "Gemini audio failed (${result.reason}) — try speaking again with phone voice typing", Toast.LENGTH_LONG).show()
                     startRecognizerVoiceTyping()
                 }
             }
@@ -2546,6 +2671,49 @@ class NexaKeyboardService : InputMethodService() {
         )
     }
 
+    /** v2.7.5 — ভয়েস ক্যান্সেল বাটন দেখানো/লুকানো (শোনা বা
+     *  "লিখছে" অবস্থায় দেখায়, থামলে লুকায়)। */
+    private fun updateVoiceCancelButton(show: Boolean) {
+        voiceCancelButtonView?.visibility = if (show) View.VISIBLE else View.GONE
+        updateStripVisibility()
+    }
+
+    /** v2.7.5 — ভয়েস ক্যান্সেল: রেকর্ডিং থামাও, জমানো ভয়েস
+     *  বাফার মুছে ফেলো, কিছুই লেখা বসবে না। Gemini "লিখছে"
+     *  পর্যায়ে থাকলেও (উত্তর আসার আগে) ক্যান্সেল করলে ওই
+     *  উত্তরের লেখা আর বসবে না (সেশন নম্বর বাড়িয়ে দাও)।
+     *  মাইক বাটন চাপা = থামা + লেখা বসা (আগের মতোই) — ক্যান্সেল
+     *  আলাদা বোতামে। */
+    private fun cancelVoiceTyping() {
+        if (!isVoiceListening && micAnimState == 0) return
+        // চলতি Gemini উত্তরের লেখা যাতে আর না বসে।
+        voiceCommitSession++
+        geminiAudioSession++
+        // জমানো কথা মুছে ফেলো — কিছুই বসবে না।
+        voiceSegments.clear()
+        voicePendingPartial = null
+        voiceSegmentSaved = ""
+        voiceDetectedLanguage = null
+        // রেকর্ডিং/শোনা থামাও — কমিট ছাড়াই।
+        geminiAudioRecorder?.let { rec ->
+            try { rec.stop()?.delete() } catch (e: Exception) { }
+        }
+        geminiAudioRecorder = null
+        voiceUseGeminiAudio = false
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
+        voiceRestartRunnable = null
+        voiceRestartAttempts = 0
+        voiceErrorStreak = 0
+        voiceUnknownErrorStreak = 0
+        isVoiceListening = false
+        setVoiceBeepsMuted(false)
+        updateMicIcon()
+        stopMicAnimation()
+        toast("Voice typing cancelled — nothing was written")
+    }
+
     /** v2.7.3 — মাইক বাটনের অ্যানিমেশন, সাজেশন বারের
      *  "Listening…"/"Writing…" লেখার বদলে: শোনার সময় বাটন
      *  ধীরে পালস করে (বড়-ছোট হয়), লেখার/ঠিক করার সময়
@@ -2554,6 +2722,7 @@ class NexaKeyboardService : InputMethodService() {
      *  স্থির থাকে। দুই ভয়েস পথেই (recognizer + Gemini-অডিও)
      *  একই অ্যানিমেশন। */
     private fun startMicAnimationListening() {
+        updateVoiceCancelButton(true)
         if (micAnimState == 1 && micAnimator != null) return
         micAnimState = 1
         val view = micButtonView ?: return
@@ -2570,6 +2739,7 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun startMicAnimationWriting() {
+        updateVoiceCancelButton(true)
         if (micAnimState == 2 && micAnimator != null) return
         micAnimState = 2
         val view = micButtonView ?: return
@@ -2592,6 +2762,7 @@ class NexaKeyboardService : InputMethodService() {
     private fun stopMicAnimation() {
         micAnimState = 0
         stopMicAnimatorOnly()
+        updateVoiceCancelButton(false)
         updateSuggestions()
     }
 
@@ -3127,6 +3298,9 @@ class NexaKeyboardService : InputMethodService() {
         val key = SettingsStore.geminiKey(this)
         if (key.isBlank()) {
             // কী নেই — প্রতি সেগমেন্টে লোকাল যতিচিহ্ন বসিয়ে বসাও।
+            // v2.7.5 — নীরবে নয়: কী না থাকায় AI refine হয়নি,
+            // শোনা লেখাটাই বসেছে — স্পষ্ট করে জানাও।
+            Toast.makeText(this, "No Gemini key — voice text kept as heard (set a key in Settings for AI refine)", Toast.LENGTH_LONG).show()
             pushUndoSnapshot()
             ic.commitText("${punctuateVoiceBuffer(segments, isBanglaSpoken(segments.joinToString(" ")))} ", 1)
             stopMicAnimation()
@@ -3141,6 +3315,10 @@ class NexaKeyboardService : InputMethodService() {
         // সীমানায় ভাগ করে প্রতিটা ভাগ (~৩০০০ অক্ষর) আলাদা করে
         // refine করা হয়, তারপর refined ভাগগুলো জোড়া দিয়ে বসানো
         // হয়। ছোট লেখায় আগের মতোই একবারে refine হয়।
+        // v2.7.5 — ক্যান্সেল সেশন (refineAndCommitVoice দেখো):
+        // ক্যান্সেল করলে voiceCommitSession বাড়ে, এই উত্তরের
+        // লেখা আর বসবে না।
+        val commitSession = voiceCommitSession
         val chunks = splitVoiceSegments(segments)
         if (chunks.size <= 1) {
             refineAndCommitVoice(chunks.first(), key, isBanglaSpoken(chunks.first().joinToString(" ")))
@@ -3156,12 +3334,13 @@ class NexaKeyboardService : InputMethodService() {
                 pushUndoSnapshot()
                 target.commitText("${refinedParts.joinToString(" ")} ", 1)
                 if (anyRefineFailed) {
-                    toast("Part of AI refine failed — the original text was kept for that part")
+                    Toast.makeText(this, "Part of AI refine failed — the original text was kept for that part", Toast.LENGTH_LONG).show()
                 }
                 updateSuggestions()
                 return
             }
             refineVoiceChunk(chunks[index].joinToString(" ").trim(), key) { result ->
+                if (commitSession != voiceCommitSession) return@refineVoiceChunk
                 when (result) {
                     is GeminiClient.GeminiResult.Ok -> refinedParts.add(result.text)
                     is GeminiClient.GeminiResult.Fail -> {
@@ -3197,7 +3376,11 @@ class NexaKeyboardService : InputMethodService() {
         key: String,
         isBangla: Boolean
     ) {
+        // v2.7.5 — ক্যান্সেল সেশন: ক্যান্সেল করলে voiceCommitSession
+        // বাড়ে — তখন এই উত্তরের লেখা আর বসবে না।
+        val commitSession = voiceCommitSession
         refineVoiceChunk(chunkSegments.joinToString(" ").trim(), key) { result ->
+            if (commitSession != voiceCommitSession) return@refineVoiceChunk
             // রিফাইন শেষ হতে হতে নতুন সেশন শুরু হয়ে গিয়ে থাকলে
             // স্ট্যাটাস মোছা যাবে না — সেটা নতুন সেগমেন্টের "Listening…"।
             if (!isVoiceListening) stopMicAnimation()
@@ -3210,7 +3393,9 @@ class NexaKeyboardService : InputMethodService() {
                 is GeminiClient.GeminiResult.Fail -> {
                     pushUndoSnapshot()
                     target.commitText("${punctuateVoiceBuffer(chunkSegments, isBangla)} ", 1)
-                    toast("AI refine failed — the original text was kept (${result.reason})")
+                    // v2.7.5 — ব্যর্থতা নীরবে নয়: লম্বা টোস্টে
+                    // কারণসহ জানাও (আসল লেখাটাই বসেছে)।
+                    Toast.makeText(this, "AI refine failed (${result.reason}) — original text kept", Toast.LENGTH_LONG).show()
                 }
             }
             updateSuggestions()
@@ -3483,8 +3668,9 @@ class NexaKeyboardService : InputMethodService() {
         val strip = suggestionStripView ?: return
         val hasSuggestion = suggestionViews.any { it.text.isNotEmpty() }
         val chipVisible = clipboardChipView?.visibility == View.VISIBLE
+        val cancelVisible = voiceCancelButtonView?.visibility == View.VISIBLE
         strip.visibility =
-            if (hasSuggestion || chipVisible) View.VISIBLE else View.GONE
+            if (hasSuggestion || chipVisible || cancelVisible) View.VISIBLE else View.GONE
     }
 
     // v2.7.3 — setVoiceStatus ডিলিট: স্ট্যাটাস লেখা আর সাজেশন

@@ -97,7 +97,8 @@ object GeminiClient {
             "Keep the meaning exactly and keep the same language as the " +
             "transcript (use Bengali punctuation for Bengali text). If the " +
             "transcript is Bengali written in Latin (Roman) letters, rewrite it " +
-            "in Bengali script; if it is English, keep it in English. Drop filler " +
+            "in Bengali script — Bengali must NEVER be output in Latin/Roman " +
+            "letters; if it is English, keep it in English. Drop filler " +
             "words like 'um', 'uh' and repeated self-corrections, and return ONLY " +
             "the refined text, with no explanation and no quotes around it.\n\n" +
             "Transcript:\n$raw"
@@ -126,7 +127,8 @@ object GeminiClient {
             "Keep the meaning exactly and keep the same language as the " +
             "transcript (use Bengali punctuation for Bengali text). If the " +
             "transcript is Bengali written in Latin (Roman) letters, rewrite it " +
-            "in Bengali script; if it is English, keep it in English. Drop filler " +
+            "in Bengali script — Bengali must NEVER be output in Latin/Roman " +
+            "letters; if it is English, keep it in English. Drop filler " +
             "words like 'um', 'uh' and repeated self-corrections, and return ONLY " +
             "the refined text, with no explanation and no quotes around it.\n\n" +
             "Transcript:\n$raw"
@@ -159,10 +161,13 @@ object GeminiClient {
             "Keep the meaning exactly and keep the same language as the " +
             "transcript (use Bengali punctuation for Bengali text). If the " +
             "transcript is Bengali written in Latin (Roman) letters, rewrite it " +
-            "in Bengali script; if it is English, keep it in English. Drop filler " +
+            "in Bengali script — Bengali must NEVER be output in Latin/Roman " +
+            "letters; if it is English, keep it in English. Drop filler " +
             "words like 'um', 'uh' and repeated self-corrections. Finally, " +
-            "rewrite the result in a professional, formal tone, keeping the " +
-            "meaning and the language exactly the same. Return ONLY the " +
+            "you MUST rewrite the result in a professional, formal tone — " +
+            "do not return the input unchanged; even short casual sentences " +
+            "must become formal and polite — keeping the meaning and the " +
+            "language exactly the same. Return ONLY the " +
             "rewritten text, with no explanation and no quotes around it.\n\n" +
             "Transcript:\n$raw"
         generateDetailed(prompt, apiKey, callback)
@@ -271,24 +276,34 @@ object GeminiClient {
             "Transcribe the speech in this audio exactly as spoken, " +
                 "word for word. Do not correct grammar, do not add " +
                 "punctuation that was not spoken, do not rewrite " +
-                "anything. If Bengali, write in Bengali script. If " +
+                "anything. If Bengali, write in Bengali script — " +
+                "NEVER write Bengali in Latin/Roman letters. If " +
                 "English, write in English. Return ONLY the " +
                 "transcription, with no explanation and no quotes " +
                 "around it."
         } else if (professional) {
             "Transcribe the speech in this audio exactly, in the " +
-                "language spoken. If Bengali, write in Bengali script. If " +
-                "English, write in English. Add proper punctuation. Then " +
-                "rewrite the transcription in a professional, formal tone, " +
-                "keeping the meaning and the language exactly the same. Return " +
-                "ONLY the rewritten text, with no explanation and no quotes " +
+                "language spoken. If Bengali, write in Bengali script — " +
+                "NEVER write Bengali in Latin/Roman letters. If English, " +
+                "write in English. Add proper punctuation: a question " +
+                "ends with '?', a statement ends with '।' (Bengali) or " +
+                "'.' (English), and add commas where they fit naturally. " +
+                "Then you MUST rewrite the transcription in a " +
+                "professional, formal tone — do not return the " +
+                "transcription unchanged; even short casual sentences " +
+                "must become formal and polite — keeping the meaning " +
+                "and the language exactly the same. Return ONLY the " +
+                "rewritten text, with no explanation and no quotes " +
                 "around it."
         } else {
             "Transcribe the speech in this audio exactly, in the " +
-                "language spoken. If Bengali, write in Bengali script. If " +
-                "English, write in English. Add proper punctuation. Return " +
-                "ONLY the transcription, with no explanation and no quotes " +
-                "around it."
+                "language spoken. If Bengali, write in Bengali script — " +
+                "NEVER write Bengali in Latin/Roman letters. If English, " +
+                "write in English. Add proper punctuation: a question " +
+                "ends with '?', a statement ends with '।' (Bengali) or " +
+                "'.' (English), and add commas where they fit naturally. " +
+                "Keep the sentences in the order spoken. Return ONLY the " +
+                "transcription, with no explanation and no quotes around it."
         }
         val audioBase64 = android.util.Base64.encodeToString(audioBytes, android.util.Base64.NO_WRAP)
         val parts = org.json.JSONArray()

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v2.7.5 — Settings সেকশন কার্ড: ট্রান্সপারেন্ট ব্যাকগ্রাউন্ড +
+     চিকন বর্ডার (মুরাদের আঁকা বর্ডারের মতো, 1dp #2A3B52)।
+     বাটনগুলোর নিজের ব্যাকগ্রাউন্ড (bg_dark_button) অক্ষত থাকে;
+     হেডার বার আগের মতো bg_dark_panel-ই থাকে। -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@android:color/transparent" />
+    <stroke
+        android:width="1dp"
+        android:color="#2A3B52" />
+    <corners android:radius="16dp" />
+</shape>

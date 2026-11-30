@@ -67,7 +67,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:background="@drawable/bg_dark_panel"
+            android:background="@drawable/bg_section_card"
             android:orientation="horizontal"
             android:padding="12dp">
 
@@ -94,7 +94,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="Gemini API key"
+            android:text="1. Gemini API key"
             android:textColor="#FFFFFF"
             android:textSize="17sp"
             android:textStyle="bold" />
@@ -103,7 +103,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_panel"
+            android:background="@drawable/bg_section_card"
             android:orientation="vertical"
             android:padding="16dp">
 
@@ -180,7 +180,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_panel"
+            android:background="@drawable/bg_section_card"
             android:orientation="vertical"
             android:padding="16dp">
 
@@ -228,7 +228,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_panel"
+            android:background="@drawable/bg_section_card"
             android:orientation="vertical"
             android:padding="16dp">
 
@@ -255,7 +255,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_panel"
+            android:background="@drawable/bg_section_card"
             android:orientation="vertical"
             android:padding="16dp">
 
@@ -289,7 +289,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_panel"
+            android:background="@drawable/bg_section_card"
             android:orientation="vertical"
             android:padding="16dp">
 
@@ -376,7 +376,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_panel"
+            android:background="@drawable/bg_section_card"
             android:orientation="vertical"
             android:padding="16dp">
 
@@ -411,7 +411,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_panel"
+            android:background="@drawable/bg_section_card"
             android:orientation="vertical"
             android:padding="16dp">
 
@@ -438,7 +438,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_panel"
+            android:background="@drawable/bg_section_card"
             android:orientation="vertical"
             android:padding="16dp">
 

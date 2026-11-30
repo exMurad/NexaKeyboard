@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- v2.7.5 — Caps lock: Gboard-style up arrow with a bar
+         underneath, so caps lock reads differently from a single
+         Shift. fillColor is black; the tint is set at runtime. -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M12,3L20,11h-5v9h-6v-9H4z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M4,21h16v2H4z" />
+</vector>
