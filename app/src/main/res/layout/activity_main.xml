@@ -73,7 +73,13 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="🎤 মাইক্রোফোন: অনুমতি দেওয়া হয়নি"
+                android:background="@drawable/bg_dark_button"
+                android:drawableStart="@drawable/ic_mic"
+                android:drawableTint="#FFFFFF"
+                android:drawablePadding="8dp"
+                android:padding="12dp"
+                android:text="মাইক্রোফোন: অনুমতি দেওয়া হয়নি"
+                android:textColor="#FFFFFF"
                 android:textSize="16sp"
                 android:textStyle="bold" />
 
@@ -120,7 +126,7 @@
                     android:id="@+id/btn_add_key"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:background="@drawable/bg_blue_pill"
+                    android:background="@drawable/bg_dark_button"
                     android:paddingStart="16dp"
                     android:paddingTop="10dp"
                     android:paddingEnd="16dp"
@@ -143,7 +149,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:background="@drawable/bg_blue_pill"
+                android:background="@drawable/bg_dark_button"
                 android:text="টেস্ট করুন"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp"
@@ -154,9 +160,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/bg_dark_button"
                 android:text="AI Studio থেকে কী নিন"
-                android:textColor="#5B9BF5"
+                android:textColor="#FFFFFF"
                 android:textSize="15sp" />
         </LinearLayout>
 
@@ -199,7 +205,7 @@
             android:textColor="#FFFFFF"
             android:textColorHint="#8A9BB0" />
 
-        <!-- 3. Tone (v2.5 — CleverType-এর ১৩টি টোন + নিজের কাস্টম টোন) -->
+        <!-- 3. Tone (v2.5.16 — শুধু Original আর Refine) -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -208,123 +214,24 @@
             android:textSize="17sp"
             android:textStyle="bold" />
 
-        <RadioGroup
+                <RadioGroup
             android:id="@+id/radio_tone"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
             <RadioButton
-                android:id="@+id/radio_tone_professional"
+                android:id="@+id/radio_tone_original"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Professional" />
+                android:text="Original" />
 
             <RadioButton
-                android:id="@+id/radio_tone_casual"
+                android:id="@+id/radio_tone_refine"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Casual" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_formal"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Formal" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_friendly"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Friendly" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_confident"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Confident" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_polite"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Polite" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_empathetic"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Empathetic" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_funny"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Funny" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_romantic"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Romantic" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_poetic"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Poetic" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_sarcastic"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Sarcastic" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_angry"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Angry" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_flirty"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Flirty" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_custom"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Custom (নিজের টোন লিখুন)" />
+                android:text="Refine" />
         </RadioGroup>
-
-        <LinearLayout
-            android:id="@+id/layout_custom_tone"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal"
-            android:visibility="gone">
-
-            <EditText
-                android:id="@+id/edit_custom_tone"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:background="#1E293B"
-                android:hint="নিজের টোন লিখুন — যেমন: মজার কিন্তু ভদ্র"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#8A9BB0" />
-
-            <Button
-                android:id="@+id/btn_save_custom_tone"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_dark_button"
-                android:text="Save"
-                android:textColor="#FFFFFF" />
-        </LinearLayout>
 
         <!-- 4. Autocorrect per language — CleverType-ধাঁচের কাঠামো:
              Settings › Typing › Auto-correction › By language.
@@ -377,47 +284,23 @@
             android:text="কি-র রং"
             android:textStyle="bold" />
 
-        <RadioGroup
+                <RadioGroup
             android:id="@+id/radio_key_colour"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal">
 
             <RadioButton
-                android:id="@+id/radio_colour_grey"
+                android:id="@+id/radio_colour_white"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Gboard grey" />
+                android:text="White" />
 
             <RadioButton
                 android:id="@+id/radio_colour_dark"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Dark" />
-
-            <RadioButton
-                android:id="@+id/radio_colour_blue"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Blue" />
-
-            <RadioButton
-                android:id="@+id/radio_colour_green"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Green" />
-
-            <RadioButton
-                android:id="@+id/radio_colour_purple"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Purple" />
-
-            <RadioButton
-                android:id="@+id/radio_colour_warm"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Warm" />
         </RadioGroup>
 
         <TextView
@@ -501,7 +384,7 @@
             android:text="প্রিসেট বাছলে ডার্ক/লাইট থিম আর কি-র রং একসাথে বদলে যাবে — উপরের এডিটর দিয়েও পরে বদলানো যাবে।"
             android:textSize="14sp" />
 
-        <RadioGroup
+                <RadioGroup
             android:id="@+id/radio_theme_preset"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -509,40 +392,16 @@
             android:orientation="horizontal">
 
             <RadioButton
-                android:id="@+id/radio_preset_gboard"
+                android:id="@+id/radio_preset_white"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Gboard" />
+                android:text="White" />
 
             <RadioButton
                 android:id="@+id/radio_preset_dark"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Dark" />
-
-            <RadioButton
-                android:id="@+id/radio_preset_blue"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Blue" />
-
-            <RadioButton
-                android:id="@+id/radio_preset_green"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Green" />
-
-            <RadioButton
-                android:id="@+id/radio_preset_purple"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Purple" />
-
-            <RadioButton
-                android:id="@+id/radio_preset_warm"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Warm" />
         </RadioGroup>
 
         <!-- v2.5 — কি-র ফন্ট সাইজ -->

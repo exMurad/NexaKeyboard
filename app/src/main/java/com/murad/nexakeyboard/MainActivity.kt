@@ -31,7 +31,7 @@ import androidx.core.content.ContextCompat
  *
  * Sections (top to bottom): microphone permission, Gemini API key
  * (save / update / clear / REAL test that calls Gemini), enable /
- * pick keyboard, Tone chooser (13 tones + custom tone), per-language
+ * pick keyboard, Tone chooser (Original / Refine only), per-language
  * autocorrect (Settings › Typing › Auto-correction › By language),
  * Bangla layout, theme editor (theme presets + key font size),
  * toolbar order (reorderable/hideable, incl. Ask AI + Rewrite),
@@ -53,17 +53,18 @@ class MainActivity : AppCompatActivity() {
 
     // Toolbar editor: every item, icon + name, in Settings.
     // The keyboard itself shows icons only, in the saved visible order.
+    // v2.5.16 — রঙিন emoji নয়, শুধু monochrome গ্লিফ/সাদা লেখা।
     private val toolbarLabels = mapOf(
         "grammar" to "✎ Grammar Fix",
-        "tone" to "🎭 Tone",
+        "tone" to "Tone",
         "askai" to "✦ Ask AI (Gemini)",
         "rewrite" to "↻ Rewrite",
-        "clipboard" to "📋 Clipboard",
-        "phrases" to "💬 Phrases",
-        "paste" to "📥 Paste",
+        "clipboard" to "Clipboard",
+        "phrases" to "Phrases",
+        "paste" to "Paste",
         "undo" to "↩ Undo",
         "redo" to "↪ Redo",
-        "settings" to "⚙️ Settings"
+        "settings" to "Settings"
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -154,49 +155,16 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // ---------- 3. Tone (v2.5 — CleverType-এর ১৩টি টোন + কাস্টম টোন) ----------
+        // ---------- 3. Tone (v2.5.16 — শুধু ২টা: Original আর Refine) ----------
         val toneGroup = findViewById<RadioGroup>(R.id.radio_tone)
         val toneToId = mapOf(
-            "Professional" to R.id.radio_tone_professional,
-            "Casual" to R.id.radio_tone_casual,
-            "Formal" to R.id.radio_tone_formal,
-            "Friendly" to R.id.radio_tone_friendly,
-            "Confident" to R.id.radio_tone_confident,
-            "Polite" to R.id.radio_tone_polite,
-            "Empathetic" to R.id.radio_tone_empathetic,
-            "Funny" to R.id.radio_tone_funny,
-            "Romantic" to R.id.radio_tone_romantic,
-            "Poetic" to R.id.radio_tone_poetic,
-            "Sarcastic" to R.id.radio_tone_sarcastic,
-            "Angry" to R.id.radio_tone_angry,
-            "Flirty" to R.id.radio_tone_flirty,
-            "Custom" to R.id.radio_tone_custom
+            "Original" to R.id.radio_tone_original,
+            "Refine" to R.id.radio_tone_refine
         )
-        val customToneLayout = findViewById<LinearLayout>(R.id.layout_custom_tone)
-        val editCustomTone = findViewById<EditText>(R.id.edit_custom_tone)
-        editCustomTone.setText(SettingsStore.customTone(this))
-        fun refreshCustomToneRow() {
-            customToneLayout.visibility =
-                if (SettingsStore.tone(this) == "Custom") View.VISIBLE else View.GONE
-        }
-        toneGroup.check(toneToId[SettingsStore.tone(this)] ?: R.id.radio_tone_professional)
-        refreshCustomToneRow()
+        toneGroup.check(toneToId[SettingsStore.tone(this)] ?: R.id.radio_tone_refine)
         toneGroup.setOnCheckedChangeListener { _, checkedId ->
-            val tone = toneToId.entries.firstOrNull { it.value == checkedId }?.key ?: "Professional"
+            val tone = toneToId.entries.firstOrNull { it.value == checkedId }?.key ?: "Refine"
             SettingsStore.prefs(this).edit().putString("tone", tone).apply()
-            refreshCustomToneRow()
-        }
-        findViewById<Button>(R.id.btn_save_custom_tone).setOnClickListener {
-            val text = editCustomTone.text.toString().trim()
-            if (text.isEmpty()) {
-                Toast.makeText(this, "কাস্টম টোন লিখুন", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            SettingsStore.saveCustomTone(this, text)
-            SettingsStore.prefs(this).edit().putString("tone", "Custom").apply()
-            toneGroup.check(R.id.radio_tone_custom)
-            refreshCustomToneRow()
-            Toast.makeText(this, "কাস্টম টোন সেভ হয়েছে ✓", Toast.LENGTH_SHORT).show()
         }
 
         // ---------- 4. Autocorrect per language ----------
@@ -221,18 +189,15 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.prefs(this).edit().putBoolean("dark_theme", checked).apply()
         }
 
+        // v2.5.16 — কি-র রং শুধু ২টা: White আর Dark।
         val colourGroup = findViewById<RadioGroup>(R.id.radio_key_colour)
         val colourToId = mapOf(
-            "grey" to R.id.radio_colour_grey,
-            "dark" to R.id.radio_colour_dark,
-            "blue" to R.id.radio_colour_blue,
-            "green" to R.id.radio_colour_green,
-            "purple" to R.id.radio_colour_purple,
-            "warm" to R.id.radio_colour_warm
+            "white" to R.id.radio_colour_white,
+            "dark" to R.id.radio_colour_dark
         )
-        colourGroup.check(colourToId[SettingsStore.keyColour(this)] ?: R.id.radio_colour_grey)
+        colourGroup.check(colourToId[SettingsStore.keyColour(this)] ?: R.id.radio_colour_dark)
         colourGroup.setOnCheckedChangeListener { _, checkedId ->
-            val v = colourToId.entries.firstOrNull { it.value == checkedId }?.key ?: "grey"
+            val v = colourToId.entries.firstOrNull { it.value == checkedId }?.key ?: "dark"
             SettingsStore.prefs(this).edit().putString("key_colour", v).apply()
         }
 
@@ -269,18 +234,15 @@ class MainActivity : AppCompatActivity() {
         // ---------- v2.5 — থিম প্রিসেট ----------
         // Picking a preset applies its dark/light + key colour at
         // once, and keeps the editor controls above in sync.
+        // v2.5.16 — থিম প্রিসেট শুধু ২টা: White আর Dark।
         val presetGroup = findViewById<RadioGroup>(R.id.radio_theme_preset)
         val presetToId = mapOf(
-            "Gboard" to R.id.radio_preset_gboard,
-            "Dark" to R.id.radio_preset_dark,
-            "Blue" to R.id.radio_preset_blue,
-            "Green" to R.id.radio_preset_green,
-            "Purple" to R.id.radio_preset_purple,
-            "Warm" to R.id.radio_preset_warm
+            "White" to R.id.radio_preset_white,
+            "Dark" to R.id.radio_preset_dark
         )
-        presetGroup.check(presetToId[SettingsStore.themePreset(this)] ?: R.id.radio_preset_gboard)
+        presetGroup.check(presetToId[SettingsStore.themePreset(this)] ?: R.id.radio_preset_dark)
         presetGroup.setOnCheckedChangeListener { _, checkedId ->
-            val name = presetToId.entries.firstOrNull { it.value == checkedId }?.key ?: "Gboard"
+            val name = presetToId.entries.firstOrNull { it.value == checkedId }?.key ?: "Dark"
             val preset = SettingsStore.THEME_PRESETS.firstOrNull { it.name == name }
                 ?: SettingsStore.THEME_PRESETS.first()
             SettingsStore.saveThemePreset(this, preset.name)
@@ -289,7 +251,7 @@ class MainActivity : AppCompatActivity() {
                 .putString("key_colour", preset.keyColour)
                 .apply()
             swTheme.isChecked = preset.dark
-            colourGroup.check(colourToId[preset.keyColour] ?: R.id.radio_colour_grey)
+            colourGroup.check(colourToId[preset.keyColour] ?: R.id.radio_colour_dark)
             Toast.makeText(this, "থিম প্রিসেট: ${preset.name} ✓", Toast.LENGTH_SHORT).show()
         }
 
@@ -369,19 +331,21 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * v2.4 — মাইক অনুমতির এক-লাইনের সারি (v2.5.15): বামে স্ট্যাটাস,
-     * ডানে ছোট "অনুমতি দিন" বাটন — অনুমতি থাকলে বাটন লুকানো থাকে,
-     * শুধু সবুজ "অনুমতি দেওয়া হয়েছে ✓" লাইনটা দেখায়।
+     * ডানে ছোট "অনুমতি দিন" বাটন — অনুমতি থাকলে বাটন লুকানো থাকে।
+     * v2.5.16 — স্ট্যাটাস লেখাটাও বাটনের মতো (bg_dark_button
+     * ব্যাকগ্রাউন্ড + সাদা লেখা, XML-এ বসানো) — 🎤 emoji নয়,
+     * mic vector আইকন (compound drawable)।
      */
     private fun refreshMicStatus() {
         val status = findViewById<TextView>(R.id.text_mic_status)
         val button = findViewById<Button>(R.id.btn_mic_permission)
         if (hasMicPermission()) {
-            status.text = "🎤 মাইক্রোফোন: অনুমতি দেওয়া হয়েছে ✓"
-            status.setTextColor(Color.parseColor("#4ADE80"))
+            status.text = "মাইক্রোফোন: অনুমতি দেওয়া হয়েছে ✓"
+            status.setTextColor(Color.parseColor("#FFFFFF"))
             button.visibility = View.GONE
         } else {
-            status.text = "🎤 মাইক্রোফোন: অনুমতি দেওয়া হয়নি"
-            status.setTextColor(Color.parseColor("#FF6B6B"))
+            status.text = "মাইক্রোফোন: অনুমতি দেওয়া হয়নি"
+            status.setTextColor(Color.parseColor("#FFFFFF"))
             button.text = "অনুমতি দিন"
             button.isEnabled = true
             button.visibility = View.VISIBLE

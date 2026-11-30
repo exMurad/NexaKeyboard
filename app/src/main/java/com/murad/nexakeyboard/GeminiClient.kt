@@ -104,6 +104,17 @@ object GeminiClient {
         generate(prompt, apiKey, callback)
     }
 
+    /** v2.5.16 — Refine (Tone = "Refine"): ব্যাকরণ ও যতিচিহ্ন
+     *  ঠিক করে লেখাটা পরিষ্কার ও স্বাভাবিক করো — অর্থ ও ভাষা
+     *  একই রাখো, শুধু ঠিক করা লেখাটাই ফেরত দাও। */
+    fun refineText(text: String, apiKey: String, callback: (String?) -> Unit) {
+        val prompt = "Refine the following text: fix grammar, spelling " +
+            "and punctuation, make it clear and natural, keeping the " +
+            "meaning and language the same. Return only the refined " +
+            "text, with no explanation.\n\nText:\n$text"
+        generate(prompt, apiKey, callback)
+    }
+
     /** v2.5 — Rewrite / Paraphrase (CleverType-style, via Gemini):
      *  restate the text in different words, same meaning, same
      *  language. Returns only the rewritten text. */

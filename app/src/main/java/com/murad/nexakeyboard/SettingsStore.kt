@@ -17,18 +17,15 @@ import org.json.JSONArray
  *  autocorrect_bangla  Boolean, default false
  *  autocorrect_english Boolean, default true
  *  dark_theme          Boolean, default true
- *  key_colour          String: "grey" | "dark" | "blue" | "green" |
- *                      "purple" | "warm", default "grey"
- *  theme_preset        String, one of THEME_PRESETS names, default "Gboard"
+ *  key_colour          String: "white" | "dark", default "dark"
+ *  theme_preset        String, one of THEME_PRESETS names, default "Dark"
  *  key_font_size       String: "small" | "medium" | "large", default "medium"
  *  key_shape           String: "rounded" | "square", default "rounded"
  *  keyboard_height     String: "short" | "medium" | "tall", default "short"
  *                      (v2.4 — was "medium"; the keyboard was too tall and
  *                      covered the whole display, so "short" is now default)
  *  number_row          Boolean, default true (show the Bangla/English number row)
- *  tone                String: one of TONES, or "Custom" (then
- *                      custom_tone holds the user's own tone text)
- *  custom_tone         String, the user's own tone text, default ""
+ *  tone                String: one of TONES ("Original" | "Refine")
  *  quick_phrases       String, JSON array of strings
  *  clipboard_history   String, JSON array of strings (last 10)
  */
@@ -57,26 +54,21 @@ object SettingsStore {
         "grammar", "tone", "askai", "rewrite", "clipboard", "settings"
     )
     val DEFAULT_PHRASES = listOf("ছয়গাঁও ফার্মেসি", "ধন্যবাদ", "আসসালামু আলাইকুম")
-    // v2.5 — CleverType's 13 tones.
-    val TONES = listOf(
-        "Professional", "Friendly", "Formal", "Casual", "Confident",
-        "Polite", "Empathetic", "Funny", "Romantic", "Poetic",
-        "Sarcastic", "Angry", "Flirty"
-    )
-    val KEY_COLOURS = listOf("grey", "dark", "blue", "green", "purple", "warm")
+    // v2.5.16 — শুধু ২টা টোন: Original (কোনো বদল নয়) আর
+    // Refine (Gemini দিয়ে লেখা পরিষ্কার করা)।
+    val TONES = listOf("Original", "Refine")
+    val KEY_COLOURS = listOf("white", "dark")
     val KEY_SHAPES = listOf("rounded", "square")
     val KEYBOARD_HEIGHTS = listOf("short", "medium", "tall")
 
-    /** Theme presets (v2.5, CleverType-style): name, dark theme?, key colour. */
+    /** Theme preset: name, dark theme?, key colour. */
     data class ThemePreset(val name: String, val dark: Boolean, val keyColour: String)
 
+    // v2.5.16 — শুধু ২টা প্রিসেট: White (লাইট থিম, সাদা কি)
+    // আর Dark (ডার্ক থিম, ডার্ক কি)।
     val THEME_PRESETS = listOf(
-        ThemePreset("Gboard", true, "grey"),
-        ThemePreset("Dark", true, "dark"),
-        ThemePreset("Blue", true, "blue"),
-        ThemePreset("Green", true, "green"),
-        ThemePreset("Purple", true, "purple"),
-        ThemePreset("Warm", false, "warm")
+        ThemePreset("White", false, "white"),
+        ThemePreset("Dark", true, "dark")
     )
 
     val KEY_FONT_SIZES = listOf("small", "medium", "large")
@@ -227,8 +219,12 @@ object SettingsStore {
     fun isDarkTheme(context: Context): Boolean =
         prefs(context).getBoolean("dark_theme", true)
 
-    fun keyColour(context: Context): String =
-        prefs(context).getString("key_colour", "grey") ?: "grey"
+    // v2.5.16 — শুধু "white" | "dark"; আগের রং (grey/blue/…)
+    // থাকলে "dark" ধরে নেওয়া হয়।
+    fun keyColour(context: Context): String {
+        val v = prefs(context).getString("key_colour", "dark") ?: "dark"
+        return if (v in KEY_COLOURS) v else "dark"
+    }
 
     fun keyShape(context: Context): String =
         prefs(context).getString("key_shape", "rounded") ?: "rounded"
@@ -239,28 +235,21 @@ object SettingsStore {
     fun showNumberRow(context: Context): Boolean =
         prefs(context).getBoolean("number_row", true)
 
-    fun tone(context: Context): String =
-        prefs(context).getString("tone", "Professional") ?: "Professional"
-
-    /** The user's own tone text, used when tone() == "Custom". */
-    fun customTone(context: Context): String =
-        prefs(context).getString("custom_tone", "") ?: ""
-
-    fun saveCustomTone(context: Context, text: String) {
-        prefs(context).edit().putString("custom_tone", text.trim()).apply()
+    // v2.5.16 — শুধু "Original" | "Refine"; আগের সেভ করা
+    // টোন (Professional ইত্যাদি) থাকলে "Refine" ধরে নেওয়া হয়।
+    fun tone(context: Context): String {
+        val t = prefs(context).getString("tone", "Refine") ?: "Refine"
+        return if (t in TONES) t else "Refine"
     }
 
-    /** The tone Gemini should actually use: the custom text when the
-     *  user picked "Custom", otherwise the chosen preset tone. */
-    fun effectiveTone(context: Context): String {
-        val t = tone(context)
-        if (t != "Custom") return t
-        return customTone(context).ifBlank { "Professional" }
-    }
+    /** The tone Gemini should actually use. */
+    fun effectiveTone(context: Context): String = tone(context)
 
-    /** Theme preset name, default "Gboard". */
-    fun themePreset(context: Context): String =
-        prefs(context).getString("theme_preset", "Gboard") ?: "Gboard"
+    /** Theme preset name, default "Dark". */
+    fun themePreset(context: Context): String {
+        val t = prefs(context).getString("theme_preset", "Dark") ?: "Dark"
+        return if (THEME_PRESETS.any { it.name == t }) t else "Dark"
+    }
 
     fun themePresetDef(context: Context): ThemePreset =
         THEME_PRESETS.firstOrNull { it.name == themePreset(context) }
