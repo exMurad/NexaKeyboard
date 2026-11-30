@@ -13,6 +13,7 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -101,6 +102,10 @@ class NexaKeyboardService : InputMethodService() {
     private val suggestionViews = mutableListOf<TextView>()
     private var clipboardChipView: TextView? = null
     private var clipboardFullText: String? = null
+    // v2.5.14 — সাজেশন স্ট্রিপের রেফারেন্স (visibility ঠিক করতে)
+    // আর চিপ থেকে শেষ পেস্ট করা লেখা (সেটা আর চিপে দেখাবে না)।
+    private var suggestionStripView: View? = null
+    private var lastPastedClipboardText: String? = null
     /** While voice typing is active, the middle suggestion shows the
      *  live status ("🎤 শুনছি…" or "AI ঠিক করছে…") instead of word
      *  suggestions. v2.5.11 — বলা কথা আর কোথাও দেখানো হয় না;
@@ -241,20 +246,38 @@ class NexaKeyboardService : InputMethodService() {
 
     private val repeatHandler = Handler(Looper.getMainLooper())
     private var repeatRunnable: Runnable? = null
+    // v2.5.14 — true থাকলে চলমান action-টা hold-repeat-এর tick
+    // (প্রথম প্রেস নয়)। DELETE শাখা এটা দেখে tick-গুলোতে undo
+    // snapshot নেয় না — একবার চেপে ধরে মোছা পুরোটা একটাই undo
+    // ধাপ হয়, প্রতিটা tick-এ IPC-ভারী snapshot নয়।
+
+    private var holdRepeatTick = false
 
     /**
-     * Hold-to-delete: run the action once now, then repeat it every
-     * 60ms after a 400ms initial delay, until stopHoldRepeat() is
-     * called (finger lifted). A quick tap therefore deletes exactly
-     * one character.
+     * Hold-to-delete: run the action once now, then repeat it with
+     * an ACCELERATING interval until stopHoldRepeat() is called
+     * (finger lifted). First 800ms of holding: every 120ms;
+     * 800–1600ms: every 60ms; after 1600ms: every 30ms. A quick
+     * tap therefore deletes exactly one character, a short hold
+     * deletes slowly, and a long hold speeds up.
      */
     private fun startHoldRepeat(action: () -> Unit) {
         stopHoldRepeat()
+        holdRepeatTick = false
         action()
+        val startTime = SystemClock.uptimeMillis()
         val r = object : Runnable {
             override fun run() {
+                holdRepeatTick = true
                 action()
-                repeatHandler.postDelayed(this, 60)
+                holdRepeatTick = false
+                val elapsed = SystemClock.uptimeMillis() - startTime
+                val delay = when {
+                    elapsed < 800 -> 120L
+                    elapsed < 1600 -> 60L
+                    else -> 30L
+                }
+                repeatHandler.postDelayed(this, delay)
             }
         }
         repeatRunnable = r
@@ -264,6 +287,7 @@ class NexaKeyboardService : InputMethodService() {
     private fun stopHoldRepeat() {
         repeatRunnable?.let { repeatHandler.removeCallbacks(it) }
         repeatRunnable = null
+        holdRepeatTick = false
     }
 
     // ---------- view building ----------
@@ -272,6 +296,7 @@ class NexaKeyboardService : InputMethodService() {
         suggestionViews.clear()
         clipboardChipView = null
         clipboardFullText = null
+        suggestionStripView = null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor())
@@ -281,6 +306,9 @@ class NexaKeyboardService : InputMethodService() {
         // One slim Gboard-like toolbar row (32dp, flat, no grey key boxes),
         // icon-only so 5-6 items fit in one row. Only the visible items,
         // in the saved order from Settings, are rendered here.
+        // v2.5.14 — ক্রম বদল: সাজেশন বার (স্ট্রিপ) উপরে, টুলবার তার
+        // নিচে। তাই টুলবার আগে বানানো হলেও root-এ যোগ করা হয়
+        // স্ট্রিপের পরে।
         if (mode == Mode.BANGLA || mode == Mode.ENGLISH) {
             val toolbar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -315,12 +343,12 @@ class NexaKeyboardService : InputMethodService() {
                 micButton,
                 LinearLayout.LayoutParams(0, dp(32), 1f)
             )
-            root.addView(toolbar)
 
             val strip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
             }
+            suggestionStripView = strip
             // Clipboard preview chip (v2.2): first item of the strip.
             // Shows a short preview of whatever text is on the system
             // clipboard; tapping it pastes the full text. Hidden when
@@ -360,6 +388,8 @@ class NexaKeyboardService : InputMethodService() {
                 )
             }
             root.addView(strip)
+            // v2.5.14 — সাজেশন বার উপরে, টুলবার তার নিচে।
+            root.addView(toolbar)
         }
 
         when (mode) {
@@ -369,6 +399,9 @@ class NexaKeyboardService : InputMethodService() {
             Mode.CLIPBOARD -> addClipboardRows(root)
             Mode.PHRASES -> addPhraseRows(root)
         }
+        // v2.5.14 — rebuild-এর পরেও স্ট্রিপের visibility ঠিক থাকুক
+        // (refreshKeyboard-এ onStartInputView চলে না)।
+        updateSuggestions()
         return root
     }
 
@@ -888,12 +921,24 @@ class NexaKeyboardService : InputMethodService() {
                 refreshKeyboard()
             }
             SpecialKey.DELETE -> {
-                pushUndoSnapshot()
+                // v2.5.14 — undo snapshot শুধু প্রতি প্রেসে একবার
+                // (hold-repeat-এর tick-গুলোতে নয়)।
+                if (!holdRepeatTick) pushUndoSnapshot()
                 if (pendingPreBase != null) {
                     pendingPreBase = null
                     ic?.finishComposingText()
                 } else {
-                    ic?.deleteSurroundingText(1, 0)
+                    // v2.5.14 — সিলেকশন থাকলে পুরো সিলেক্ট করা
+                    // লেখাটা একসাথে মুছে দাও: deleteSurroundingText
+                    // সিলেকশন মোছে না, তাই commitText("", 1) দিয়ে
+                    // মুছতে হয় (composing থাকলে আগে শেষ করে নাও)।
+                    val selected = ic?.getSelectedText(0)?.toString()
+                    if (!selected.isNullOrEmpty()) {
+                        ic?.finishComposingText()
+                        ic?.commitText("", 1)
+                    } else {
+                        ic?.deleteSurroundingText(1, 0)
+                    }
                 }
                 updateSuggestions()
             }
@@ -1006,6 +1051,8 @@ class NexaKeyboardService : InputMethodService() {
         pushUndoSnapshot()
         currentInputConnection?.commitText(text, 1)
         SettingsStore.addClipboardItem(this, text)
+        // v2.5.14 — টুলবারের 📥 দিয়ে পেস্ট করলেও চিপে আর দেখাবে না।
+        lastPastedClipboardText = text
         updateSuggestions()
     }
 
@@ -1697,21 +1744,35 @@ class NexaKeyboardService : InputMethodService() {
             suggestionViews.getOrNull(0)?.text = ""
             suggestionViews.getOrNull(1)?.text = voiceStatus
             suggestionViews.getOrNull(2)?.text = ""
-            updateClipboardChip()
-            return
-        }
-        val isBangla = mode == Mode.BANGLA
-        val enabled = if (isBangla) autocorrectBangla else autocorrectEnglish
-        val word = currentWord()
-        val list = if (enabled && word.length >= 1) {
-            SuggestionEngine.suggest(word, isBangla)
         } else {
-            emptyList()
-        }
-        for (i in suggestionViews.indices) {
-            suggestionViews[i].text = list.getOrNull(i) ?: ""
+            val isBangla = mode == Mode.BANGLA
+            val enabled = if (isBangla) autocorrectBangla else autocorrectEnglish
+            val word = currentWord()
+            val list = if (enabled && word.length >= 1) {
+                SuggestionEngine.suggest(word, isBangla)
+            } else {
+                emptyList()
+            }
+            for (i in suggestionViews.indices) {
+                suggestionViews[i].text = list.getOrNull(i) ?: ""
+            }
         }
         updateClipboardChip()
+        updateStripVisibility()
+    }
+
+    /**
+     * v2.5.14 — সাজেশন বার শুধু তখনই দেখাবে যখন দেখানোর মতো কিছু
+     * আছে: ভয়েস স্ট্যাটাস, কোনো সাজেশন, বা ক্লিপবোর্ড চিপ।
+     * কিছুই না থাকলে বারটা পুরোপুরি হাইড (GONE) থাকে।
+     */
+    private fun updateStripVisibility() {
+        val strip = suggestionStripView ?: return
+        val hasVoice = voiceStatus != null
+        val hasSuggestion = suggestionViews.any { it.text.isNotEmpty() }
+        val chipVisible = clipboardChipView?.visibility == View.VISIBLE
+        strip.visibility =
+            if (hasVoice || hasSuggestion || chipVisible) View.VISIBLE else View.GONE
     }
 
     /** Show (or clear) the voice-typing status in the suggestion strip. */
@@ -1721,6 +1782,7 @@ class NexaKeyboardService : InputMethodService() {
             suggestionViews.getOrNull(0)?.text = ""
             suggestionViews.getOrNull(1)?.text = text
             suggestionViews.getOrNull(2)?.text = ""
+            updateStripVisibility()
         } else {
             updateSuggestions()
         }
@@ -1733,6 +1795,8 @@ class NexaKeyboardService : InputMethodService() {
      * short preview (first ~20 characters, "…" if longer); the full
      * text is kept for the tap. Empty clipboard -> chip hidden, the
      * normal 3 word suggestions stay as they are.
+     * v2.5.14 — একবার পেস্ট হয়ে গেলে সেই লেখাটা আর চিপে দেখায়
+     * না (নতুন করে কপি না করা পর্যন্ত)।
      */
     private fun updateClipboardChip() {
         val chip = clipboardChipView ?: return
@@ -1743,6 +1807,12 @@ class NexaKeyboardService : InputMethodService() {
             null
         }
         if (text.isNullOrEmpty()) {
+            clipboardFullText = null
+            chip.visibility = View.GONE
+            return
+        }
+        if (text == lastPastedClipboardText) {
+            // ইতিমধ্যে পেস্ট করা হয়েছে — চিপে আর দেখাবে না।
             clipboardFullText = null
             chip.visibility = View.GONE
             return
@@ -1760,6 +1830,8 @@ class NexaKeyboardService : InputMethodService() {
         pushUndoSnapshot()
         currentInputConnection?.commitText(text, 1)
         SettingsStore.addClipboardItem(this, text)
+        // v2.5.14 — পেস্ট হয়ে গেল: চিপে আর দেখাবে না।
+        lastPastedClipboardText = text
         updateSuggestions()
     }
 

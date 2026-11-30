@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.NexaKeyboard" parent="Theme.AppCompat.Light.DarkActionBar">
-        <item name="colorPrimary">#0F7B3E</item>
-        <item name="colorPrimaryDark">#0A5C2E</item>
-        <item name="colorAccent">#0F7B3E</item>
+    <!-- v2.5.14 — পুরো সেটিংস ডার্ক ব্ল্যাক থিম: ডার্ক বেস থিম
+         (হালকা লেখা, ডার্ক বাটন/রেডিও/সুইচ), কালো টাইটেল বার
+         ("NexaKeyboard" সাদা লেখা), কালো উইন্ডো ব্যাকগ্রাউন্ড।
+         আগে Theme.AppCompat.Light.DarkActionBar ছিল — সেটিংসের
+         ব্যাকগ্রাউন্ড সাদা আসতো। -->
+    <style name="Theme.NexaKeyboard" parent="Theme.AppCompat">
+        <item name="colorPrimary">#0A0A0A</item>
+        <item name="colorPrimaryDark">#000000</item>
+        <item name="colorAccent">#2E7CF6</item>
+        <item name="android:windowBackground">#000000</item>
     </style>
 </resources>

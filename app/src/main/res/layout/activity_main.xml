@@ -2,11 +2,13 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="#000000"
     android:padding="16dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="#000000"
         android:orientation="vertical">
 
         <!-- v2.5.13 — হেডার (মুরাদের ডিজাইন): ডার্ক নেভি বার, নীল
@@ -56,7 +58,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Gboard-ধাঁচের বাংলা + ইংরেজি কীবোর্ড — সংস্করণ v2.5.13"
+            android:text="Gboard-ধাঁচের বাংলা + ইংরেজি কীবোর্ড — সংস্করণ v2.5.14"
             android:textSize="15sp" />
 
         <!-- Microphone permission (v2.4) — right at the top, so the
@@ -90,13 +92,17 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="অনুমতি দিন" />
+            android:background="@drawable/bg_dark_button"
+            android:text="অনুমতি দিন"
+            android:textColor="#FFFFFF" />
 
         <!-- 1. Gemini API key — v2.5.13 নতুন ডিজাইন (মুরাদের ছবি):
              ডার্ক নেভি প্যানেল; "API KEY" লেবেল + নীল "+ নতুন key
              যোগ করুন" বাটন; নিচে কী কার্ডগুলো (layout_api_keys-এ
              কোড দিয়ে বসানো হয়); তার নিচে "টেস্ট করুন" + AI
-             Studio লিংক + স্ট্যাটাস। -->
+             Studio লিংক। v2.5.14 — মাঝখানের ইন্সট্রাকশন প্যারাগ্রাফ
+             আর নিচের স্ট্যাটাস লাইন বাদ: সেভ/টেস্টের ফলাফল শুধু
+             Toast পপআপে দেখায়, এখানে কোনো স্থায়ী লেখা নেই। -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -142,14 +148,6 @@
                 android:layout_marginTop="12dp"
                 android:orientation="vertical" />
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="অ্যাপ ইনস্টল করার পরে এখানে কী বসান। পরে যখন খুশি বদলানো যাবে। কী-টা ফোনেই থাকে, কোডে লেখা থাকে না। আসল Gemini কী 'AIza' দিয়ে শুরু হয়, নতুন কী 'AQ.' দিয়েও শুরু হতে পারে — Google AI Studio থেকে নিতে হয়। কার্ডে ক্লিক করলে সেই কী চালু (ACTIVE) হবে।"
-                android:textColor="#8A9BB0"
-                android:textSize="14sp" />
-
             <Button
                 android:id="@+id/btn_test_key"
                 android:layout_width="match_parent"
@@ -170,26 +168,6 @@
                 android:text="AI Studio থেকে কী নিন"
                 android:textColor="#5B9BF5"
                 android:textSize="15sp" />
-
-            <TextView
-                android:id="@+id/text_key_status"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="এখনো কোনো কী দেওয়া হয়নি"
-                android:textColor="#D93025"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/text_key_warning"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:textColor="#D93025"
-                android:textSize="15sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
         </LinearLayout>
 
         <!-- 2. Enable -->
@@ -206,23 +184,30 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="কীবোর্ড চালু করুন" />
+            android:background="@drawable/bg_dark_button"
+            android:text="কীবোর্ড চালু করুন"
+            android:textColor="#FFFFFF" />
 
         <Button
             android:id="@+id/btn_pick"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="কীবোর্ড বেছে নিন" />
+            android:background="@drawable/bg_dark_button"
+            android:text="কীবোর্ড বেছে নিন"
+            android:textColor="#FFFFFF" />
 
         <EditText
             android:id="@+id/edit_test"
             android:layout_width="match_parent"
             android:layout_height="120dp"
             android:layout_marginTop="8dp"
+            android:background="#1E293B"
             android:gravity="top"
             android:hint="এখানে টাইপ করে দেখুন…"
-            android:inputType="textMultiLine" />
+            android:inputType="textMultiLine"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#8A9BB0" />
 
         <!-- 3. Tone (v2.5 — CleverType-এর ১৩টি টোন + নিজের কাস্টম টোন) -->
         <TextView
@@ -337,13 +322,18 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:hint="নিজের টোন লিখুন — যেমন: মজার কিন্তু ভদ্র" />
+                android:background="#1E293B"
+                android:hint="নিজের টোন লিখুন — যেমন: মজার কিন্তু ভদ্র"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#8A9BB0" />
 
             <Button
                 android:id="@+id/btn_save_custom_tone"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Save" />
+                android:background="@drawable/bg_dark_button"
+                android:text="Save"
+                android:textColor="#FFFFFF" />
         </LinearLayout>
 
         <!-- 4. Autocorrect per language — CleverType-ধাঁচের কাঠামো:
@@ -675,13 +665,18 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:hint="নতুন ফ্রেজ লিখুন" />
+                android:background="#1E293B"
+                android:hint="নতুন ফ্রেজ লিখুন"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#8A9BB0" />
 
             <Button
                 android:id="@+id/btn_add_phrase"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Add" />
+                android:background="@drawable/bg_dark_button"
+                android:text="Add"
+                android:textColor="#FFFFFF" />
         </LinearLayout>
 
         <LinearLayout
@@ -713,7 +708,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Clear clipboard history" />
+            android:background="@drawable/bg_dark_button"
+            android:text="Clear clipboard history"
+            android:textColor="#FFFFFF" />
 
         <TextView
             android:layout_width="match_parent"
