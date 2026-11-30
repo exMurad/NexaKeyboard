@@ -87,17 +87,102 @@ object SettingsStore {
     fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun geminiKey(context: Context): String =
-        prefs(context).getString("gemini_api_key", "") ?: ""
+    // v2.5.13 — একাধিক Gemini API কী (মুরাদের ডিজাইন):
+    // "gemini_api_keys" = JSON array, প্রতিটায় name, key,
+    // active (ঠিক একটাই active)। পুরনো একক কী থাকলে সেটা
+    // "Primary API Key" নামে active হিসেবে migrate হয়।
+    // সব জায়গায় (TEST, ভয়েস refine, Grammar/Tone...) active
+    // কী-টাই ব্যবহৃত হয়। পুরো কী কখনো স্ক্রিনে দেখানো হয় না —
+    // কার্ডে শুধু মাস্ক করা রূপ (প্রথম ৬ + শেষ ৪ অক্ষর)।
+    data class ApiKeyEntry(val name: String, val key: String, val active: Boolean)
+
+    fun apiKeys(context: Context): List<ApiKeyEntry> {
+        val raw = prefs(context).getString("gemini_api_keys", null)
+        if (raw != null) {
+            return try {
+                val arr = JSONArray(raw)
+                val out = mutableListOf<ApiKeyEntry>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val k = o.optString("key")
+                    if (k.isBlank()) continue
+                    out.add(
+                        ApiKeyEntry(
+                            o.optString("name").ifBlank { "API Key ${i + 1}" },
+                            k, o.optBoolean("active", false)
+                        )
+                    )
+                }
+                normalizeApiKeys(out)
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+        // পুরনো একক কী থেকে migrate (একবারই — এরপর থেকে
+        // "gemini_api_keys" থাকে, তাই আর migrate হবে না)।
+        val old = prefs(context).getString("gemini_api_key", "") ?: ""
+        if (old.isBlank()) return emptyList()
+        val migrated = listOf(ApiKeyEntry("Primary API Key", old, true))
+        saveApiKeys(context, migrated)
+        return migrated
+    }
+
+    /** ঠিক একটাই active থাকবে: একটাও না থাকলে প্রথমটা active,
+     *  একাধিক থাকলে প্রথমটাই শুধু active। */
+    private fun normalizeApiKeys(list: List<ApiKeyEntry>): List<ApiKeyEntry> {
+        if (list.isEmpty()) return list
+        if (list.none { it.active }) return list.mapIndexed { i, e -> e.copy(active = i == 0) }
+        var seenActive = false
+        return list.map { e ->
+            if (!e.active) e
+            else if (!seenActive) { seenActive = true; e }
+            else e.copy(active = false)
+        }
+    }
+
+    fun saveApiKeys(context: Context, keys: List<ApiKeyEntry>) {
+        val normalized = normalizeApiKeys(keys)
+        val arr = JSONArray()
+        normalized.forEach { e ->
+            val o = org.json.JSONObject()
+            o.put("name", e.name)
+            o.put("key", e.key)
+            o.put("active", e.active)
+            arr.put(o)
+        }
+        val edit = prefs(context).edit()
+        edit.putString("gemini_api_keys", arr.toString())
+        // পুরনো একক-কী জায়গাটাও active কী দিয়ে সিঙ্ক রাখা হলো।
+        edit.putString("gemini_api_key", normalized.firstOrNull { it.active }?.key ?: "")
+        edit.apply()
+    }
+
+    /** ভয়েস refine / Grammar / Tone — সব জায়গায় active কী-টাই ব্যবহৃত হয়। */
+    fun activeGeminiKey(context: Context): String =
+        apiKeys(context).firstOrNull { it.active }?.key ?: ""
+
+    /** Gemini কী-র ফরম্যাট: "AIza" (পুরনো Standard) বা "AQ." (নতুন Auth, ২০২৬ থেকে)। */
+    fun isGeminiKeyFormat(key: String): Boolean =
+        key.startsWith("AIza") || key.startsWith("AQ.")
+
+    /** মাস্ক করা কী: প্রথম ৬ + ডট + শেষ ৪ অক্ষর — পুরো কী কখনো স্ক্রিনে দেখানো হয় না। */
+    fun maskApiKey(key: String): String =
+        if (key.length <= 10) "••••••••" else key.take(6) + "••••••••" + key.takeLast(4)
+
+    fun geminiKey(context: Context): String = activeGeminiKey(context)
 
     fun hasGeminiKey(context: Context): Boolean = geminiKey(context).isNotBlank()
 
     fun saveGeminiKey(context: Context, key: String) {
-        prefs(context).edit().putString("gemini_api_key", key.trim()).apply()
+        val list = apiKeys(context).toMutableList()
+        val idx = list.indexOfFirst { it.active }
+        if (idx >= 0) list[idx] = list[idx].copy(key = key.trim())
+        else list.add(ApiKeyEntry("Primary API Key", key.trim(), true))
+        saveApiKeys(context, list)
     }
 
     fun clearGeminiKey(context: Context) {
-        prefs(context).edit().remove("gemini_api_key").apply()
+        saveApiKeys(context, emptyList())
     }
 
     fun toolbarOrder(context: Context): List<String> {

@@ -1,17 +1,21 @@
 package com.murad.nexakeyboard
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
+import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -95,70 +99,49 @@ class MainActivity : AppCompatActivity() {
             imm.showInputMethodPicker()
         }
 
-        // ---------- 2. Gemini API key ----------
-        val editKey = findViewById<EditText>(R.id.edit_api_key)
+        // ---------- 0b. হেডার X (বন্ধ) বাটন — v2.5.13 ----------
+        findViewById<ImageButton>(R.id.btn_close_settings).setOnClickListener {
+            finish()
+        }
+
+        // ---------- 2. Gemini API key — v2.5.13 নতুন ডিজাইন
+        // (মুরাদের ছবি): একাধিক কী, কার্ডে মাস্ক করা কী, ক্লিকে
+        // active বদল, পেনসিলে এডিট, ট্র্যাশে ডিলিট, "+ নতুন key
+        // যোগ করুন" বাটন, নিচে "টেস্ট করুন" + AI Studio লিংক।
+        // পুরো কী কখনো স্ক্রিনে দেখানো হয় না।
+        refreshApiKeyList()
         refreshKeyStatus()
 
-        findViewById<Button>(R.id.btn_save_key).setOnClickListener {
-            val key = editKey.text.toString().trim()
-            if (key.isEmpty()) {
-                Toast.makeText(this, "API key খালি — আগে কী লিখুন", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            SettingsStore.saveGeminiKey(this, key)
-            editKey.text.clear()
-            refreshKeyStatus()
-            // v2.4 — say exactly WHAT was saved, so there is no
-            // doubt: the last 4 characters prove the key landed.
-            Toast.makeText(
-                this, "Gemini API key saved ✓ — শেষ ৪ অক্ষর: ${key.takeLast(4)}",
-                Toast.LENGTH_LONG
-            ).show()
-            // v2.5.6 — Gemini keys come in two formats: "AIza" (old
-            // Standard key) and "AQ." (new Auth key, from 2026).
-            // Anything else is probably not a Gemini API key.
-            // Warn, but still save it.
-            if (!key.startsWith("AIza") && !key.startsWith("AQ.")) {
-                Toast.makeText(
-                    this,
-                    "সতর্কতা: এটা Gemini API কী মনে হচ্ছে না — 'AIza' বা 'AQ.' দিয়ে শুরু হওয়া কী লাগবে",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
+        findViewById<Button>(R.id.btn_add_key).setOnClickListener {
+            showKeyDialog(existing = null)
         }
         findViewById<Button>(R.id.btn_get_key).setOnClickListener {
             startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com"))
             )
         }
-        findViewById<Button>(R.id.btn_clear_key).setOnClickListener {
-            SettingsStore.clearGeminiKey(this)
-            editKey.text.clear()
-            refreshKeyStatus()
-            Toast.makeText(this, "API key removed", Toast.LENGTH_SHORT).show()
-        }
         // v2.3 — Test now REALLY calls Gemini ("Say OK") and shows the
         // result. The button is disabled and the status shows
         // "Testing…" while the call runs, so the user is never left
-        // with no result.
+        // with no result. v2.5.13 — active কী-টাই টেস্ট হয়।
         val btnTest = findViewById<Button>(R.id.btn_test_key)
         val statusView = findViewById<TextView>(R.id.text_key_status)
         btnTest.setOnClickListener {
-            val key = SettingsStore.geminiKey(this)
+            val key = SettingsStore.activeGeminiKey(this)
             if (key.isBlank()) {
                 Toast.makeText(this, "No API key saved yet", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             btnTest.isEnabled = false
             statusView.text = "Testing… — Gemini-কে ডাকা হচ্ছে…"
-            statusView.setTextColor(Color.parseColor("#5F6368"))
+            statusView.setTextColor(Color.parseColor("#8A9BB0"))
             GeminiClient.testKey(key) { result ->
                 btnTest.isEnabled = true
                 when (result) {
                     is GeminiClient.GeminiResult.Ok -> {
                         val reply = result.text.take(40)
                         statusView.text = "Test passed ✓ — Gemini is working (উত্তর: $reply)"
-                        statusView.setTextColor(Color.parseColor("#1E8E3E"))
+                        statusView.setTextColor(Color.parseColor("#22C55E"))
                         Toast.makeText(
                             this, "Test passed ✓ — Gemini is working",
                             Toast.LENGTH_SHORT
@@ -166,7 +149,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     is GeminiClient.GeminiResult.Fail -> {
                         statusView.text = "Test failed: ${result.reason}"
-                        statusView.setTextColor(Color.parseColor("#D93025"))
+                        statusView.setTextColor(Color.parseColor("#FF6B6B"))
                         Toast.makeText(
                             this, "Test failed: ${result.reason}",
                             Toast.LENGTH_LONG
@@ -427,21 +410,154 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * v2.4 — the status line is BIG (18sp, bold) and coloured, at
-     * the TOP of the Settings screen, so it cannot be missed:
-     * green "✓ সেভ হয়েছে — শেষ ৪ অক্ষর: XXXX" when a key is saved,
-     * red "এখনো কোনো কী দেওয়া হয়নি" when not set. A saved key
-     * that does not start with "AIza" or "AQ." also shows a red
-     * warning line underneath, because it is not a Gemini API key.
+     * v2.5.13 — কী কার্ডগুলো আবার বসানো: প্রতিটা কার্ডে নাম,
+     * নম্বর, মাস্ক করা কী, ACTIVE ব্যাজ (শুধু active কী-তে)।
+     * কার্ডে ক্লিক = সেই কী active; পেনসিল = এডিট; ট্র্যাশ =
+     * কনফার্মের পর ডিলিট (active কী ডিলিট হলে প্রথম বাকি কী
+     * active হয়)। কোনো কী না থাকলে "এখনো কোনো কী দেওয়া হয়নি"
+     * লাইন দেখায়।
+     */
+    private fun refreshApiKeyList() {
+        val container = findViewById<LinearLayout>(R.id.layout_api_keys)
+        container.removeAllViews()
+        val keys = SettingsStore.apiKeys(this)
+        if (keys.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "এখনো কোনো কী দেওয়া হয়নি — \"+ নতুন key যোগ করুন\" চাপুন"
+                setTextColor(Color.parseColor("#8A9BB0"))
+                textSize = 15f
+            }
+            container.addView(empty)
+            return
+        }
+        val inflater = LayoutInflater.from(this)
+        keys.forEachIndexed { index, entry ->
+            val card = inflater.inflate(R.layout.item_api_key, container, false)
+            card.findViewById<TextView>(R.id.text_key_name).text = entry.name
+            card.findViewById<TextView>(R.id.text_key_number).text = "${index + 1}"
+            card.findViewById<TextView>(R.id.text_key_masked).text =
+                SettingsStore.maskApiKey(entry.key)
+            card.findViewById<TextView>(R.id.text_key_active).visibility =
+                if (entry.active) View.VISIBLE else View.GONE
+            // কার্ডে ক্লিক = এই কী-টা active করো।
+            card.setOnClickListener {
+                if (!entry.active) {
+                    val updated = keys.mapIndexed { i, e -> e.copy(active = i == index) }
+                    SettingsStore.saveApiKeys(this, updated)
+                    refreshApiKeyList()
+                    refreshKeyStatus()
+                    Toast.makeText(this, "${entry.name} চালু করা হলো", Toast.LENGTH_SHORT).show()
+                }
+            }
+            // পেনসিল = নাম ও কী এডিট।
+            card.findViewById<ImageButton>(R.id.btn_edit_key).setOnClickListener {
+                showKeyDialog(existing = index)
+            }
+            // ট্র্যাশ = কনফার্মের পর ডিলিট।
+            card.findViewById<ImageButton>(R.id.btn_delete_key).setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("কী মুছে ফেলবেন?")
+                    .setMessage("\"${entry.name}\" মুছে ফেলবেন? এই কী দিয়ে আর AI কাজ করবে না।")
+                    .setPositiveButton("মুছে ফেলুন") { _, _ ->
+                        val remaining = keys.filterIndexed { i, _ -> i != index }
+                        SettingsStore.saveApiKeys(this, remaining)
+                        refreshApiKeyList()
+                        refreshKeyStatus()
+                        Toast.makeText(this, "কী মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("বাতিল", null)
+                    .show()
+            }
+            container.addView(card)
+            // কার্ডগুলোর মাঝে একটু ফাঁক।
+            val params = card.layoutParams as LinearLayout.LayoutParams
+            params.topMargin = if (index == 0) 0 else 12
+            card.layoutParams = params
+        }
+    }
+
+    /**
+     * v2.5.13 — কী যোগ/এডিট ডায়ালগ: নাম (ডিফল্ট "API Key N")
+     * ও কী লেখার জায়গা। নতুন কী-টাই active হয়। "AIza" বা
+     * "AQ." দিয়ে শুরু না হলে সতর্কতা দেখিয়ে তবু সেভ হয়।
+     */
+    private fun showKeyDialog(existing: Int?) {
+        val keys = SettingsStore.apiKeys(this)
+        val entry = existing?.let { keys.getOrNull(it) }
+        val nameInput = EditText(this).apply {
+            hint = "নাম — যেমন: Primary API Key"
+            setText(entry?.name ?: "API Key ${keys.size + 1}")
+        }
+        val keyInput = EditText(this).apply {
+            hint = "Gemini API কী লিখুন"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(entry?.key ?: "")
+        }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 32, 48, 16)
+            addView(nameInput)
+            addView(keyInput)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (entry == null) "নতুন key যোগ করুন" else "কী এডিট করুন")
+            .setView(layout)
+            .setPositiveButton("সেভ করুন") { _, _ ->
+                val name = nameInput.text.toString().trim().ifBlank {
+                    "API Key ${keys.size + 1}"
+                }
+                val key = keyInput.text.toString().trim()
+                if (key.isEmpty()) {
+                    Toast.makeText(this, "API key খালি — আগে কী লিখুন", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val updated = keys.toMutableList()
+                if (entry == null) {
+                    // নতুন কী — বাকিগুলো inactive, এটাই active।
+                    for (i in updated.indices) updated[i] = updated[i].copy(active = false)
+                    updated.add(SettingsStore.ApiKeyEntry(name, key, true))
+                } else {
+                    updated[existing] = updated[existing].copy(name = name, key = key)
+                }
+                SettingsStore.saveApiKeys(this, updated)
+                refreshApiKeyList()
+                refreshKeyStatus()
+                // v2.4 — say exactly WHAT was saved: the last 4
+                // characters prove the key landed.
+                Toast.makeText(
+                    this, "Gemini API key saved ✓ — শেষ ৪ অক্ষর: ${key.takeLast(4)}",
+                    Toast.LENGTH_LONG
+                ).show()
+                if (!SettingsStore.isGeminiKeyFormat(key)) {
+                    Toast.makeText(
+                        this,
+                        "সতর্কতা: এটা Gemini API কী মনে হচ্ছে না — 'AIza' বা 'AQ.' দিয়ে শুরু হওয়া কী লাগবে",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .setNegativeButton("বাতিল", null)
+            .show()
+    }
+
+    /**
+     * v2.4 — the status line is BIG (16sp, bold) and coloured, so
+     * it cannot be missed: green "✓ সেভ হয়েছে — শেষ ৪ অক্ষর:
+     * XXXX" when a key is saved, red "এখনো কোনো কী দেওয়া হয়নি"
+     * when not set. A saved key that does not start with "AIza"
+     * or "AQ." also shows a red warning line underneath, because
+     * it is not a Gemini API key. v2.5.13 — active কী-টার
+     * অবস্থা দেখায়।
      */
     private fun refreshKeyStatus() {
         val status = findViewById<TextView>(R.id.text_key_status)
         val warning = findViewById<TextView>(R.id.text_key_warning)
-        val key = SettingsStore.geminiKey(this)
+        val active = SettingsStore.apiKeys(this).firstOrNull { it.active }
+        val key = active?.key ?: ""
         if (key.isNotBlank()) {
-            status.text = "✓ সেভ হয়েছে — শেষ ৪ অক্ষর: ${key.takeLast(4)}"
-            status.setTextColor(Color.parseColor("#1E8E3E"))
-            if (!key.startsWith("AIza") && !key.startsWith("AQ.")) {
+            status.text = "✓ সেভ হয়েছে — ${active?.name} — শেষ ৪ অক্ষর: ${key.takeLast(4)}"
+            status.setTextColor(Color.parseColor("#22C55E"))
+            if (!SettingsStore.isGeminiKeyFormat(key)) {
                 warning.text =
                     "⚠ এটা Gemini API কী মনে হচ্ছে না — Google AI Studio থেকে 'AIza' বা 'AQ.' দিয়ে শুরু হওয়া কী নিন"
                 warning.visibility = View.VISIBLE
@@ -450,7 +566,7 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             status.text = "এখনো কোনো কী দেওয়া হয়নি"
-            status.setTextColor(Color.parseColor("#D93025"))
+            status.setTextColor(Color.parseColor("#FF6B6B"))
             warning.visibility = View.GONE
         }
     }

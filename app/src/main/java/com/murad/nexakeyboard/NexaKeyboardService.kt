@@ -126,6 +126,12 @@ class NexaKeyboardService : InputMethodService() {
     // তারপর মেসেজ ঘরে বসে।
     private val voiceSegments = mutableListOf<String>()
     private var voicePendingPartial: String? = null
+    // v2.5.13 — চলমান সেগমেন্টের যে অংশটুকু ইতিমধ্যে
+    // voiceSegments-এ জমা হয়েছে (harvestVoicePartial দেখো)।
+    // লম্বা একটানা কথায় সেগমেন্ট একটাই থাকে, onResults আসে
+    // না, আর প্রতিটা partial আগেরটাকে মুছে দেয় — তাই partial
+    // আসার সাথে সাথেই জমাতে হয়, নইলে শুধু শেষ লাইন বাঁচে।
+    private var voiceSegmentSaved: String = ""
     private var micButtonView: Button? = null
     private val voiceRestartHandler = Handler(Looper.getMainLooper())
     private var voiceRestartRunnable: Runnable? = null
@@ -1130,6 +1136,9 @@ class NexaKeyboardService : InputMethodService() {
         // (থাকলে) জমিয়ে নাও — দ্বিতীয় সুরক্ষা, যাতে কোনো পথেই
         // শোনা কথা হারিয়ে না যায়।
         flushVoicePartial()
+        // v2.5.13 — নতুন সেগমেন্ট নতুন এন্ট্রি দিয়ে শুরু করবে,
+        // তাই পুরনো সেগমেন্টের জমানো-অবস্থা রিসেট করো।
+        voiceSegmentSaved = ""
         speechRecognizer?.destroy()
         speechRecognizer = null
         return try {
@@ -1208,11 +1217,15 @@ class NexaKeyboardService : InputMethodService() {
                     voiceErrorStreak = 0
                     voiceRestartAttempts = 0
                     voiceUnknownErrorStreak = 0
-                    // v2.5.11 — partial শুধু জমিয়ে রাখো: থামার সময়
-                    // এটাই শেষ সেগমেন্ট হিসেবে জমা হবে। ফিল্ডে বা
+                    // v2.5.13 — partial শুধু রাখলে চলবে না, আসার
+                    // সাথে সাথেই জমাতে হবে (harvestVoicePartial):
+                    // মুরাদের ফোনে partial cumulative নয়, প্রতিটা
+                    // partial আগেরটাকে মুছে দেয় — লম্বা কথায়
+                    // সেগমেন্ট একটাই থাকে, onResults আসে না, তাই
+                    // জমানো না হলে শুধু শেষ লাইন বাঁচে। ফিল্ডে বা
                     // সাজেশন বারে কিছু বসবে না — শুধু "শুনছি…"
                     // স্ট্যাটাস দেখায়।
-                    voicePendingPartial = partial
+                    harvestVoicePartial(partial)
                     setVoiceStatus("🎤 শুনছি…")
                 }
             }
@@ -1300,11 +1313,17 @@ class NexaKeyboardService : InputMethodService() {
                 voiceErrorStreak = 0
                 voiceRestartAttempts = 0
                 voiceUnknownErrorStreak = 0
-                // v2.5.11 — সেগমেন্ট ফিল্ডে না বসিয়ে জমাও; থামলে
-                // পুরো জমানো লেখা একসাথে ঠিক হয়ে বসবে। এই
-                // সেগমেন্টের partial (থাকলে) আর দরকার নেই — চূড়ান্ত
-                // ফলাফলই জমা হচ্ছে।
-                voiceSegments.add(raw)
+                // v2.5.13 — এই সেগমেন্টের partial ইতিমধ্যে harvest
+                // হয়ে জমা থাকলে (voiceSegmentSaved খালি নয়) শেষ
+                // এন্ট্রিটা চূড়ান্ত ফলাফল দিয়ে বদলে দাও — নতুন
+                // এন্ট্রি যোগ করলে একই কথা দুবার জমা হতো। harvest
+                // না হয়ে থাকলে আগের মতোই নতুন এন্ট্রি যোগ করো।
+                if (voiceSegmentSaved.isNotEmpty() && voiceSegments.isNotEmpty()) {
+                    voiceSegments[voiceSegments.lastIndex] = raw
+                } else {
+                    voiceSegments.add(raw)
+                }
+                voiceSegmentSaved = ""
                 voicePendingPartial = null
                 // v2.5.8 — পরের সেগমেন্ট সাথে সাথে নয়, ৪০০ms দেরিতে:
                 // destroy আর create-এর মাঝে একটু ফাঁক থাকলে কিছু
@@ -1313,16 +1332,62 @@ class NexaKeyboardService : InputMethodService() {
             }
         }
 
+    /** v2.5.13 — partial আসার সাথে সাথে জমাও (incremental
+     *  harvesting): দুটো partial-এর longest-common-prefix
+     *  (LCP) দেখে বোঝা যায় নতুন partial-টা আগেরটারই বাড়তি
+     *  অংশ (cumulative), নাকি আগের কথার সংশোধন (revision),
+     *  নাকি একেবারে নতুন টুকরো — সেই অনুযায়ী শেষ এন্ট্রি
+     *  বদলে দাও বা নতুন এন্ট্রি যোগ করো। `voiceSegmentSaved`
+     *  = চলমান সেগমেন্টের যে অংশটুকু ইতিমধ্যে জমা হয়েছে।
+     *  `voicePendingPartial`-ও আপডেট করা হয়, যাতে পুরনো
+     *  flush/commit পথগুলো আগের মতোই কাজ করে। */
+    private fun harvestVoicePartial(p: String) {
+        voicePendingPartial = p
+        if (voiceSegmentSaved.isEmpty()) {
+            // এই সেগমেন্টের প্রথম partial — নতুন এন্ট্রি।
+            voiceSegments.add(p)
+            voiceSegmentSaved = p
+            return
+        }
+        if (p == voiceSegmentSaved) return // একই partial আবার এসেছে
+        if (p.startsWith(voiceSegmentSaved)) {
+            // cumulative বেড়েছে — শেষ এন্ট্রি নতুন লেখা দিয়ে বদলাও।
+            voiceSegments[voiceSegments.lastIndex] = p
+            voiceSegmentSaved = p
+            return
+        }
+        val lcp = commonPrefixLength(p, voiceSegmentSaved)
+        if (lcp >= 10 || lcp >= voiceSegmentSaved.length / 2) {
+            // একই কথার সংশোধন (revision) — শেষ এন্ট্রি বদলাও।
+            voiceSegments[voiceSegments.lastIndex] = p
+            voiceSegmentSaved = p
+            return
+        }
+        // নতুন টুকরো, আগেরটার সাথে মিল নেই — আগের এন্ট্রি
+        // রেখে নতুন এন্ট্রি যোগ করো।
+        voiceSegments.add(p)
+        voiceSegmentSaved = p
+    }
+
+    /** দুটো লেখার শুরুতে কতগুলো অক্ষর এক (longest-common-prefix)। */
+    private fun commonPrefixLength(a: String, b: String): Int {
+        val n = minOf(a.length, b.length)
+        var i = 0
+        while (i < n && a[i] == b[i]) i++
+        return i
+    }
+
     /** v2.5.12 — চলমান সেগমেন্টের শেষ partial-টা জমিয়ে নাও:
      *  `voicePendingPartial` খালি না থাকলে `voiceSegments`-এ
-     *  যোগ করে `null` করে দেয়। flush-এর পর pending খালি থাকে
-     *  বলে একই কথা দুবার জমা হওয়ার ভয় নেই — onError, খালি
-     *  onResults, beginVoiceSegment আর commitVoiceBuffer সব
-     *  জায়গা থেকে নিরাপদে ডাকা যায়। */
+     *  যোগ করে `null` করে দেয়। v2.5.13 — harvest ইতিমধ্যে
+     *  এই partial জমিয়ে থাকলে (`pending == voiceSegmentSaved`)
+     *  আর যোগ হবে না, নইলে একই কথা দুবার জমা হতো। */
     private fun flushVoicePartial() {
         val pending = voicePendingPartial
         voicePendingPartial = null
-        if (!pending.isNullOrBlank()) voiceSegments.add(pending)
+        if (!pending.isNullOrBlank() && pending != voiceSegmentSaved) {
+            voiceSegments.add(pending)
+        }
     }
 
     /** v2.5.11 — থামার সময় জমানো লেখা একসাথে ঠিক করে বসানো:
@@ -1333,6 +1398,9 @@ class NexaKeyboardService : InputMethodService() {
      *  থাকলে (ভুলে মাইক চাপলে) কিছু বসে না, চুপচাপ থামে। */
     private fun commitVoiceBuffer() {
         flushVoicePartial()
+        // v2.5.13 — জমানো লেখা বসানোর পর এই সেশনের জমানো-
+        // অবস্থা রিসেট, যাতে পরের সেশন নতুন এন্ট্রি দিয়ে শুরু করে।
+        voiceSegmentSaved = ""
         if (voiceSegments.isEmpty()) {
             setVoiceStatus(null)
             return
