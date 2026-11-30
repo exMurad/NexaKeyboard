@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
@@ -30,6 +31,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -97,14 +99,17 @@ class NexaKeyboardService : InputMethodService() {
     private var darkTheme = true
     private var keyColour = "grey"
     private var keyShape = "rounded"
-    private var keyHeightDp = 54
-    private var keyFontSizeSp = 22f
+    private var keyHeightDp = 58
+    private var keyFontSizeSp = 26f
     private var autocorrectBangla = false
     private var autocorrectEnglish = true
     private var toolbarOrder = SettingsStore.DEFAULT_TOOLBAR_ORDER
     // v2.5.17 — টুলবার মেনু প্যানেল (Gboard-এর মতো): বাম কোণের
     // গ্রিড বাটনে ক্লিক করলে খোলে; ড্র্যাগ-ড্রপে ফিচার সাজানো যায়।
     private var toolbarPanelView: View? = null
+    // v2.5.18 — long-press পপআপ (Gboard-এর মতো): কি চেপে ধরলে
+    // alt চিহ্ন বড় করে দেখায়; সিলেক্ট করলে টাইপ হয়।
+    private var altPopup: PopupWindow? = null
     private var toolbarView: LinearLayout? = null
     // v2.5.17 — নম্বর মোডের পেজ: 0 = নম্বর প্যাড, 1 = চিহ্নের পেজ।
     private var symbolsPage = 0
@@ -198,6 +203,7 @@ class NexaKeyboardService : InputMethodService() {
         (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
             ?.removePrimaryClipChangedListener(clipboardListener)
         stopHoldRepeat()
+        dismissAltPopup()
         stopVoiceTyping()
         super.onDestroy()
     }
@@ -206,22 +212,25 @@ class NexaKeyboardService : InputMethodService() {
         darkTheme = SettingsStore.isDarkTheme(this)
         keyColour = SettingsStore.keyColour(this)
         keyShape = SettingsStore.keyShape(this)
+        // v2.5.18 — কি একটু বড়: সব উচ্চতা 4dp বাড়ানো (44/50/56)।
         keyHeightDp = when (SettingsStore.keyboardHeight(this)) {
-            "medium" -> 46
-            "tall" -> 52
-            // v2.4 — default is now "short" (40dp): at the old default
+            "medium" -> 50
+            "tall" -> 56
+            // v2.4 — default is now "short" (44dp): at the old default
             // (54dp, 7 rows) the keyboard covered the whole display.
-            else -> 40
+            else -> 44
         }
         autocorrectBangla = SettingsStore.autocorrectBangla(this)
         autocorrectEnglish = SettingsStore.autocorrectEnglish(this)
         toolbarOrder = SettingsStore.toolbarOrder(this)
         showNumberRow = SettingsStore.showNumberRow(this)
         // v2.5 — key font size from Settings (Small/Medium/Large).
+        // v2.5.18 — অক্ষর বড় বড়, চোখে বাজবে এমন (Gboard-এর মতো
+        // নিট অ্যান্ড ক্লিন): Small 24 / Medium 26 / Large 28।
         keyFontSizeSp = when (SettingsStore.keyFontSize(this)) {
-            "small" -> 20f
-            "large" -> 24f
-            else -> 22f
+            "small" -> 24f
+            "large" -> 28f
+            else -> 26f
         }
     }
 
@@ -499,20 +508,19 @@ class NexaKeyboardService : InputMethodService() {
         }
 
     /**
-     * One FLAT Gboard-style key: a vertical mini-layout with a tiny
-     * secondary symbol (9sp, muted grey) at the top-right corner and
-     * the big main letter (22sp) centred in the key (overlapping, like
-     * Gboard) — exactly the look
-     * Murad showed in the Gboard screenshots. The key itself has a
-     * TRANSPARENT background (no box at all); only the spacebar and
-     * Enter key get a pill background via [bg].
+     * One FLAT Gboard-style key: the big main letter (26sp) centred
+     * in the key — v2.5.18-এ কি-তে অক্ষর ছাড়া আর কিছু থাকে না
+     * (ছোট alt চিহ্ন হাইড, Gboard-এর মতো নিট অ্যান্ড ক্লিন)।
+     * The key itself has a TRANSPARENT background (no box at all);
+     * only the spacebar and Enter key get a pill background via [bg].
      *
-     * Tap types the main letter. Long-press types the secondary
-     * symbol ([onLongClick]). If [holdRepeat] is set (Delete key),
-     * the key uses touch handling instead of a click: press deletes
-     * once, holding repeats it (see startHoldRepeat), lifting the
-     * finger stops it — so a quick tap still deletes exactly one
-     * character.
+     * Tap types the main letter. Long-press opens the alt popup
+     * ([onLongClick] gets the key view as anchor); picking an item
+     * in the popup types the secondary symbol. If [holdRepeat] is
+     * set (Delete key), the key uses touch handling instead of a
+     * click: press deletes once, holding repeats it (see
+     * startHoldRepeat), lifting the finger stops it — so a quick
+     * tap still deletes exactly one character.
      */
     private fun makeKeyView(
         label: String,
@@ -520,7 +528,7 @@ class NexaKeyboardService : InputMethodService() {
         weight: Float,
         textSizeSp: Float,
         onClick: () -> Unit,
-        onLongClick: (() -> Unit)? = null,
+        onLongClick: ((View) -> Unit)? = null,
         bg: GradientDrawable? = null,
         textColorOverride: Int? = null,
         holdRepeat: (() -> Unit)? = null,
@@ -545,22 +553,10 @@ class NexaKeyboardService : InputMethodService() {
             isClickable = true
             isFocusable = false
         }
-        if (alt != null) {
-            val altView = TextView(this).apply {
-                text = alt
-                textSize = 9f
-                setTextColor(altTextColor())
-                gravity = Gravity.END
-                setPadding(0, 0, dp(4), 0)
-            }
-            key.addView(
-                altView,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT
-                ).apply { gravity = Gravity.TOP or Gravity.END }
-            )
-        }
+        // v2.5.18 — alt চিহ্ন হাইড: কি-তে অক্ষর ছাড়া আর কিছু
+        // থাকে না (Gboard-এর মতো নিট অ্যান্ড ক্লিন)। `alt`
+        // প্যারামিটার রাখা হয়েছে — long-press পপআপে ওই চিহ্নটাই
+        // দেখায়, শুধু কি-র উপরে আর দেখায় না।
         val mainView: View = if (iconRes != null) {
             ImageView(this).apply {
                 setImageResource(iconRes)
@@ -607,7 +603,7 @@ class NexaKeyboardService : InputMethodService() {
             key.setOnClickListener { onClick() }
             if (onLongClick != null) {
                 key.setOnLongClickListener {
-                    onLongClick()
+                    onLongClick(key)
                     true
                 }
             }
@@ -645,9 +641,9 @@ class NexaKeyboardService : InputMethodService() {
     // v2.5.16 — heightScale: বাংলায় অক্ষরের সারি বেশি বলে
     // কি ছোট করে মোট উচ্চতা ইংরেজির সমান করা হয় (1f = নরমাল)।
     private fun addRow(root: LinearLayout, keys: List<UiKey>, textSizeSp: Float = 22f, heightScale: Float = 1f) {
-        // v2.5 — letter rows use the default size (22f), which now
-        // follows the Settings font-size choice (Small 20 / Medium 22
-        // / Large 24). Number/symbol rows pass their own size.
+        // v2.5 — letter rows use the default size (26f), which now
+        // follows the Settings font-size choice (Small 24 / Medium 26
+        // / Large 28). Number/symbol rows pass their own size.
         // v2.5.17 — লেখার সাইজ ছোট করা যাবে না (v2.5.16-এ এটাই
         // ভুল ছিল — বাংলায় অক্ষর ছোট দেখাত)। কি ছোট হলেও
         // অক্ষর ইংরেজির সমান বড় থাকবে, Gboard-এর মতো।
@@ -664,19 +660,26 @@ class NexaKeyboardService : InputMethodService() {
                     // keys, like Gboard: the label is the Bengali
                     // character the key types (output / shiftOutput).
                     // English mode keeps the English letters.
+                    // v2.5.18 — ইংরেজি অক্ষর বড় হাতের দেখায়
+                    // (Q W E R T Y, Gboard-এর মতো) — শুধু দেখানো;
+                    // টাইপের আউটপুট আগের মতোই ছোট হাতের
+                    // (onCharKey def.output ব্যবহার করে)। বাংলা
+                    // অক্ষরে কেস নেই, তাই বাংলা আগের মতোই।
                     val label = if (mode == Mode.BANGLA) {
                         if (shift) def.shiftOutput ?: def.output else def.output
                     } else if (shift && def.shiftLabel != null) {
                         def.shiftLabel
                     } else {
-                        def.label
+                        def.label.uppercase()
                     }
                     // v2.3 — small secondary symbol in the key corner.
                     // The layout's own alt (long-press types it).
                     val alt = def.alt
-                    val longPress: (() -> Unit)? =
+                    // v2.5.18 — long-press-এ Gboard-এর মতো পপআপ:
+                    // alt সরাসরি টাইপ হয় না, পপআপে বড় করে দেখায়।
+                    val longPress: ((View) -> Unit)? =
                         if (alt != null) {
-                            { commitAlt(alt) }
+                            { anchor -> showAltPopup(anchor, listOf(alt)) }
                         } else {
                             null
                         }
@@ -742,9 +745,9 @@ class NexaKeyboardService : InputMethodService() {
                     val iconSizeDp = if (k.type == SpecialKey.SHIFT || k.type == SpecialKey.ENTER) 28 else 24
                     // v2.5.16 — LANG কি হোল্ড করলে ইনপুট মেথড
                     // পিকার খোলে (অন্য কীবোর্ড বেছে নেওয়া যায়)।
-                    val longPress: (() -> Unit)? =
+                    val longPress: ((View) -> Unit)? =
                         if (k.type == SpecialKey.LANG) {
-                            { showInputMethodPicker() }
+                            { _ -> showInputMethodPicker() }
                         } else {
                             null
                         }
@@ -1268,7 +1271,7 @@ class NexaKeyboardService : InputMethodService() {
     private fun makePadKey(
         label: String,
         textSizeSp: Float,
-        onLongClick: (() -> Unit)? = null,
+        onLongClick: ((View) -> Unit)? = null,
         bg: GradientDrawable? = null,
         textColorOverride: Int? = null,
         holdRepeat: (() -> Unit)? = null,
@@ -1297,8 +1300,14 @@ class NexaKeyboardService : InputMethodService() {
             listOf(
                 UiKey.Special(SpecialKey.ABC, "ABC", 1.5f),
                 UiKey.Special(SpecialKey.LANG, if (lastLangMode == Mode.BANGLA) "EN" else "বাং", 1.2f),
-                UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
-                UiKey.Special(SpecialKey.ENTER, "⏎", 1.5f)
+                UiKey.Special(SpecialKey.SPACE, spaceLabel(), 2.5f),
+                UiKey.Special(SpecialKey.ENTER, "⏎", 1.5f),
+                // v2.5.18 — নিচের সারির একদম ডানে DELETE বাটন
+                // (অক্ষরের সারির ব্যাকস্পেসের মতোই দেখতে ও কাজ
+                // করে — ট্যাপে একটা মোছে, চেপে ধরলে একটানা মোছে,
+                // সিলেকশন থাকলে একসাথে মোছে)। SPACE-এর weight
+                // কমিয়ে জায়গা করা হয়েছে, সারি ভাঙবে না।
+                UiKey.Special(SpecialKey.DELETE, "⌫", 1.5f)
             )
         )
     }
@@ -1459,8 +1468,65 @@ class NexaKeyboardService : InputMethodService() {
         updateSuggestions()
     }
 
+    /** v2.5.18 — long-press পপআপ (Gboard-এর মতো): কি চেপে ধরলে
+     *  তার উপরে ছোট একটা পপআপে alt চিহ্নটা বড় করে দেখায়।
+     *  একাধিক alt থাকলে সবগুলো পাশাপাশি সারি করে দেখায়।
+     *  কোনোটাতে ট্যাপ করলে সেটা টাইপ হয়; বাইরে ট্যাপ করলে বা
+     *  ব্যাক চাপলে পপআপ বন্ধ হয়, কিছু টাইপ হয় না। */
+    private fun showAltPopup(anchor: View, alts: List<String>) {
+        dismissAltPopup()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(if (keyColour == "white") Color.parseColor("#FFFFFF") else specialBg())
+            }
+        }
+        for (alt in alts) {
+            row.addView(TextView(this).apply {
+                text = alt
+                textSize = 28f
+                setTextColor(keyTextColor())
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                setOnClickListener {
+                    commitAlt(alt)
+                    dismissAltPopup()
+                }
+            })
+        }
+        val popup = PopupWindow(
+            row,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            true
+        )
+        // বাইরে ট্যাপে বন্ধ হতে ব্যাকগ্রাউন্ড দরকার; focusable
+        // থাকলে ব্যাক চাপলেও পপআপ বন্ধ হয় (কীবোর্ড লুকায় না)।
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.isOutsideTouchable = true
+        popup.elevation = dp(8).toFloat()
+        popup.setOnDismissListener { if (altPopup === popup) altPopup = null }
+        altPopup = popup
+        // কি-র উপরে মাঝখানে বসানো: মাপ নিয়ে শো করানো।
+        row.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val xOff = (anchor.width - row.measuredWidth) / 2
+        val yOff = -(anchor.height + row.measuredHeight + dp(8))
+        popup.showAsDropDown(anchor, xOff, yOff)
+    }
+
+    private fun dismissAltPopup() {
+        altPopup?.dismiss()
+        altPopup = null
+    }
+
     private fun onCharKey(def: KeyDef) {
         closeToolbarPanel()
+        dismissAltPopup()
         val ic = currentInputConnection ?: return
         pushUndoSnapshot()
         val out = if (shift) def.shiftOutput ?: def.output else def.output
@@ -1483,6 +1549,7 @@ class NexaKeyboardService : InputMethodService() {
 
     private fun onSpecialKey(type: SpecialKey) {
         closeToolbarPanel()
+        dismissAltPopup()
         val ic = currentInputConnection
         when (type) {
             SpecialKey.SHIFT -> {
@@ -1593,6 +1660,7 @@ class NexaKeyboardService : InputMethodService() {
         (ch in '\u0995'..'\u09B9') || (ch in '\u09DC'..'\u09DF')
 
     private fun refreshKeyboard() {
+        dismissAltPopup()
         stopHoldRepeat()
         setInputView(buildView())
         updateSuggestions()

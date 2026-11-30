@@ -19,9 +19,10 @@ data class KeyDef(
     val shiftIsConsonant: Boolean = false,
     val isPreBase: Boolean = false,
     val shiftIsPreBase: Boolean = false,
-    /** Small secondary symbol shown in the key's top corner, like
-     *  Gboard's long-press alternates (e.g. q -> 1, ক -> া). Tapping
-     *  the key types the main letter; long-press types the alternate. */
+    /** Small secondary symbol, Gboard's long-press alternate
+     *  (e.g. q -> 1, ক -> া). v2.5.18 — কি-র উপরে আর দেখায় না
+     *  (হাইড); long-press-এ পপআপে বড় করে দেখায়, সিলেক্ট করলে
+     *  টাইপ হয়. Tapping the key types the main letter. */
     val alt: String? = null
 )
 
@@ -50,7 +51,7 @@ object EnglishLayout {
         s("0", "0", ")")
     )
 
-    // Gboard-like long-press alternates, shown small in the key corner.
+    // Gboard-like long-press alternates (v2.5.18 — hidden on the key, shown in the long-press popup).
     private val alts = mapOf(
         'q' to "1", 'w' to "2", 'e' to "3", 'r' to "4", 't' to "5",
         'y' to "6", 'u' to "7", 'i' to "8", 'o' to "9", 'p' to "0",
