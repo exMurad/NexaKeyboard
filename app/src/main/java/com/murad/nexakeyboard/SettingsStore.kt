@@ -305,7 +305,7 @@ object SettingsStore {
      *  Stored as a JSON array of {"t": text, "p": pinned} under
      *  "clipboard_items" (SharedPreferences — survives keyboard/app
      *  restarts). Pinned items stay at the top and never count
-     *  toward the 10-item unpinned limit. */
+     *  toward the 12-item unpinned limit. */
     data class ClipboardItem(val text: String, val pinned: Boolean)
 
     /** Clipboard on/off (Gboard-style toggle in the clipboard panel
@@ -355,7 +355,7 @@ object SettingsStore {
     }
 
     /** Add an item to the front of the unpinned history, keep last
-     *  10 unpinned, de-duplicated. A pinned item copied again stays
+     *  12 unpinned, de-duplicated. A pinned item copied again stays
      *  pinned where it is. */
     fun addClipboardItem(context: Context, text: String) {
         val clean = text.trim()
@@ -365,7 +365,7 @@ object SettingsStore {
         if (existing != null && existing.pinned) return
         val rest = items.filter { it.text != clean }
         val pinned = rest.filter { it.pinned }
-        val unpinned = (listOf(ClipboardItem(clean, false)) + rest.filter { !it.pinned }).take(10)
+        val unpinned = (listOf(ClipboardItem(clean, false)) + rest.filter { !it.pinned }).take(12)
         saveClipboardItems(context, pinned + unpinned)
     }
 
@@ -380,7 +380,7 @@ object SettingsStore {
         items.removeAll { it.text == item.text }
         items.add(index.coerceIn(0, items.size), item)
         val pinned = items.filter { it.pinned }
-        val unpinned = items.filter { !it.pinned }.take(10)
+        val unpinned = items.filter { !it.pinned }.take(12)
         saveClipboardItems(context, pinned + unpinned)
     }
 
@@ -394,7 +394,7 @@ object SettingsStore {
         val unpinned = rest.filter { !it.pinned }.toMutableList()
         if (pinned) pinnedList.add(0, target.copy(pinned = true))
         else unpinned.add(0, target.copy(pinned = false))
-        saveClipboardItems(context, pinnedList + unpinned.take(10))
+        saveClipboardItems(context, pinnedList + unpinned.take(12))
     }
 
     /** Clear all clipboard history (Settings clear button). */

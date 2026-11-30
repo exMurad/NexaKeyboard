@@ -35,6 +35,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
+import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -114,6 +115,12 @@ class NexaKeyboardService : InputMethodService() {
     // v2.5.17 — টুলবার মেনু প্যানেল (Gboard-এর মতো): বাম কোণের
     // গ্রিড বাটনে ক্লিক করলে খোলে; ড্র্যাগ-ড্রপে ফিচার সাজানো যায়।
     private var toolbarPanelView: View? = null
+    // v2.7.1 — ফিচার প্যানেল খোলা আছে কিনা (rebuild-এও থাকে,
+    // যাতে প্যানেল খোলা থাকলে অক্ষরের সারি লুকানো থাকে)।
+    private var toolbarPanelOpen = false
+    // v2.7.1 — অক্ষর/প্যাডের সারিগুলোর কন্টেইনার (প্যানেল খোলা
+    // থাকলে লুকিয়ে যায়)।
+    private var rowsContainerView: View? = null
     // v2.5.18 — long-press পপআপ (Gboard-এর মতো): কি চেপে ধরলে
     // alt চিহ্ন বড় করে দেখায়; সিলেক্ট করলে টাইপ হয়।
     private var altPopup: PopupWindow? = null
@@ -262,6 +269,7 @@ class NexaKeyboardService : InputMethodService() {
                 lastLangMode = Mode.ENGLISH
                 symbolsPage = 0
                 clipboardEditMode = false
+                toolbarPanelOpen = false
                 appSwitched = true
             }
         }
@@ -442,6 +450,7 @@ class NexaKeyboardService : InputMethodService() {
         clipboardFullText = null
         suggestionStripView = null
         toolbarPanelView = null
+        rowsContainerView = null
         toolbarView = null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -561,13 +570,22 @@ class NexaKeyboardService : InputMethodService() {
             root.addView(toolbar)
         }
 
-        when (mode) {
-            Mode.BANGLA, Mode.ENGLISH -> addLetterRows(root)
-            Mode.SYMBOLS -> addSymbolRows(root)
-            Mode.EMOJI -> addEmojiRows(root)
-            Mode.CLIPBOARD -> addClipboardRows(root)
-            Mode.PHRASES -> addPhraseRows(root)
+        // v2.7.1 — অক্ষর/প্যাডের সারিগুলো আলাদা কন্টেইনারে:
+        // ফিচার প্যানেল খোলা থাকলে এটা লুকিয়ে যায় (প্যানেল তার
+        // জায়গা নেয়), নইলে দেখায় — মোট উচ্চতা একই থাকে।
+        val rowsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (toolbarPanelOpen) View.GONE else View.VISIBLE
         }
+        rowsContainerView = rowsContainer
+        when (mode) {
+            Mode.BANGLA, Mode.ENGLISH -> addLetterRows(rowsContainer)
+            Mode.SYMBOLS -> addSymbolRows(rowsContainer)
+            Mode.EMOJI -> addEmojiRows(rowsContainer)
+            Mode.CLIPBOARD -> addClipboardRows(rowsContainer)
+            Mode.PHRASES -> addPhraseRows(rowsContainer)
+        }
+        root.addView(rowsContainer)
         // v2.5.14 — rebuild-এর পরেও স্ট্রিপের visibility ঠিক থাকুক
         // (refreshKeyboard-এ onStartInputView চলে না)।
         updateSuggestions()
@@ -1030,12 +1048,11 @@ class NexaKeyboardService : InputMethodService() {
     /** ফিচার প্যানেল: উপরে টুলবারে থাকা আইটেম, নিচে লুকানো আইটেম।
      *  কার্ডে ট্যাপ করলে ফিচারটা চলে; long-press করে ড্র্যাগ করলে
      *  টুলবারে তোলা যায়। */
-    private fun buildToolbarPanel(): LinearLayout {
+    private fun buildToolbarPanel(): ScrollView {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor())
             setPadding(dp(4), dp(4), dp(4), dp(4))
-            visibility = View.GONE
         }
         val visible = toolbarOrder
         val hidden = SettingsStore.TOOLBAR_ITEMS.filter { it !in visible }
@@ -1046,7 +1063,18 @@ class NexaKeyboardService : InputMethodService() {
             panel.addView(featureGrid(hidden))
         }
         panel.setOnDragListener { _, event -> onPanelDrag(event) }
-        return panel
+        // v2.7.1 — প্যানেল কীবোর্ড এরিয়ার ভেতরেই খুলবে: নির্দিষ্ট
+        // উচ্চতার ScrollView (অক্ষরের ৫ সারির সমান) — খুললে মোট
+        // উচ্চতা বাড়ে না, তাই উইন্ডো উপরে (অ্যাপের কনটেন্টের
+        // উপরে) ওঠে না; কনটেন্ট লম্বা হলে ভেতরে স্ক্রল হয়।
+        return ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(5 * (keyHeightDp + 6))
+            )
+            visibility = if (toolbarPanelOpen) View.VISIBLE else View.GONE
+            addView(panel)
+        }
     }
 
     private fun sectionHeader(text: String): TextView = TextView(this).apply {
@@ -1119,12 +1147,14 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun toggleToolbarPanel() {
-        val panel = toolbarPanelView ?: return
-        panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        toolbarPanelOpen = !toolbarPanelOpen
+        refreshKeyboard()
     }
 
     private fun closeToolbarPanel() {
+        toolbarPanelOpen = false
         toolbarPanelView?.visibility = View.GONE
+        rowsContainerView?.visibility = View.VISIBLE
     }
 
     /** টুলবার আইটেমের ড্র্যাগ শুরু (long-press থেকে)। */
@@ -1521,6 +1551,9 @@ class NexaKeyboardService : InputMethodService() {
      * Edit mode (pencil) shows Pin/Unpin + delete on each card.
      * History is persistent (SettingsStore.clipboardItems), so items
      * survive the keyboard/app being closed and reopened.
+     * v2.7.1 — প্যানেল ফুল স্ক্রিন হতো: আইটেমের এরিয়া এখন
+     * নির্দিষ্ট উচ্চতার ScrollView-এ (কীবোর্ডের এরিয়া ছাড়ায় না),
+     * কার্ডগুলো ২–৩ কলামের গ্রিডে, প্রিভিউ ২ লাইনে "..." দিয়ে ছোটো।
      */
     private fun addClipboardRows(root: LinearLayout) {
         // Pick up whatever is on the system clipboard right now
@@ -1618,11 +1651,26 @@ class NexaKeyboardService : InputMethodService() {
             root.addView(bar)
         }
 
+        // v2.7.1 — আইটেমের এরিয়া: নির্দিষ্ট উচ্চতার ScrollView
+        // (অক্ষরের ৪ সারির সমান) — প্যানেল আর কীবোর্ডের চেয়ে লম্বা
+        // হয় না, ফুল স্ক্রিন হয় না; ভেতরে ২–৩ কলামের গ্রিড।
+        val itemsScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(4 * keyHeightDp + 42)
+            )
+        }
+        val itemsInner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        itemsScroll.addView(itemsInner)
+        root.addView(itemsScroll)
+
         val items = SettingsStore.clipboardItems(this)
         val pinned = items.filter { it.pinned }
         val recent = items.filter { !it.pinned }
         if (items.isEmpty()) {
-            root.addView(TextView(this).apply {
+            itemsInner.addView(TextView(this).apply {
                 text = "Clipboard is empty — copy something first"
                 textSize = 16f
                 setTextColor(textColor())
@@ -1631,12 +1679,12 @@ class NexaKeyboardService : InputMethodService() {
             })
         } else {
             if (pinned.isNotEmpty()) {
-                root.addView(clipboardSectionLabel("Pinned"))
-                pinned.forEach { addClipboardCard(root, it) }
+                itemsInner.addView(clipboardSectionLabel("Pinned"))
+                addClipboardGrid(itemsInner, pinned)
             }
             if (recent.isNotEmpty()) {
-                root.addView(clipboardSectionLabel("Recent"))
-                recent.forEach { addClipboardCard(root, it) }
+                itemsInner.addView(clipboardSectionLabel("Recent"))
+                addClipboardGrid(itemsInner, recent)
             }
         }
         addClipboardBottomRow(root)
@@ -1656,41 +1704,64 @@ class NexaKeyboardService : InputMethodService() {
         cornerRadius = dp(12).toFloat()
     }
 
-    /** One clipboard card: rounded, up to 3 lines of the copied
-     *  text ("Pinned" tag under pinned items). Tap = paste it into
-     *  the field and go back to letters. In edit mode the tap does
-     *  nothing — Pin/Unpin and delete buttons do the work. */
-    private fun addClipboardCard(root: LinearLayout, item: SettingsStore.ClipboardItem) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
+    /** v2.7.1 — ক্লিপবোর্ড গ্রিডের কলাম সংখ্যা: চওড়া স্ক্রিনে
+     *  ৩, সরুতে ২ (প্রিভিউ দেখেই বোঝা যাবে কোনটা পেস্ট করছেন)। */
+    private fun clipboardColumns(): Int {
+        val widthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
+        return if (widthDp >= 340) 3 else 2
+    }
+
+    /** এক সেকশনের আইটেমগুলো গ্রিডে সাজানো (প্রতি সারিতে
+     *  [clipboardColumns]টা কার্ড)। */
+    private fun addClipboardGrid(parent: LinearLayout, items: List<SettingsStore.ClipboardItem>) {
+        val cols = clipboardColumns()
+        for (chunk in items.chunked(cols)) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            for (item in chunk) {
+                row.addView(
+                    clipboardCard(item),
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(dp(4), dp(4), dp(4), dp(4))
+                    }
+                )
+            }
+            // শেষ সারি কলামের চেয়ে কম হলে ফাঁকা জায়গা পূরণ।
+            repeat(cols - chunk.size) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+            }
+            parent.addView(row)
         }
+    }
+
+    /** One clipboard card: rounded, text preview — first part only
+     *  (up to 2 lines, "..." if longer; the FULL text is pasted on
+     *  tap). "Pinned" tag under pinned items. In edit mode the card
+     *  shows Pin/Unpin + delete below the preview; tap does nothing
+     *  in edit mode. Paste goes back to letters (v2.5.14 rule: the
+     *  pasted item leaves the suggestion bar but stays in history). */
+    private fun clipboardCard(item: SettingsStore.ClipboardItem): LinearLayout {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = clipboardCardBackground()
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             setOnClickListener {
                 if (clipboardEditMode) return@setOnClickListener
                 pushUndoSnapshot()
                 currentInputConnection?.commitText(item.text, 1)
                 SettingsStore.addClipboardItem(this@NexaKeyboardService, item.text)
-                // Pasted items leave the suggestion bar (v2.5.14
-                // rule) but stay in clipboard history.
                 lastPastedClipboardText = item.text
                 mode = lastLangMode
+                toolbarPanelOpen = false
                 clipboardEditMode = false
                 refreshKeyboard()
             }
         }
         card.addView(TextView(this).apply {
-            text = item.text.replace(Regex("\\s+"), " ")
-            textSize = 15f
-            maxLines = 3
+            text = item.text.replace(Regex("\\s+"), " ").take(80)
+            textSize = 14f
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(textColor())
         })
@@ -1702,14 +1773,17 @@ class NexaKeyboardService : InputMethodService() {
                 setPadding(0, dp(4), 0, 0)
             })
         }
-        row.addView(card)
         if (clipboardEditMode) {
-            row.addView(TextView(this).apply {
+            val footer = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(6), 0, 0)
+            }
+            footer.addView(TextView(this).apply {
                 text = if (item.pinned) "Unpin" else "Pin"
-                textSize = 14f
+                textSize = 13f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(textColor())
-                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setPadding(0, dp(4), dp(12), dp(4))
                 setOnClickListener {
                     SettingsStore.setClipboardItemPinned(
                         this@NexaKeyboardService, item.text, !item.pinned
@@ -1717,11 +1791,11 @@ class NexaKeyboardService : InputMethodService() {
                     refreshKeyboard()
                 }
             })
-            row.addView(TextView(this).apply {
+            footer.addView(TextView(this).apply {
                 text = "✕"
-                textSize = 18f
+                textSize = 16f
                 setTextColor(textColor())
-                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setPadding(dp(4), dp(2), dp(4), dp(4))
                 setOnClickListener {
                     val all = SettingsStore.clipboardItems(this@NexaKeyboardService)
                     deletedClipboardIndex = all.indexOfFirst { it.text == item.text }
@@ -1730,8 +1804,9 @@ class NexaKeyboardService : InputMethodService() {
                     refreshKeyboard()
                 }
             })
+            card.addView(footer)
         }
-        root.addView(row)
+        return card
     }
 
     /** The ABC / space / Enter row at the bottom of the clipboard
@@ -1754,6 +1829,7 @@ class NexaKeyboardService : InputMethodService() {
                 pushUndoSnapshot()
                 currentInputConnection?.commitText("$phrase ", 1)
                 mode = lastLangMode
+                toolbarPanelOpen = false
                 refreshKeyboard()
             }))
         }
@@ -2068,6 +2144,7 @@ class NexaKeyboardService : InputMethodService() {
                 mode = Mode.SYMBOLS
                 symbolsPage = 0
                 shift = false
+                toolbarPanelOpen = false
                 refreshKeyboard()
             }
             SpecialKey.SYMBOLS_PAGE -> {
@@ -2079,22 +2156,26 @@ class NexaKeyboardService : InputMethodService() {
                 flushPending()
                 mode = lastLangMode
                 clipboardEditMode = false
+                toolbarPanelOpen = false
                 shift = false
                 refreshKeyboard()
             }
             SpecialKey.EMOJI -> {
                 flushPending()
                 mode = Mode.EMOJI
+                toolbarPanelOpen = false
                 refreshKeyboard()
             }
             SpecialKey.CLIPBOARD -> {
                 flushPending()
                 mode = Mode.CLIPBOARD
+                toolbarPanelOpen = false
                 refreshKeyboard()
             }
             SpecialKey.PHRASES -> {
                 flushPending()
                 mode = Mode.PHRASES
+                toolbarPanelOpen = false
                 refreshKeyboard()
             }
             SpecialKey.SPACE -> {
