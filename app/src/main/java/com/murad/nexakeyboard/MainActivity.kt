@@ -211,17 +211,8 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.prefs(this).edit().putBoolean("autocorrect_english", checked).apply()
         }
 
-        // ---------- Bangla layout: Gboard direct (default) or Bijoy ----------
-        val layoutGroup = findViewById<RadioGroup>(R.id.radio_bangla_layout)
-        val layoutToId = mapOf(
-            "gboard" to R.id.radio_layout_gboard,
-            "bijoy" to R.id.radio_layout_bijoy
-        )
-        layoutGroup.check(layoutToId[SettingsStore.banglaLayout(this)] ?: R.id.radio_layout_gboard)
-        layoutGroup.setOnCheckedChangeListener { _, checkedId ->
-            val v = layoutToId.entries.firstOrNull { it.value == checkedId }?.key ?: "gboard"
-            SettingsStore.prefs(this).edit().putString("bangla_layout", v).apply()
-        }
+        // v2.5.15 — "বাংলা লেআউট" রেডিও পুরো বাদ: বিজয় লেআউট
+        // ডিলিট করা হয়েছে, শুধু Gboard direct লেআউট থাকবে।
 
         // ---------- 5. Theme editor ----------
         val swTheme = findViewById<Switch>(R.id.switch_theme)
@@ -318,26 +309,21 @@ class MainActivity : AppCompatActivity() {
         // ---------- 6. Toolbar order ----------
         refreshToolbarOrder()
 
-        // ---------- 7. Quick phrases ----------
-        refreshPhrases()
-        val editPhrase = findViewById<EditText>(R.id.edit_new_phrase)
-        findViewById<Button>(R.id.btn_add_phrase).setOnClickListener {
-            val phrase = editPhrase.text.toString().trim()
-            if (phrase.isEmpty()) return@setOnClickListener
-            val list = SettingsStore.quickPhrases(this).toMutableList()
-            if (phrase !in list) list.add(phrase)
-            SettingsStore.saveQuickPhrases(this, list)
-            editPhrase.text.clear()
-            refreshPhrases()
-        }
+        // v2.5.15 — "৭. Quick Phrases" সেকশন পুরো বাদ (মুরাদের
+        // অনুরোধে)। কীবোর্ডের 💬 phrases মোড আর জমা ফ্রেজ
+        // আগের মতোই আছে — শুধু সেটিংসের ম্যানেজমেন্ট বাদ গেছে।
 
-        // ---------- 8. Clipboard history ----------
-        refreshClipboardInfo()
+        // ---------- ৭. Clipboard history (v2.5.15 — তথ্যের লেখা
+        // বাদ; শুধু Clear বাটন) ----------
         findViewById<Button>(R.id.btn_clear_clipboard).setOnClickListener {
             SettingsStore.prefs(this).edit().remove("clipboard_history").apply()
-            refreshClipboardInfo()
             Toast.makeText(this, "Clipboard history cleared", Toast.LENGTH_SHORT).show()
         }
+
+        // ---------- v2.5.15 — সংস্করণ লাইন (একেবারে নিচে):
+        // রানটাইমে আসল versionName বসানো হয়, যাতে ভবিষ্যতে
+        // আর পুরনো নম্বর না থাকে। ----------
+        refreshVersionLine()
     }
 
     override fun onResume() {
@@ -345,8 +331,6 @@ class MainActivity : AppCompatActivity() {
         refreshMicStatus()
         refreshApiKeyList()
         refreshToolbarOrder()
-        refreshPhrases()
-        refreshClipboardInfo()
     }
 
     override fun onRequestPermissionsResult(
@@ -384,23 +368,39 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * v2.4 — the mic-permission row at the top of Settings: green
-     * "অনুমতি দেওয়া হয়েছে ✓" when granted, red "অনুমতি দেওয়া
-     * হয়নি" + a working [অনুমতি দিন] button when not.
+     * v2.4 — মাইক অনুমতির এক-লাইনের সারি (v2.5.15): বামে স্ট্যাটাস,
+     * ডানে ছোট "অনুমতি দিন" বাটন — অনুমতি থাকলে বাটন লুকানো থাকে,
+     * শুধু সবুজ "অনুমতি দেওয়া হয়েছে ✓" লাইনটা দেখায়।
      */
     private fun refreshMicStatus() {
         val status = findViewById<TextView>(R.id.text_mic_status)
         val button = findViewById<Button>(R.id.btn_mic_permission)
         if (hasMicPermission()) {
-            status.text = "মাইক্রোফোন: অনুমতি দেওয়া হয়েছে ✓"
+            status.text = "🎤 মাইক্রোফোন: অনুমতি দেওয়া হয়েছে ✓"
             status.setTextColor(Color.parseColor("#4ADE80"))
-            button.text = "অনুমতি দেওয়া আছে ✓"
-            button.isEnabled = false
+            button.visibility = View.GONE
         } else {
-            status.text = "মাইক্রোফোন: অনুমতি দেওয়া হয়নি"
+            status.text = "🎤 মাইক্রোফোন: অনুমতি দেওয়া হয়নি"
             status.setTextColor(Color.parseColor("#FF6B6B"))
             button.text = "অনুমতি দিন"
             button.isEnabled = true
+            button.visibility = View.VISIBLE
+        }
+    }
+
+    /**
+     * v2.5.15 — সংস্করণ লাইন (সেটিংসের একেবারে নিচে): রানটাইমে
+     * আসল versionName বসানো হয়, যাতে হার্ডকোড করা পুরনো নম্বর
+     * আর কখনো না থাকে।
+     */
+    @Suppress("DEPRECATION")
+    private fun refreshVersionLine() {
+        try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            findViewById<TextView>(R.id.text_version).text =
+                "Gboard-ধাঁচের বাংলা + ইংরেজি কীবোর্ড — সংস্করণ v${info.versionName}"
+        } catch (e: Exception) {
+            // fallback: XML-এর লেখাটাই থাকবে।
         }
     }
 
@@ -532,12 +532,6 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun refreshClipboardInfo() {
-        val count = SettingsStore.clipboardHistory(this).size
-        findViewById<TextView>(R.id.text_clipboard_info).text =
-            "শেষ ১০টা কপি করা লেখা কীবোর্ডে জমা থাকে। এখন জমা আছে: $count টা।"
-    }
-
     /**
      * Toolbar editor: all 8 items, visible ones first in saved order,
      * then hidden ones. Each row has a Show checkbox and Up / Down
@@ -613,35 +607,6 @@ class MainActivity : AppCompatActivity() {
             row.addView(label)
             row.addView(btnUp)
             row.addView(btnDown)
-            container.addView(row)
-        }
-    }
-
-    private fun refreshPhrases() {
-        val container = findViewById<LinearLayout>(R.id.layout_phrases)
-        container.removeAllViews()
-        val phrases = SettingsStore.quickPhrases(this)
-        phrases.forEach { phrase ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 8, 0, 8)
-            }
-            val label = TextView(this).apply {
-                text = phrase
-                textSize = 16f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val btnDelete = Button(this).apply {
-                text = "Delete"
-                setOnClickListener {
-                    val list = SettingsStore.quickPhrases(this@MainActivity).toMutableList()
-                    list.remove(phrase)
-                    SettingsStore.saveQuickPhrases(this@MainActivity, list)
-                    refreshPhrases()
-                }
-            }
-            row.addView(label)
-            row.addView(btnDelete)
             container.addView(row)
         }
     }

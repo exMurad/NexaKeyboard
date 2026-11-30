@@ -26,9 +26,6 @@ import org.json.JSONArray
  *                      (v2.4 — was "medium"; the keyboard was too tall and
  *                      covered the whole display, so "short" is now default)
  *  number_row          Boolean, default true (show the Bangla/English number row)
- *  bangla_layout       String: "gboard" | "bijoy", default "gboard"
- *                      (Gboard = direct Bengali alphabet layout;
- *                       Bijoy = old QWERTY mapping with English-letter keys)
  *  tone                String: one of TONES, or "Custom" (then
  *                      custom_tone holds the user's own tone text)
  *  custom_tone         String, the user's own tone text, default ""
@@ -241,12 +238,6 @@ object SettingsStore {
 
     fun showNumberRow(context: Context): Boolean =
         prefs(context).getBoolean("number_row", true)
-
-    /** Bangla layout: "gboard" (direct Bengali alphabet, default) or "bijoy". */
-    fun banglaLayout(context: Context): String =
-        prefs(context).getString("bangla_layout", "gboard") ?: "gboard"
-
-    fun isBijoyLayout(context: Context): Boolean = banglaLayout(context) == "bijoy"
 
     fun tone(context: Context): String =
         prefs(context).getString("tone", "Professional") ?: "Professional"

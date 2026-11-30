@@ -56,25 +56,25 @@ enum class Mode {
  * small secondary symbol in its top corner, like Gboard's long-press
  * alternates (tap = main letter, long-press = secondary symbol).
  *
- * Bangla (default) is now Gboard's DIRECT Bengali layout: the
- * alphabet in order (অ আ ই ঈ উ ঊ এ ঐ ও ঔ / ক খ গ ঘ ঙ চ ছ জ ঝ ঞ /
- * ট ঠ ড ঢ ণ ত থ দ ধ ন / প ফ ব ভ ম য র ল শ ষ / স হ ড় ঢ় য় ৎ ং ঃ),
- * not the Bijoy QWERTY mapping. Shift shows vowel signs, hasanta /
- * conjuncts, numerals and punctuation. The old Bijoy QWERTY layout
- * is still available in Settings ("Bijoy QWERTY layout").
+ * Bangla is Gboard's DIRECT Bengali layout: the alphabet in order
+ * (অ আ ই ঈ উ ঊ এ ঐ ও ঔ / ক খ গ ঘ ঙ চ ছ জ ঝ ঞ / ট ঠ ড ঢ ণ ত থ দ ধ ন /
+ * প ফ ব ভ ম য র ল শ ষ / স হ ড় ঢ় য় ৎ ং ঃ). Shift shows vowel signs,
+ * hasanta / conjuncts, numerals and punctuation. There is no Bijoy
+ * QWERTY layout any more (removed in v2.5.15 — Murad asked for it
+ * to be deleted; only the direct layout remains).
  *
  * Keeps v2.2: icon-only slim toolbar (reorderable/hideable),
  * clipboard preview chip, voice typing + Gemini, Grammar Fix,
  * Tone Change, Quick Phrases, per-language autocorrect, theme
  * editor. No glide typing.
  *
- * Bijoy detail (Bijoy layout only): ি / ে / ৈ are typed BEFORE their
- * consonant in Bijoy, but Unicode stores the consonant first. So the
- * service holds a pending pre-base sign as composing text and commits
- * it right after the next consonant (কি = d then j, কে = c then j).
- * In the direct Gboard layout the signs are tapped AFTER the
- * consonant (ক then ি = কি), because Unicode order consonant + sign
- * renders the same way. ো forms naturally: ে + consonant + া = ো.
+ * Pre-base signs: ি / ে / ৈ are stored BEFORE their consonant in
+ * Unicode order, so if one is tapped before its consonant the
+ * service holds it as composing text and commits it right after the
+ * next consonant (কি = ি then ক, কে = ে then ক). In the direct
+ * Gboard layout the signs are usually tapped AFTER the consonant
+ * (ক then ি = কি), because Unicode order consonant + sign renders
+ * the same way. ো forms naturally: ে + consonant + া = ো.
  * Conjuncts: হসন্ত (্) then consonant (ক্ত = ক + ্ + ত).
  *
  * Undo/Redo limit: a stack of the last 20 edits, each a snapshot of
@@ -97,7 +97,6 @@ class NexaKeyboardService : InputMethodService() {
     private var autocorrectEnglish = true
     private var toolbarOrder = SettingsStore.DEFAULT_TOOLBAR_ORDER
     private var showNumberRow = true
-    private var useBijoyLayout = false
 
     private val suggestionViews = mutableListOf<TextView>()
     private var clipboardChipView: TextView? = null
@@ -106,6 +105,17 @@ class NexaKeyboardService : InputMethodService() {
     // আর চিপ থেকে শেষ পেস্ট করা লেখা (সেটা আর চিপে দেখাবে না)।
     private var suggestionStripView: View? = null
     private var lastPastedClipboardText: String? = null
+    // v2.5.15 — নতুন কপি সাথে সাথে সাজেশন বারে: ক্লিপবোর্ডের বদল
+    // নিজে থেকে শুনে চিপ refresh করা হয়। নতুন করে কপি মানেই নতুন
+    // জিনিস — তাই আগের পেস্টের দাগ (lastPastedClipboardText) মুছে
+    // দেওয়া হয়, হুবহু একই লেখা আবার কপি করলেও এবার চিপে দেখাবে।
+    private val clipboardListener =
+        ClipboardManager.OnPrimaryClipChangedListener {
+            lastPastedClipboardText = null
+            // ইনপুট ভিউ না থাকলে updateSuggestions চুপচাপ কিছু
+            // করে না (chip/strip null হলে early return)।
+            updateSuggestions()
+        }
     /** While voice typing is active, the middle suggestion shows the
      *  live status ("🎤 শুনছি…" or "AI ঠিক করছে…") instead of word
      *  suggestions. v2.5.11 — বলা কথা আর কোথাও দেখানো হয় না;
@@ -146,6 +156,11 @@ class NexaKeyboardService : InputMethodService() {
         // দেখাতে পারে, সেজন্য সার্ভিস চালুর শুরুতেই হ্যান্ডলার।
         CrashHandler.install(this)
         super.onCreate()
+        // v2.5.15 — ক্লিপবোর্ডের বদল শোনা: নতুন কিছু কপি করলেই
+        // সাজেশন বারের চিপ সাথে সাথে নতুনটা দেখাবে (আগেরটা পেস্ট
+        // করুক বা না করুক)।
+        (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+            ?.addPrimaryClipChangedListener(clipboardListener)
     }
 
     override fun onCreateInputView(): View {
@@ -168,6 +183,8 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+            ?.removePrimaryClipChangedListener(clipboardListener)
         stopHoldRepeat()
         stopVoiceTyping()
         super.onDestroy()
@@ -188,7 +205,6 @@ class NexaKeyboardService : InputMethodService() {
         autocorrectEnglish = SettingsStore.autocorrectEnglish(this)
         toolbarOrder = SettingsStore.toolbarOrder(this)
         showNumberRow = SettingsStore.showNumberRow(this)
-        useBijoyLayout = SettingsStore.isBijoyLayout(this)
         // v2.5 — key font size from Settings (Small/Medium/Large).
         keyFontSizeSp = when (SettingsStore.keyFontSize(this)) {
             "small" -> 20f
@@ -571,19 +587,10 @@ class NexaKeyboardService : InputMethodService() {
                         def.label
                     }
                     // v2.3 — small secondary symbol in the key corner.
-                    // English / direct Bengali: the layout's own alt.
-                    // Bijoy: the QWERTY letter, so the user can see
-                    // which physical key types the Bengali letter —
-                    // visual hint only, so long-press is disabled there
-                    // (it must not insert a Latin letter).
-                    val alt = when {
-                        mode == Mode.ENGLISH -> def.alt
-                        mode == Mode.BANGLA && useBijoyLayout -> def.label
-                        mode == Mode.BANGLA -> def.alt
-                        else -> def.alt
-                    }
+                    // The layout's own alt (long-press types it).
+                    val alt = def.alt
                     val longPress: (() -> Unit)? =
-                        if (alt != null && !(mode == Mode.BANGLA && useBijoyLayout)) {
+                        if (alt != null) {
                             { commitAlt(alt) }
                         } else {
                             null
@@ -635,9 +642,10 @@ class NexaKeyboardService : InputMethodService() {
 
     private fun addLetterRows(root: LinearLayout) {
         val isBangla = mode == Mode.BANGLA
-        if (isBangla && !useBijoyLayout) {
-            // v2.3 — Gboard direct Bengali layout (default): the
-            // alphabet in order, exactly like Murad's Gboard screenshot.
+        if (isBangla) {
+            // v2.3 — Gboard direct Bengali layout: the alphabet in
+            // order, exactly like Murad's Gboard screenshot. (v2.5.15 —
+            // Bijoy layout deleted; this is the only Bangla layout.)
             if (showNumberRow) {
                 addRow(root, GboardBanglaLayout.numberRow.map { UiKey.Char(it) }, 18f)
             }
@@ -668,11 +676,11 @@ class NexaKeyboardService : InputMethodService() {
             addBottomRow(root, isBangla = true)
             return
         }
-        // Bijoy Bangla or English — unchanged row structure.
-        val numbers = if (isBangla) BijoyLayout.numberRow else EnglishLayout.numberRow
-        val r1 = if (isBangla) BijoyLayout.row1 else EnglishLayout.row1
-        val r2 = if (isBangla) BijoyLayout.row2 else EnglishLayout.row2
-        val r3 = if (isBangla) BijoyLayout.row3 else EnglishLayout.row3
+        // English — unchanged row structure.
+        val numbers = EnglishLayout.numberRow
+        val r1 = EnglishLayout.row1
+        val r2 = EnglishLayout.row2
+        val r3 = EnglishLayout.row3
 
         if (showNumberRow) addRow(root, numbers.map { UiKey.Char(it) }, 18f)
         addRow(root, r1.map { UiKey.Char(it) })
@@ -843,8 +851,8 @@ class NexaKeyboardService : InputMethodService() {
      * ি / ে / ৈ tapped AFTER a Bengali consonant commit straight away
      * (ক then ি = কি); tapped with no consonant before the cursor they
      * are held as pending composing text and committed after the next
-     * consonant (Bijoy style: ি then ক = কি). Used both by normal key
-     * taps and by long-press alternates.
+     * consonant (ি then ক = কি). Used both by normal key taps and by
+     * long-press alternates.
      */
     private fun commitBangla(out: String, isConsonant: Boolean, isPreBase: Boolean) {
         val ic = currentInputConnection ?: return
@@ -874,8 +882,8 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     /** Long-press a key: type its small secondary symbol. A Latin
-     *  letter in Bangla mode is only a visual hint (Bijoy QWERTY
-     *  letter), never typed. */
+     *  letter is never typed in Bangla mode (safety guard — the
+     *  direct layout has no Latin alternates). */
     private fun commitAlt(alt: String) {
         if (mode == Mode.BANGLA && alt.length == 1 && alt[0] in 'a'..'z') return
         pushUndoSnapshot()
