@@ -114,6 +114,9 @@ class NexaKeyboardService : InputMethodService() {
     // v2.5.17 — নম্বর মোডের পেজ: 0 = নম্বর প্যাড, 1 = চিহ্নের পেজ।
     private var symbolsPage = 0
     private var showNumberRow = true
+    // v2.5.20 — লেআউট-বদলানো সেটিংসের fingerprint: onStartInputView-এ
+    // সেটিং বদলেছে কি না মিলিয়ে দেখা হয়; বদলে থাকলে ভিউ আবার বানানো হয়।
+    private var lastBuiltLayoutFingerprint: String? = null
 
     private val suggestionViews = mutableListOf<TextView>()
     private var clipboardChipView: TextView? = null
@@ -187,12 +190,23 @@ class NexaKeyboardService : InputMethodService() {
 
     override fun onCreateInputView(): View {
         loadSettings()
+        lastBuiltLayoutFingerprint = currentLayoutFingerprint()
         return buildView()
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         loadSettings()
+        // v2.5.20 — নম্বর-সারির সুইচের বাগ: সেটিং পড়া হতো ঠিকই,
+        // কিন্তু ভিউ বানানো হতো শুধু onCreateInputView-এ একবারই;
+        // সেটিং বদলালেও বানানো ভিউতে পুরনো সারিই থেকে যেত, কীবোর্ড
+        // বন্ধ করে আবার খুললেও না (ভিউ ক্যাশে থাকে)। fingerprint
+        // বদলে থাকলে ভিউ আবার বানাও; না বদলালে rebuild নয় — ভয়েস
+        // বা টুলবার প্যানেলের অবস্থা যাতে না নড়ে।
+        if (currentLayoutFingerprint() != lastBuiltLayoutFingerprint) {
+            setInputView(buildView())
+            lastBuiltLayoutFingerprint = currentLayoutFingerprint()
+        }
         shift = false
         pendingPreBase = null
         updateSuggestions()
@@ -238,6 +252,11 @@ class NexaKeyboardService : InputMethodService() {
             else -> 26f
         }
     }
+
+    // v2.5.20 — ভিউ বানানোর সময়ের লেআউট-সেটিংসের fingerprint
+    // (নম্বর সারি, থিম, কি-র রং/আকার/উচ্চতা/ফন্ট)।
+    private fun currentLayoutFingerprint(): String =
+        "$showNumberRow|$darkTheme|$keyColour|$keyHeightDp|$keyFontSizeSp|$keyShape"
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
