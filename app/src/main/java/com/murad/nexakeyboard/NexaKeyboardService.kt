@@ -1093,11 +1093,14 @@ class NexaKeyboardService : InputMethodService() {
             // but never actually requested, so the live "শুনছি…"
             // feedback often never appeared.
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            // v2.5.9 — silence-সহনশীলতা: কথা বলার ফাঁকে ৫ সেকেন্ড
-            // নীরবতায় যাতে সেগমেন্ট শেষ না হয়। এগুলো recognizer-কে
-            // দেওয়া hint; না মানলে ক্ষতি নেই।
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10000)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000)
+            // v2.5.12 — silence-সহনশীলতা কমানো (10000/5000ms
+            // থেকে 4000/2000ms): স্বাভাবিক বিরতিতেই (২-৪ সেকেন্ড)
+            // সেগমেন্ট শেষ হয়ে onResults দিয়ে জমা হবে — লম্বা
+            // কথায় নিয়মিত জমা হয়, একটানা শোনা restart লুপে
+            // চলতেই থাকে। এগুলো recognizer-কে দেওয়া hint; না
+            // মানলে ক্ষতি নেই।
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000)
         }
         isVoiceListening = true
         voiceErrorStreak = 0
@@ -1123,6 +1126,10 @@ class NexaKeyboardService : InputMethodService() {
      */
     private fun beginVoiceSegment(): Boolean {
         val intent = voiceIntent ?: return false
+        // v2.5.12 — নতুন সেগমেন্ট শুরুর আগে পুরনো partial
+        // (থাকলে) জমিয়ে নাও — দ্বিতীয় সুরক্ষা, যাতে কোনো পথেই
+        // শোনা কথা হারিয়ে না যায়।
+        flushVoicePartial()
         speechRecognizer?.destroy()
         speechRecognizer = null
         return try {
@@ -1214,6 +1221,12 @@ class NexaKeyboardService : InputMethodService() {
             override fun onError(error: Int) {
                 // পুরনো recognizer-এর callback — নতুন সেশনকে ছোঁবে না।
                 if (!isCurrent()) return
+                // v2.5.12 — সেগমেন্ট error-এ শেষ হলেও (নীরবতা/
+                // নেটওয়ার্ক/NO_MATCH) এর শেষ partial হারাবে না:
+                // restart বা থামা — যেটাই হোক, তার আগে flush করো।
+                // ERROR_CLIENT বাদ — ওটা আমাদের নিজের destroy-এর
+                // সিগন্যাল, সেগমেন্ট শেষ হয়নি।
+                if (error != SpeechRecognizer.ERROR_CLIENT) flushVoicePartial()
                 when (error) {
                     // v2.5.8 — ERROR_CLIENT আর কখনো থামাবে না: এটা
                     // আমাদের নিজের destroy-এর কারণে আসে (পুরনো
@@ -1276,8 +1289,10 @@ class NexaKeyboardService : InputMethodService() {
                     ?.trim()
                 if (raw.isNullOrEmpty()) {
                     // খালি সেগমেন্ট — টোস্ট নয়, শুনতে থাকলে আবার শোনা।
-                    // শেষ partial (থাকলে) জমাই থাকে — থামার সময়
-                    // সেটা শেষ সেগমেন্ট হিসেবে কাজে লাগবে।
+                    // v2.5.12 — শেষ partial (থাকলে) restart-এর
+                    // আগেই flush করে জমিয়ে নাও, নয়তো পরের
+                    // সেগমেন্টের partial এসে এটা মুছে দিত।
+                    flushVoicePartial()
                     if (isVoiceListening) scheduleVoiceRestart()
                     return
                 }
@@ -1298,6 +1313,18 @@ class NexaKeyboardService : InputMethodService() {
             }
         }
 
+    /** v2.5.12 — চলমান সেগমেন্টের শেষ partial-টা জমিয়ে নাও:
+     *  `voicePendingPartial` খালি না থাকলে `voiceSegments`-এ
+     *  যোগ করে `null` করে দেয়। flush-এর পর pending খালি থাকে
+     *  বলে একই কথা দুবার জমা হওয়ার ভয় নেই — onError, খালি
+     *  onResults, beginVoiceSegment আর commitVoiceBuffer সব
+     *  জায়গা থেকে নিরাপদে ডাকা যায়। */
+    private fun flushVoicePartial() {
+        val pending = voicePendingPartial
+        voicePendingPartial = null
+        if (!pending.isNullOrBlank()) voiceSegments.add(pending)
+    }
+
     /** v2.5.11 — থামার সময় জমানো লেখা একসাথে ঠিক করে বসানো:
      *  মাইক বন্ধ করলে (ম্যানুয়াল, কীবোর্ড বন্ধ, বা error-এ থেমে
      *  গেলে) জমানো সব সেগমেন্ট + চলমান সেগমেন্টের শেষ partial
@@ -1305,9 +1332,7 @@ class NexaKeyboardService : InputMethodService() {
      *  ফিল্ডে কিছু বসে না — শুধু মাইক শোনে। জমানো লেখা খালি
      *  থাকলে (ভুলে মাইক চাপলে) কিছু বসে না, চুপচাপ থামে। */
     private fun commitVoiceBuffer() {
-        val pending = voicePendingPartial
-        voicePendingPartial = null
-        if (!pending.isNullOrBlank()) voiceSegments.add(pending)
+        flushVoicePartial()
         if (voiceSegments.isEmpty()) {
             setVoiceStatus(null)
             return
@@ -1317,7 +1342,6 @@ class NexaKeyboardService : InputMethodService() {
         // সেগমেন্ট জমতে পারে; সেগুলোর সাথে গুলিয়ে যাবে না।
         val segments = voiceSegments.toList()
         voiceSegments.clear()
-        val joined = segments.joinToString(" ").trim()
         val ic = currentInputConnection
         if (ic == null) {
             // কীবোর্ড বন্ধ হয়ে গেছে — লেখা বসানোর জায়গা নেই।
@@ -1336,7 +1360,55 @@ class NexaKeyboardService : InputMethodService() {
         // Show that Gemini is working on the transcript, so the
         // user knows it is not stuck.
         setVoiceStatus("AI ঠিক করছে…")
-        GeminiClient.refineVoiceTextDetailed(joined, key) { result ->
+        // v2.5.12 — লম্বা লেখা (৩০০০ অক্ষরের বেশি) একবারে refine
+        // করলে ছাঁটা পড়তে বা timeout খেতে পারে — তাই সেগমেন্টের
+        // সীমানায় ভাগ করে প্রতিটা ভাগ (~৩০০০ অক্ষর) আলাদা করে
+        // refine করা হয়, তারপর refined ভাগগুলো জোড়া দিয়ে বসানো
+        // হয়। ছোট লেখায় আগের মতোই একবারে refine হয়।
+        val chunks = splitVoiceSegments(segments)
+        if (chunks.size <= 1) {
+            refineAndCommitVoice(chunks.first(), key, isBangla)
+            return
+        }
+        val refinedParts = mutableListOf<String>()
+        var anyRefineFailed = false
+        fun refineNext(index: Int) {
+            if (index >= chunks.size) {
+                // সব ভাগ শেষ — জোড়া দিয়ে একবারে বসাও।
+                if (!isVoiceListening) setVoiceStatus(null)
+                val target = currentInputConnection ?: return
+                pushUndoSnapshot()
+                target.commitText("${refinedParts.joinToString(" ")} ", 1)
+                if (anyRefineFailed) {
+                    toast("AI রিফাইনের কিছু অংশ ব্যর্থ হয়েছে — সেই অংশে আসল লেখাটাই বসানো হলো")
+                }
+                updateSuggestions()
+                return
+            }
+            GeminiClient.refineVoiceTextDetailed(
+                chunks[index].joinToString(" ").trim(), key
+            ) { result ->
+                when (result) {
+                    is GeminiClient.GeminiResult.Ok -> refinedParts.add(result.text)
+                    is GeminiClient.GeminiResult.Fail -> {
+                        anyRefineFailed = true
+                        refinedParts.add(punctuateVoiceBuffer(chunks[index], isBangla))
+                    }
+                }
+                refineNext(index + 1)
+            }
+        }
+        refineNext(0)
+    }
+
+    /** v2.5.12 — একটাই ভাগের refine শেষে বসানো (ছোট লেখার পথ):
+     *  Ok হলে refined লেখা, Fail হলে লোকাল যতিচিহ্নসহ আসল লেখা। */
+    private fun refineAndCommitVoice(
+        chunkSegments: List<String>,
+        key: String,
+        isBangla: Boolean
+    ) {
+        GeminiClient.refineVoiceTextDetailed(chunkSegments.joinToString(" ").trim(), key) { result ->
             // রিফাইন শেষ হতে হতে নতুন সেশন শুরু হয়ে গিয়ে থাকলে
             // স্ট্যাটাস মোছা যাবে না — সেটা নতুন সেগমেন্টের "শুনছি…"।
             if (!isVoiceListening) setVoiceStatus(null)
@@ -1348,12 +1420,33 @@ class NexaKeyboardService : InputMethodService() {
                 }
                 is GeminiClient.GeminiResult.Fail -> {
                     pushUndoSnapshot()
-                    target.commitText("${punctuateVoiceBuffer(segments, isBangla)} ", 1)
+                    target.commitText("${punctuateVoiceBuffer(chunkSegments, isBangla)} ", 1)
                     toast("AI রিফাইন ব্যর্থ হয়েছে — আসল লেখাটাই বসানো হলো (${result.reason})")
                 }
             }
             updateSuggestions()
         }
+    }
+
+    /** v2.5.12 — জমানো সেগমেন্টগুলোকে সেগমেন্টের সীমানায়
+     *  ~৩০০০ অক্ষরের ভাগে ভাগ করো (একটা সেগমেন্ট নিজেই ৩০০০
+     *  ছাড়িয়ে গেলে সেটা একাই একটা ভাগ হয়)। */
+    private fun splitVoiceSegments(segments: List<String>): List<List<String>> {
+        val chunks = mutableListOf<List<String>>()
+        var current = mutableListOf<String>()
+        var currentLen = 0
+        for (segment in segments) {
+            val segLen = segment.length + 1
+            if (current.isNotEmpty() && currentLen + segLen > 3000) {
+                chunks.add(current)
+                current = mutableListOf()
+                currentLen = 0
+            }
+            current.add(segment)
+            currentLen += segLen
+        }
+        if (current.isNotEmpty()) chunks.add(current)
+        return chunks
     }
 
     /** লোকাল ফলব্যাক (Gemini কী না থাকলে, বা refine ব্যর্থ হলে):

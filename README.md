@@ -1,10 +1,32 @@
-# NexaKeyboard — সংস্করণ v2.5.11
+# NexaKeyboard — সংস্করণ v2.5.12
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
 মুরাদের জন্য বানানো — নাম **NexaKeyboard**।
 
-NexaKeyboard v2.5.11 — Bangla + English Android keyboard in Kotlin,
+NexaKeyboard v2.5.12 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.5.12 — লম্বা কথা আর হারাবে না (v2.5.11-এর সব ফিচার একই আছে)
+
+- **সমস্যা:** মুরাদ জানান (v2.5.11) — দাঁড়ি-কমা বসে, কিন্তু লম্বা
+  কথা বললে পুরো লেখা আসে না, মাঝখান থেকে এক লাইন এসে যায়।
+- **কারণ:** `onPartialResults` শুধু `voicePendingPartial`-এ রাখতো —
+  সেগমেন্টের লেখা `voiceSegments`-এ যেত শুধু `onResults` এলে।
+  কিন্তু লম্বা কথায় সেগমেন্ট প্রায়ই `onResults` ছাড়াই শেষ হয়
+  (SPEECH_TIMEOUT / NO_MATCH / নেটওয়ার্ক error-এ) — তখন restart-এ
+  নতুন সেগমেন্টের প্রথম partial এসে পুরনো partial-কে মুছে দিত।
+  তার উপর ১০ সেকেন্ডের silence সেটিং সেগমেন্টকে অনেক লম্বা ধরে
+  রাখতো, তাই `onResults` কম আসতো। শেষে শুধু শেষ partial-টাই
+  বাঁচতো — তাই "মাঝখান থেকে এক লাইন" আসতো।
+- **ফিক্স:** নতুন `flushVoicePartial()` — শেষ partial-টা সেগমেন্ট
+  শেষ হলেই `voiceSegments`-এ জমিয়ে দেয় (onError-এ ERROR_CLIENT
+  বাদে সব error-এ, খালি onResults-এ, আর `beginVoiceSegment()`-এর
+  শুরুতে — তাই কোনো পথেই শোনা কথা হারায় না)। silence সেটিং
+  10000/5000ms থেকে 4000/2000ms করা হয়েছে — স্বাভাবিক বিরতিতেই
+  সেগমেন্ট শেষ হয়ে `onResults` দিয়ে জমা হবে। আর লম্বা লেখা
+  (৩০০০ অক্ষরের বেশি) সেগমেন্টের সীমানায় ভাগ করে প্রতিটা ভাগ
+  আলাদা করে Gemini-তে refine করা হয়, তারপর জোড়া দিয়ে বসানো হয়
+  — কোনো ভাগের refine ব্যর্থ হলে সেই ভাগে লোকাল যতিচিহ্ন বসে।
 
 ## v2.5.11 — শুনে জমাও, থামলে Gemini-তে ঠিক করে বসাও (v2.5.10-এর সব ফিচার একই আছে)
 
