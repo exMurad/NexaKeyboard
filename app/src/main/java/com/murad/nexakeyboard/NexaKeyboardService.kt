@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
@@ -23,15 +24,18 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.text.TextUtils
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -93,6 +97,9 @@ class NexaKeyboardService : InputMethodService() {
 
     private var mode = Mode.BANGLA
     private var lastLangMode = Mode.BANGLA
+    // v2.7.0 — অ্যাপ সুইচ ধরার জন্য শেষ প্যাকেজের নাম (null =
+    // এখনো কোনো অ্যাপে কীবোর্ড খোলা হয়নি)।
+    private var lastPackageName: String? = null
     private var shift = false
     private var pendingPreBase: String? = null
 
@@ -110,6 +117,12 @@ class NexaKeyboardService : InputMethodService() {
     // v2.5.18 — long-press পপআপ (Gboard-এর মতো): কি চেপে ধরলে
     // alt চিহ্ন বড় করে দেখায়; সিলেক্ট করলে টাইপ হয়।
     private var altPopup: PopupWindow? = null
+    // v2.7.0 — glide-select state for the alt popup: the item views
+    // and their alt strings, plus the currently highlighted index
+    // (-1 = the finger is on no item).
+    private var altPopupItemViews: List<TextView> = emptyList()
+    private var altPopupAlts: List<String> = emptyList()
+    private var altPopupHighlighted: Int = -1
     private var toolbarView: LinearLayout? = null
     // v2.5.17 — নম্বর মোডের পেজ: 0 = নম্বর প্যাড, 1 = চিহ্নের পেজ।
     private var symbolsPage = 0
@@ -125,6 +138,12 @@ class NexaKeyboardService : InputMethodService() {
     // আর চিপ থেকে শেষ পেস্ট করা লেখা (সেটা আর চিপে দেখাবে না)।
     private var suggestionStripView: View? = null
     private var lastPastedClipboardText: String? = null
+    // v2.7.0 — Gboard-style clipboard panel state: edit mode (shows
+    // Pin/Delete on each card) and the last deleted item, so its
+    // "1 item deleted / Undo" bar can put it back.
+    private var clipboardEditMode = false
+    private var deletedClipboardItem: SettingsStore.ClipboardItem? = null
+    private var deletedClipboardIndex = -1
     // v2.5.15 — নতুন কপি সাথে সাথে সাজেশন বারে: ক্লিপবোর্ডের বদল
     // নিজে থেকে শুনে চিপ refresh করা হয়। নতুন করে কপি মানেই নতুন
     // জিনিস — তাই আগের পেস্টের দাগ (lastPastedClipboardText) মুছে
@@ -132,12 +151,30 @@ class NexaKeyboardService : InputMethodService() {
     private val clipboardListener =
         ClipboardManager.OnPrimaryClipChangedListener {
             lastPastedClipboardText = null
-            // ইনপুট ভিউ না থাকলে updateSuggestions চুপচাপ কিছু
-            // করে না (chip/strip null হলে early return)।
-            updateSuggestions()
+            // v2.7.0 — THE FIX for "copies don't stay": the old
+            // listener never SAVED the new clip — history was only
+            // written when the clipboard panel opened or a paste
+            // happened, so a copy made while the panel was closed
+            // (or a panel-open read that failed) was lost for good.
+            // Save it here, the moment it is copied, into the
+            // persistent history (SharedPreferences).
+            if (SettingsStore.isClipboardEnabled(this)) {
+                val text = try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+                } catch (e: Exception) {
+                    null
+                }
+                if (!text.isNullOrBlank()) SettingsStore.addClipboardItem(this, text)
+            }
+            // If the clipboard panel is open right now, rebuild it so
+            // the new copy shows at once; otherwise just refresh the
+            // suggestion-bar chip (updateSuggestions does nothing
+            // when there is no input view / chip is null).
+            if (mode == Mode.CLIPBOARD) refreshKeyboard() else updateSuggestions()
         }
     /** While voice typing is active, the middle suggestion shows the
-     *  live status ("শুনছি…" or "AI ঠিক করছে…") instead of word
+     *  live status ("Listening…" or "AI is fixing…") instead of word
      *  suggestions. v2.5.11 — বলা কথা আর কোথাও দেখানো হয় না;
      *  মাইক শুধু শোনে, থামলে ঠিক করা লেখা একবারে বসে। */
     private var voiceStatus: String? = null
@@ -206,19 +243,54 @@ class NexaKeyboardService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         loadSettings()
+        // v2.7.0 — অ্যাপ সুইচে মূল ইংরেজি (ABCD) লেআউটে ফেরা:
+        // IME একটাই ইনস্ট্যান্সে সব অ্যাপে চলে, আর mode /
+        // lastLangMode এখানে রিসেট হতো না — তাই WhatsApp-এ বাংলা
+        // বা নম্বর প্যাড ব্যবহার করে অন্য অ্যাপে গেলেও সেই মোডই
+        // থেকে যেত। প্যাকেজ বদলালে (আর restarting না হলে) mode
+        // আর lastLangMode — দুটোই ENGLISH-এ ফেরাও, symbolsPage 0
+        // করো, আর ভিউ আবার বানাও। একই অ্যাপের ভেতরে ফিল্ড বদলে
+        // (packageName একই) মোড আগের মতোই থাকে; restarting-এও
+        // রিসেট হয় না। inputType-ভিত্তিক কোনো আচরণ কোডে নেই —
+        // এটা শুধু মোড/ভাষার স্টেট রিসেট করে। আগে থেকেই
+        // ইংরেজিতে থাকলে অযথা rebuild হয় না।
+        val pkg = info?.packageName?.toString()
+        var appSwitched = false
+        if (!restarting && pkg != null && pkg != lastPackageName) {
+            if (mode != Mode.ENGLISH || lastLangMode != Mode.ENGLISH || symbolsPage != 0) {
+                mode = Mode.ENGLISH
+                lastLangMode = Mode.ENGLISH
+                symbolsPage = 0
+                clipboardEditMode = false
+                appSwitched = true
+            }
+        }
+        lastPackageName = pkg ?: lastPackageName
         // v2.5.20 — নম্বর-সারির সুইচের বাগ: সেটিং পড়া হতো ঠিকই,
         // কিন্তু ভিউ বানানো হতো শুধু onCreateInputView-এ একবারই;
         // সেটিং বদলালেও বানানো ভিউতে পুরনো সারিই থেকে যেত, কীবোর্ড
         // বন্ধ করে আবার খুললেও না (ভিউ ক্যাশে থাকে)। fingerprint
         // বদলে থাকলে ভিউ আবার বানাও; না বদলালে rebuild নয় — ভয়েস
         // বা টুলবার প্যানেলের অবস্থা যাতে না নড়ে।
-        if (currentLayoutFingerprint() != lastBuiltLayoutFingerprint) {
+        if (appSwitched || currentLayoutFingerprint() != lastBuiltLayoutFingerprint) {
             setInputView(buildView())
             lastBuiltLayoutFingerprint = currentLayoutFingerprint()
         }
         shift = false
         pendingPreBase = null
         updateSuggestions()
+    }
+
+    // v2.7.0 — alt পপআপ এখন non-focusable, তাই ব্যাক চাপলে
+    // সেটা আর নিজে বন্ধ হয় না — সার্ভিসেই ধরতে হয়: পপআপ খোলা
+    // থাকলে ব্যাক চাপলে পপআপ বন্ধ হবে, কীবোর্ড লুকাবে না; পপআপ
+    // না থাকলে আগের মতোই ব্যাক কীবোর্ড লুকাবে।
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && altPopup != null) {
+            dismissAltPopup()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -638,14 +710,76 @@ class NexaKeyboardService : InputMethodService() {
                     else -> true
                 }
             }
-        } else {
-            key.setOnClickListener { onClick() }
-            if (onLongClick != null) {
-                key.setOnLongClickListener {
-                    onLongClick(key)
-                    true
+        } else if (onLongClick != null) {
+            // v2.7.0 — glide-select (Gboard-style): একটাই টাচ
+            // স্ট্রিমে ট্যাপ আর long-press দুটোই চলে। DOWN-এ
+            // long-press টাইমার শুরু হয়; টাইমার ফোটার আগে আঙুল
+            // তুললে = ট্যাপ (মূল কি টাইপ হয়)। টাইমার ফুটলে alt
+            // পপআপ খোলে; আঙুল না তুলে উপরে/পাশে সরালে (MOVE)
+            // যেই alt-এর উপরে আঙুল থাকে সেটা হাইলাইট হয়; আঙুল
+            // তুললে (UP) হাইলাইট করা alt টাইপ হয়, কোনো alt-এর
+            // উপরে আঙুল না থাকলে কিছু টাইপ হয় না — পপআপ শুধু
+            // বন্ধ হয়। টাইমার ফোটার আগে আঙুল স্লপের বাইরে
+            // সরলে ট্যাপ আর long-press দুটোই বাতিল হয়।
+            val longClick = onLongClick
+            var glideLpFired = false
+            var glideLpCancelled = false
+            var glideDownX = 0f
+            var glideDownY = 0f
+            val glideLpRunnable = Runnable {
+                if (!glideLpCancelled) {
+                    glideLpFired = true
+                    longClick(key)
                 }
             }
+            key.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        glideLpFired = false
+                        glideLpCancelled = false
+                        glideDownX = event.rawX
+                        glideDownY = event.rawY
+                        key.postDelayed(
+                            glideLpRunnable,
+                            ViewConfiguration.getLongPressTimeout().toLong()
+                        )
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (glideLpFired) {
+                            highlightAltPopupAt(event.rawX, event.rawY)
+                        } else if (!glideLpCancelled) {
+                            val slop = ViewConfiguration.get(this).scaledTouchSlop
+                            if (kotlin.math.abs(event.rawX - glideDownX) > slop ||
+                                kotlin.math.abs(event.rawY - glideDownY) > slop
+                            ) {
+                                glideLpCancelled = true
+                                key.removeCallbacks(glideLpRunnable)
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        key.removeCallbacks(glideLpRunnable)
+                        if (glideLpFired) {
+                            commitHighlightedAltPopup()
+                        } else if (!glideLpCancelled) {
+                            onClick()
+                        }
+                        glideLpFired = false
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        key.removeCallbacks(glideLpRunnable)
+                        if (glideLpFired) dismissAltPopup()
+                        glideLpFired = false
+                        true
+                    }
+                    else -> true
+                }
+            }
+        } else {
+            key.setOnClickListener { onClick() }
         }
         return key
     }
@@ -653,7 +787,7 @@ class NexaKeyboardService : InputMethodService() {
     /** Current-language label for the spacebar, Gboard-style. */
     private fun spaceLabel(): String {
         val langMode = if (mode == Mode.BANGLA || mode == Mode.ENGLISH) mode else lastLangMode
-        return if (langMode == Mode.BANGLA) "বাংলা" else "English"
+        return if (langMode == Mode.BANGLA) "Bangla" else "English"
     }
 
     private fun makeButton(
@@ -682,7 +816,10 @@ class NexaKeyboardService : InputMethodService() {
     private fun addRow(root: LinearLayout, keys: List<UiKey>, textSizeSp: Float = 22f, heightScale: Float = 1f, tight: Boolean = false) {
         // v2.5 — letter rows use the default size (26f), which now
         // follows the Settings font-size choice (Small 24 / Medium 26
-        // / Large 28). Number/symbol rows pass their own size.
+        // / Large 28). The English number row uses the same default
+        // (v2.7.0 — it used to pass a hardcoded 18f, so the digits
+        // looked much smaller than the letters). Symbol rows pass
+        // their own size.
         // v2.5.17 — লেখার সাইজ ছোট করা যাবে না (v2.5.16-এ এটাই
         // ভুল ছিল — বাংলায় অক্ষর ছোট দেখাত)। কি ছোট হলেও
         // অক্ষর ইংরেজির সমান বড় থাকবে, Gboard-এর মতো।
@@ -826,16 +963,16 @@ class NexaKeyboardService : InputMethodService() {
 
     /** প্যানেলে দেখানোর জন্য প্রতিটি টুলবার ফিচারের বাংলা নাম। */
     private val toolbarItemLabels = mapOf(
-        "grammar" to "ব্যাকরণ",
-        "tone" to "টোন",
-        "askai" to "AI জিজ্ঞেস",
-        "rewrite" to "আবার লেখা",
-        "clipboard" to "ক্লিপবোর্ড",
-        "phrases" to "ফ্রেজ",
-        "paste" to "পেস্ট",
-        "undo" to "আনডু",
-        "redo" to "রিডু",
-        "settings" to "সেটিংস"
+        "grammar" to "Grammar",
+        "tone" to "Tone",
+        "askai" to "Ask AI",
+        "rewrite" to "Rewrite",
+        "clipboard" to "Clipboard",
+        "phrases" to "Phrases",
+        "paste" to "Paste",
+        "undo" to "Undo",
+        "redo" to "Redo",
+        "settings" to "Settings"
     )
 
     private fun toolbarItemType(item: String): SpecialKey? = when (item) {
@@ -902,10 +1039,10 @@ class NexaKeyboardService : InputMethodService() {
         }
         val visible = toolbarOrder
         val hidden = SettingsStore.TOOLBAR_ITEMS.filter { it !in visible }
-        panel.addView(sectionHeader("টুলবারে আছে"))
+        panel.addView(sectionHeader("In toolbar"))
         panel.addView(featureGrid(visible))
         if (hidden.isNotEmpty()) {
-            panel.addView(sectionHeader("আরও ফিচার"))
+            panel.addView(sectionHeader("More features"))
             panel.addView(featureGrid(hidden))
         }
         panel.setOnDragListener { _, event -> onPanelDrag(event) }
@@ -1139,7 +1276,15 @@ class NexaKeyboardService : InputMethodService() {
         val r2 = EnglishLayout.row2
         val r3 = EnglishLayout.row3
 
-        if (showNumberRow) addRow(root, numbers.map { UiKey.Char(it) }, 18f)
+        // v2.7.0 — নম্বর সারির সংখ্যা (১–০) অক্ষরের কি-র চেয়ে
+        // অনেক ছোটো দেখাত: এই সারিটা হার্ডকোড 18f পাঠাত, আর
+        // অক্ষরের সারিগুলো ডিফল্ট 22f → keyFontSizeSp (Medium-এ
+        // 26sp) পায়। এখন নম্বর সারিও ডিফল্ট সাইজেই বসে — একই
+        // ফন্ট (keyFontSizeSp) আর একই উচ্চতা (keyHeightDp,
+        // heightScale 1f) — দেখতে অক্ষরের সারির মতোই লাগে।
+        // বাংলা লেআউটে নম্বর সারি নেই (হাত দেওয়া হয়নি); নম্বর
+        // প্যাডের (?১২৩) ফন্ট নিয়ম (v2.6.2) আলাদা — ওটাও অক্ষত।
+        if (showNumberRow) addRow(root, numbers.map { UiKey.Char(it) })
         addRow(root, r1.map { UiKey.Char(it) })
         addRow(root, r2.map { UiKey.Char(it) })
         addRow(
@@ -1190,7 +1335,7 @@ class NexaKeyboardService : InputMethodService() {
                 listOf(
                     UiKey.Special(SpecialKey.ABC, "ABC", 1.2f),
                     UiKey.Special(SpecialKey.SYMBOLS_PAGE, if (isBangla) "১২৩" else "123", 1.0f),
-                    UiKey.Special(SpecialKey.LANG, if (isBangla) "EN" else "বাং", 1.0f),
+                    UiKey.Special(SpecialKey.LANG, if (isBangla) "EN" else "BN", 1.0f),
                     UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
                     UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
                 ),
@@ -1355,7 +1500,7 @@ class NexaKeyboardService : InputMethodService() {
             root,
             listOf(
                 UiKey.Special(SpecialKey.ABC, "ABC", 1.5f),
-                UiKey.Special(SpecialKey.LANG, if (lastLangMode == Mode.BANGLA) "EN" else "বাং", 1.2f),
+                UiKey.Special(SpecialKey.LANG, if (lastLangMode == Mode.BANGLA) "EN" else "BN", 1.2f),
                 UiKey.Special(SpecialKey.SPACE, spaceLabel(), 2.5f),
                 UiKey.Special(SpecialKey.ENTER, "⏎", 1.5f),
                 // v2.5.18 — নিচের সারির একদম ডানে DELETE বাটন
@@ -1368,32 +1513,230 @@ class NexaKeyboardService : InputMethodService() {
         )
     }
 
+    /**
+     * v2.7.0 — Gboard-style clipboard panel: header ("Clipboard"
+     * title + on/off switch + edit button), "1 item deleted / Undo"
+     * bar after a delete, "Pinned" section, "Recent" section with
+     * one rounded card per item (tap = paste into the field).
+     * Edit mode (pencil) shows Pin/Unpin + delete on each card.
+     * History is persistent (SettingsStore.clipboardItems), so items
+     * survive the keyboard/app being closed and reopened.
+     */
     private fun addClipboardRows(root: LinearLayout) {
-        // Pick up whatever is on the system clipboard right now.
+        // Pick up whatever is on the system clipboard right now
+        // (belt & braces — the listener already saves every copy,
+        // but this catches a clip set before the service started).
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val current = cm?.primaryClip?.getItemAt(0)?.text?.toString()
-        if (!current.isNullOrBlank()) SettingsStore.addClipboardItem(this, current)
+        val current = try {
+            cm?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+        } catch (e: Exception) {
+            null
+        }
+        if (!current.isNullOrBlank() && SettingsStore.isClipboardEnabled(this)) {
+            SettingsStore.addClipboardItem(this, current)
+        }
 
-        val items = SettingsStore.clipboardHistory(this)
+        // ---- Header: title + on/off switch + edit button ----
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(2), dp(8), dp(6))
+        }
+        header.addView(TextView(this).apply {
+            text = "Clipboard"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textColor())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        header.addView(Switch(this).apply {
+            isChecked = SettingsStore.isClipboardEnabled(this@NexaKeyboardService)
+            setOnCheckedChangeListener { _, checked ->
+                SettingsStore.setClipboardEnabled(this@NexaKeyboardService, checked)
+                clipboardEditMode = false
+                refreshKeyboard()
+            }
+        })
+        header.addView(TextView(this).apply {
+            text = if (clipboardEditMode) "Done" else "✎"
+            textSize = 18f
+            setTextColor(textColor())
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setOnClickListener {
+                clipboardEditMode = !clipboardEditMode
+                refreshKeyboard()
+            }
+        })
+        root.addView(header)
+
+        if (!SettingsStore.isClipboardEnabled(this)) {
+            root.addView(TextView(this).apply {
+                text = "Clipboard is off — turn it on to save what you copy"
+                textSize = 15f
+                setTextColor(textColor())
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(16), dp(8), dp(16))
+            })
+            addClipboardBottomRow(root)
+            return
+        }
+
+        // ---- "1 item deleted / Undo" bar ----
+        val deleted = deletedClipboardItem
+        if (deleted != null) {
+            val bar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = clipboardCardBackground()
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(dp(4), dp(4), dp(4), dp(8)) }
+            }
+            bar.addView(TextView(this).apply {
+                text = "1 item deleted"
+                textSize = 15f
+                setTextColor(textColor())
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            bar.addView(TextView(this).apply {
+                text = "Undo"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textColor())
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                setOnClickListener {
+                    SettingsStore.insertClipboardItemAt(
+                        this@NexaKeyboardService, deletedClipboardIndex, deleted
+                    )
+                    deletedClipboardItem = null
+                    deletedClipboardIndex = -1
+                    refreshKeyboard()
+                }
+            })
+            root.addView(bar)
+        }
+
+        val items = SettingsStore.clipboardItems(this)
+        val pinned = items.filter { it.pinned }
+        val recent = items.filter { !it.pinned }
         if (items.isEmpty()) {
             root.addView(TextView(this).apply {
-                text = "ক্লিপবোর্ড খালি — আগে কিছু কপি করুন"
+                text = "Clipboard is empty — copy something first"
                 textSize = 16f
                 setTextColor(textColor())
                 gravity = Gravity.CENTER
                 setPadding(dp(8), dp(16), dp(8), dp(16))
             })
+        } else {
+            if (pinned.isNotEmpty()) {
+                root.addView(clipboardSectionLabel("Pinned"))
+                pinned.forEach { addClipboardCard(root, it) }
+            }
+            if (recent.isNotEmpty()) {
+                root.addView(clipboardSectionLabel("Recent"))
+                recent.forEach { addClipboardCard(root, it) }
+            }
         }
-        for (item in items) {
-            val label = if (item.length > 32) item.take(30) + "…" else item
-            root.addView(makeButton(label, 1f, false, 15f, {
+        addClipboardBottomRow(root)
+    }
+
+    private fun clipboardSectionLabel(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 14f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.parseColor("#8A9BB0"))
+        setPadding(dp(8), dp(10), dp(8), dp(4))
+    }
+
+    private fun clipboardCardBackground(): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        setColor(Color.parseColor("#1E293B"))
+        cornerRadius = dp(12).toFloat()
+    }
+
+    /** One clipboard card: rounded, up to 3 lines of the copied
+     *  text ("Pinned" tag under pinned items). Tap = paste it into
+     *  the field and go back to letters. In edit mode the tap does
+     *  nothing — Pin/Unpin and delete buttons do the work. */
+    private fun addClipboardCard(root: LinearLayout, item: SettingsStore.ClipboardItem) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = clipboardCardBackground()
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                if (clipboardEditMode) return@setOnClickListener
                 pushUndoSnapshot()
-                currentInputConnection?.commitText(item, 1)
-                SettingsStore.addClipboardItem(this, item)
+                currentInputConnection?.commitText(item.text, 1)
+                SettingsStore.addClipboardItem(this@NexaKeyboardService, item.text)
+                // Pasted items leave the suggestion bar (v2.5.14
+                // rule) but stay in clipboard history.
+                lastPastedClipboardText = item.text
                 mode = lastLangMode
+                clipboardEditMode = false
                 refreshKeyboard()
-            }))
+            }
         }
+        card.addView(TextView(this).apply {
+            text = item.text.replace(Regex("\\s+"), " ")
+            textSize = 15f
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(textColor())
+        })
+        if (item.pinned) {
+            card.addView(TextView(this).apply {
+                text = "Pinned"
+                textSize = 12f
+                setTextColor(Color.parseColor("#8A9BB0"))
+                setPadding(0, dp(4), 0, 0)
+            })
+        }
+        row.addView(card)
+        if (clipboardEditMode) {
+            row.addView(TextView(this).apply {
+                text = if (item.pinned) "Unpin" else "Pin"
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textColor())
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setOnClickListener {
+                    SettingsStore.setClipboardItemPinned(
+                        this@NexaKeyboardService, item.text, !item.pinned
+                    )
+                    refreshKeyboard()
+                }
+            })
+            row.addView(TextView(this).apply {
+                text = "✕"
+                textSize = 18f
+                setTextColor(textColor())
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setOnClickListener {
+                    val all = SettingsStore.clipboardItems(this@NexaKeyboardService)
+                    deletedClipboardIndex = all.indexOfFirst { it.text == item.text }
+                    deletedClipboardItem = item
+                    SettingsStore.deleteClipboardItem(this@NexaKeyboardService, item.text)
+                    refreshKeyboard()
+                }
+            })
+        }
+        root.addView(row)
+    }
+
+    /** The ABC / space / Enter row at the bottom of the clipboard
+     *  panel — ABC goes back to letters. */
+    private fun addClipboardBottomRow(root: LinearLayout) {
         addRow(
             root,
             listOf(
@@ -1446,7 +1789,7 @@ class NexaKeyboardService : InputMethodService() {
 
     private fun doUndo() {
         if (undoStack.isEmpty()) {
-            toast("আর Undo করা যাবে না")
+            toast("Nothing more to undo")
             return
         }
         val current = textBeforeCursor()
@@ -1458,7 +1801,7 @@ class NexaKeyboardService : InputMethodService() {
 
     private fun doRedo() {
         if (redoStack.isEmpty()) {
-            toast("আর Redo করা যাবে না")
+            toast("Nothing more to redo")
             return
         }
         val current = textBeforeCursor()
@@ -1528,7 +1871,14 @@ class NexaKeyboardService : InputMethodService() {
      *  তার উপরে ছোট একটা পপআপে alt চিহ্নটা বড় করে দেখায়।
      *  একাধিক alt থাকলে সবগুলো পাশাপাশি সারি করে দেখায়।
      *  কোনোটাতে ট্যাপ করলে সেটা টাইপ হয়; বাইরে ট্যাপ করলে বা
-     *  ব্যাক চাপলে পপআপ বন্ধ হয়, কিছু টাইপ হয় না। */
+     *  ব্যাক চাপলে পপআপ বন্ধ হয়, কিছু টাইপ হয় না।
+     *  v2.7.0 — glide-select: পপআপ আর focusable নয়, যাতে কি-র
+     *  টাচ স্ট্রিম (MOVE/UP) কি-তেই থাকে — আঙুল না তুলে উপরে
+     *  সোয়াইপ করে যেই alt-এর উপরে আঙুল থাকবে সেটা হাইলাইট হয়,
+     *  ছাড়লে সেটাই টাইপ হয় (highlightAltPopupAt /
+     *  commitHighlightedAltPopup দেখো)। সরাসরি ট্যাপও আগের
+     *  মতোই কাজ করে (item-এর OnClickListener)। ব্যাক চাপলে
+     *  পপআপ বন্ধ হয় — onKeyDown দেখো। */
     private fun showAltPopup(anchor: View, alts: List<String>) {
         dismissAltPopup()
         val row = LinearLayout(this).apply {
@@ -1539,32 +1889,46 @@ class NexaKeyboardService : InputMethodService() {
                 setColor(if (keyColour == "white") Color.parseColor("#FFFFFF") else specialBg())
             }
         }
+        val itemViews = mutableListOf<TextView>()
         for (alt in alts) {
-            row.addView(TextView(this).apply {
+            val tv = TextView(this).apply {
                 text = alt
                 textSize = 28f
                 setTextColor(keyTextColor())
                 gravity = Gravity.CENTER
                 setPadding(dp(16), dp(10), dp(16), dp(10))
-                setOnClickListener {
-                    commitAlt(alt)
-                    dismissAltPopup()
-                }
-            })
+            }
+            tv.setOnClickListener {
+                commitAlt(alt)
+                dismissAltPopup()
+            }
+            row.addView(tv)
+            itemViews.add(tv)
         }
         val popup = PopupWindow(
             row,
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
-            true
+            false
         )
-        // বাইরে ট্যাপে বন্ধ হতে ব্যাকগ্রাউন্ড দরকার; focusable
-        // থাকলে ব্যাক চাপলেও পপআপ বন্ধ হয় (কীবোর্ড লুকায় না)।
+        // Non-focusable (v2.7.0): পপআপ ফোকাস নেয় না, তাই কি-র
+        // টাচ স্ট্রিম ভাঙে না; বাইরের টাচ কীবোর্ডে যায় (অন্য কি
+        // চাপলে onCharKey/onSpecialKey পপআপ বন্ধ করে দেয়)।
         popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         popup.isOutsideTouchable = true
         popup.elevation = dp(8).toFloat()
-        popup.setOnDismissListener { if (altPopup === popup) altPopup = null }
+        popup.setOnDismissListener {
+            if (altPopup === popup) {
+                altPopup = null
+                altPopupItemViews = emptyList()
+                altPopupAlts = emptyList()
+                altPopupHighlighted = -1
+            }
+        }
         altPopup = popup
+        altPopupItemViews = itemViews
+        altPopupAlts = alts
+        altPopupHighlighted = -1
         // কি-র উপরে মাঝখানে বসানো: মাপ নিয়ে শো করানো।
         row.measure(
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
@@ -1578,6 +1942,64 @@ class NexaKeyboardService : InputMethodService() {
     private fun dismissAltPopup() {
         altPopup?.dismiss()
         altPopup = null
+        altPopupItemViews = emptyList()
+        altPopupAlts = emptyList()
+        altPopupHighlighted = -1
+    }
+
+    /** v2.7.0 — glide-select: হাইলাইট করা alt-এর ব্যাকগ্রাউন্ড
+     *  (পপআপের সারির রং থেকে আলাদা, দুই থিমেই চোখে পড়ে)। */
+    private fun altHighlightBg() =
+        if (darkTheme) Color.parseColor("#80868B") else Color.parseColor("#BDC1C6")
+
+    /** v2.7.0 — glide-select: আঙুলের স্ক্রিন পজিশন থেকে পপআপের
+     *  যেই item-এর উপরে আঙুল আছে সেটা হাইলাইট করো (একটাই)।
+     *  হাইলাইট করা item-এর index ফেরত দেয়, কোনো item-এর উপরে
+     *  আঙুল না থাকলে -1। */
+    private fun highlightAltPopupAt(rawX: Float, rawY: Float): Int {
+        val popup = altPopup ?: return -1
+        if (!popup.isShowing) return -1
+        val loc = IntArray(2)
+        val pad = dp(6)
+        var found = -1
+        for ((i, tv) in altPopupItemViews.withIndex()) {
+            tv.getLocationOnScreen(loc)
+            if (rawX >= loc[0] - pad && rawX <= loc[0] + tv.width + pad &&
+                rawY >= loc[1] - pad && rawY <= loc[1] + tv.height + pad
+            ) {
+                found = i
+                break
+            }
+        }
+        if (found != altPopupHighlighted) {
+            altPopupHighlighted = found
+            for ((i, tv) in altPopupItemViews.withIndex()) {
+                tv.background = if (i == found) {
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(8).toFloat()
+                        setColor(altHighlightBg())
+                    }
+                } else {
+                    null
+                }
+            }
+        }
+        return found
+    }
+
+    /** v2.7.0 — glide-select: আঙুল তুললে হাইলাইট করা alt থাকলে
+     *  সেটা টাইপ করো, না থাকলে কিছু টাইপ করো না। পপআপ সবসময়
+     *  বন্ধ করো। কিছু টাইপ হলে true ফেরত দেয়। */
+    private fun commitHighlightedAltPopup(): Boolean {
+        val idx = altPopupHighlighted
+        val alts = altPopupAlts
+        dismissAltPopup()
+        if (idx in alts.indices) {
+            commitAlt(alts[idx])
+            return true
+        }
+        return false
     }
 
     private fun onCharKey(def: KeyDef) {
@@ -1656,6 +2078,7 @@ class NexaKeyboardService : InputMethodService() {
             SpecialKey.ABC -> {
                 flushPending()
                 mode = lastLangMode
+                clipboardEditMode = false
                 shift = false
                 refreshKeyboard()
             }
@@ -1744,7 +2167,7 @@ class NexaKeyboardService : InputMethodService() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val text = cm?.primaryClip?.getItemAt(0)?.text?.toString()
         if (text.isNullOrEmpty()) {
-            toast("ক্লিপবোর্ড খালি")
+            toast("Clipboard is empty")
             return
         }
         pushUndoSnapshot()
@@ -1802,7 +2225,7 @@ class NexaKeyboardService : InputMethodService() {
     /**
      * v2.6.0 — Gemini-অডিও থামানো: রেকর্ড থামিয়ে WAV bytes
      * পড়ে temp ফাইল মুছে ফেলো (অডিও ফোনে রাখা হয় না), তারপর
-     * "✍️ লিখছি…" দেখিয়ে Gemini-কে ট্রান্সক্রাইব করতে দাও।
+     * "✍️ Writing…" দেখিয়ে Gemini-কে ট্রান্সক্রাইব করতে দাও।
      * উত্তর এলে পুরো লেখা একবারে ফিল্ডে বসে (বলার সময় ফিল্ডে
      * কিছু ওঠে না — আগের commitVoiceBuffer আচরণের মতো)।
      * ব্যর্থ হলে পুরনো SpeechRecognizer ফ্লো শুরু হয়, যাতে
@@ -1840,12 +2263,12 @@ class NexaKeyboardService : InputMethodService() {
         if (key.isBlank()) {
             // থামার মাঝে কী মুছে গেলে Gemini-অডিও চলবে না —
             // পুরনো ফ্লো-ই চলবে।
-            toast("Gemini কী বসানো নেই — ফোনের ভয়েস টাইপিং চলবে")
+            toast("No Gemini key set — phone voice typing will run")
             setVoiceStatus(null)
             startRecognizerVoiceTyping()
             return
         }
-        setVoiceStatus("✍️ লিখছি…")
+        setVoiceStatus("✍️ Writing…")
         GeminiClient.transcribeAudio(audioBytes, key) { result ->
             // নতুন অডিও সেশন শুরু হয়ে গিয়ে থাকলে পুরনো
             // উত্তর আর বসানো যাবে না।
@@ -1862,7 +2285,7 @@ class NexaKeyboardService : InputMethodService() {
                     }
                 }
                 is GeminiClient.GeminiResult.Fail -> {
-                    toast("Gemini-অডিও ব্যর্থ হয়েছে (${result.reason}) — ফোনের ভয়েস টাইপিং দিয়ে আবার বলুন")
+                    toast("Gemini audio failed (${result.reason}) — try speaking again with phone voice typing")
                     startRecognizerVoiceTyping()
                 }
             }
@@ -1872,7 +2295,7 @@ class NexaKeyboardService : InputMethodService() {
     /** v2.6.0 — ৪ মিনিটের সীমায় রেকর্ড নিজে থামলে থামার ফ্লো চালাও। */
     private fun onGeminiAudioMaxDuration() {
         if (!isVoiceListening || !voiceUseGeminiAudio) return
-        toast("৪ মিনিট হয়ে গেছে — লেখা হচ্ছে…")
+        toast("4 minutes up — writing…")
         stopVoiceTyping()
     }
 
@@ -1891,7 +2314,7 @@ class NexaKeyboardService : InputMethodService() {
         setVoiceBeepsMuted(false)
         updateMicIcon()
         // v2.5.11 — থামার সময় জমানো লেখা ঠিক করে বসাও (থাকলে)।
-        // commitVoiceBuffer নিজেই স্ট্যাটাস দেখায় ("AI ঠিক করছে…")
+        // commitVoiceBuffer নিজেই স্ট্যাটাস দেখায় ("AI is fixing…")
         // বা মোছে, তাই এখানে setVoiceStatus(null) ডাকা হয় না।
         commitVoiceBuffer()
     }
@@ -1931,7 +2354,7 @@ class NexaKeyboardService : InputMethodService() {
             )
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             // v2.4 — partial results were handled in onPartialResults
-            // but never actually requested, so the live "শুনছি…"
+            // but never actually requested, so the live "Listening…"
             // feedback often never appeared.
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             // v2.5.12 — silence-সহনশীলতা কমানো (10000/5000ms
@@ -1961,21 +2384,21 @@ class NexaKeyboardService : InputMethodService() {
                 this, Manifest.permission.RECORD_AUDIO
             ) != PackageManager.PERMISSION_GRANTED
         ) {
-            toast("মাইকের অনুমতি দেওয়া হয়নি — NexaKeyboard অ্যাপ খুলে অনুমতি দিন")
+            toast("Microphone permission not granted — open the NexaKeyboard app and allow it")
             openSettings()
             return
         }
         val key = SettingsStore.geminiKey(this)
         if (key.isBlank()) {
             // কী নেই — Gemini-অডিও চলবে না; পুরনো ফ্লো-ই চলবে।
-            toast("Gemini কী বসানো নেই — ফোনের ভয়েস টাইপিং চলবে (সেটিংসে কী বসালে Gemini-অডিও চলবে)")
+            toast("No Gemini key set — phone voice typing will run (set a key in Settings for Gemini audio)")
             startRecognizerVoiceTyping()
             return
         }
         val recorder = GeminiAudioRecorder(cacheDir) { onGeminiAudioMaxDuration() }
         if (!recorder.start()) {
             // রেকর্ড শুরু করা যায়নি — পুরনো ফ্লো-ই চলবে।
-            toast("অডিও রেকর্ড শুরু করা যায়নি — ফোনের ভয়েস টাইপিং চলবে")
+            toast("Couldn't start audio recording — phone voice typing will run")
             startRecognizerVoiceTyping()
             return
         }
@@ -1984,7 +2407,7 @@ class NexaKeyboardService : InputMethodService() {
         voiceUseGeminiAudio = true
         isVoiceListening = true
         voiceDetectedLanguage = null
-        setVoiceStatus("🎤 শুনছি…")
+        setVoiceStatus("🎤 Listening…")
         updateMicIcon()
     }
 
@@ -1993,7 +2416,7 @@ class NexaKeyboardService : InputMethodService() {
      *  Gemini-অডিও ব্যর্থ হলে এটাই চলে। */
     private fun startRecognizerVoiceTyping() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            toast("এই ফোনে ভয়েস টাইপিং পাওয়া যাচ্ছে না")
+            toast("Voice typing is not available on this phone")
             return
         }
         // v2.5.17 — শোনার ভাষা আর কীবোর্ডের লেআউট থেকে ঠিক
@@ -2027,9 +2450,9 @@ class NexaKeyboardService : InputMethodService() {
         voiceRestartAttempts = 0
         voiceUnknownErrorStreak = 0
         setVoiceBeepsMuted(true)
-        setVoiceStatus("শুনছি…")
+        setVoiceStatus("Listening…")
         updateMicIcon()
-        toast("বলুন…")
+        toast("Speak…")
         if (!beginVoiceSegment()) {
             // v2.5.9 — প্রথম চেষ্টা ব্যর্থ হলেই থামবে না: সর্বোচ্চ
             // ৫ বার চেষ্টা হবে (দেরি বাড়িয়ে); ৫ বারেও না হলে
@@ -2088,7 +2511,7 @@ class NexaKeyboardService : InputMethodService() {
                 voiceRestartAttempts++
                 if (voiceRestartAttempts >= 5) {
                     stopVoiceTyping()
-                    toast("ভয়েস টাইপিং শুরু করা যায়নি")
+                    toast("Couldn't start voice typing")
                 } else {
                     scheduleVoiceRestart(400L * (voiceRestartAttempts + 1))
                 }
@@ -2146,11 +2569,11 @@ class NexaKeyboardService : InputMethodService() {
 
             override fun onReadyForSpeech(params: Bundle?) {
                 if (!isCurrent()) return
-                setVoiceStatus("শুনছি…")
+                setVoiceStatus("Listening…")
             }
             override fun onBeginningOfSpeech() {
                 if (!isCurrent()) return
-                setVoiceStatus("শুনছি…")
+                setVoiceStatus("Listening…")
             }
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -2172,10 +2595,10 @@ class NexaKeyboardService : InputMethodService() {
                     // partial আগেরটাকে মুছে দেয় — লম্বা কথায়
                     // সেগমেন্ট একটাই থাকে, onResults আসে না, তাই
                     // জমানো না হলে শুধু শেষ লাইন বাঁচে। ফিল্ডে বা
-                    // সাজেশন বারে কিছু বসবে না — শুধু "শুনছি…"
+                    // সাজেশন বারে কিছু বসবে না — শুধু "Listening…"
                     // স্ট্যাটাস দেখায়।
                     harvestVoicePartial(partial)
-                    setVoiceStatus("শুনছি…")
+                    setVoiceStatus("Listening…")
                 }
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -2207,11 +2630,11 @@ class NexaKeyboardService : InputMethodService() {
                     }
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                         stopVoiceTyping()
-                        toast("মাইক্রোফোনের অনুমতি দিন — সেটিংসে গিয়ে অনুমতি দিন")
+                        toast("Allow microphone permission — allow it in Settings")
                     }
                     SpeechRecognizer.ERROR_AUDIO -> {
                         stopVoiceTyping()
-                        toast("মাইক পাওয়া যাচ্ছে না — মাইক চেক করুন")
+                        toast("Microphone not found — check the mic")
                     }
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
@@ -2227,7 +2650,7 @@ class NexaKeyboardService : InputMethodService() {
                             error == SpeechRecognizer.ERROR_SERVER
                         if (isNetworkError && voiceErrorStreak >= 3) {
                             stopVoiceTyping()
-                            toast("ইন্টারনেট লাগবে — ভয়েস টাইপিং ব্যর্থ হয়েছে")
+                            toast("Internet needed — voice typing failed")
                         } else {
                             scheduleVoiceRestart()
                         }
@@ -2240,7 +2663,7 @@ class NexaKeyboardService : InputMethodService() {
                         voiceUnknownErrorStreak++
                         if (voiceUnknownErrorStreak >= 5) {
                             stopVoiceTyping()
-                            toast("ভয়েস টাইপিং ব্যর্থ হয়েছে — আবার চেষ্টা করুন")
+                            toast("Voice typing failed — try again")
                         } else {
                             scheduleVoiceRestart()
                         }
@@ -2388,7 +2811,7 @@ class NexaKeyboardService : InputMethodService() {
         }
         // Show that Gemini is working on the transcript, so the
         // user knows it is not stuck.
-        setVoiceStatus("AI ঠিক করছে…")
+        setVoiceStatus("AI is fixing…")
         // v2.5.12 — লম্বা লেখা (৩০০০ অক্ষরের বেশি) একবারে refine
         // করলে ছাঁটা পড়তে বা timeout খেতে পারে — তাই সেগমেন্টের
         // সীমানায় ভাগ করে প্রতিটা ভাগ (~৩০০০ অক্ষর) আলাদা করে
@@ -2409,7 +2832,7 @@ class NexaKeyboardService : InputMethodService() {
                 pushUndoSnapshot()
                 target.commitText("${refinedParts.joinToString(" ")} ", 1)
                 if (anyRefineFailed) {
-                    toast("AI রিফাইনের কিছু অংশ ব্যর্থ হয়েছে — সেই অংশে আসল লেখাটাই বসানো হলো")
+                    toast("Part of AI refine failed — the original text was kept for that part")
                 }
                 updateSuggestions()
                 return
@@ -2439,7 +2862,7 @@ class NexaKeyboardService : InputMethodService() {
     ) {
         GeminiClient.refineVoiceTextDetailed(chunkSegments.joinToString(" ").trim(), key) { result ->
             // রিফাইন শেষ হতে হতে নতুন সেশন শুরু হয়ে গিয়ে থাকলে
-            // স্ট্যাটাস মোছা যাবে না — সেটা নতুন সেগমেন্টের "শুনছি…"।
+            // স্ট্যাটাস মোছা যাবে না — সেটা নতুন সেগমেন্টের "Listening…"।
             if (!isVoiceListening) setVoiceStatus(null)
             val target = currentInputConnection ?: return@refineVoiceTextDetailed
             when (result) {
@@ -2450,7 +2873,7 @@ class NexaKeyboardService : InputMethodService() {
                 is GeminiClient.GeminiResult.Fail -> {
                     pushUndoSnapshot()
                     target.commitText("${punctuateVoiceBuffer(chunkSegments, isBangla)} ", 1)
-                    toast("AI রিফাইন ব্যর্থ হয়েছে — আসল লেখাটাই বসানো হলো (${result.reason})")
+                    toast("AI refine failed — the original text was kept (${result.reason})")
                 }
             }
             updateSuggestions()
@@ -2568,12 +2991,12 @@ class NexaKeyboardService : InputMethodService() {
     private fun runGrammarFix() {
         val key = requireGeminiKey() ?: return
         val (sentence, length) = currentSentence() ?: run {
-            toast("আগে কিছু লিখুন")
+            toast("Type something first")
             return
         }
         GeminiClient.fixGrammar(sentence, key) { corrected ->
             if (corrected == null) {
-                toast("AI ব্যর্থ হয়েছে — আবার চেষ্টা করুন")
+                toast("AI failed — try again")
                 return@fixGrammar
             }
             pushUndoSnapshot()
@@ -2587,17 +3010,17 @@ class NexaKeyboardService : InputMethodService() {
     // (API কল নয়), Refine = Gemini দিয়ে লেখা পরিষ্কার করা।
     private fun runToneChange() {
         if (SettingsStore.tone(this) == "Original") {
-            toast("Original — লেখা যেমন আছে তেমনই থাকবে")
+            toast("Original — text will stay as it is")
             return
         }
         val key = requireGeminiKey() ?: return
         val (sentence, length) = currentSentence() ?: run {
-            toast("আগে কিছু লিখুন")
+            toast("Type something first")
             return
         }
         GeminiClient.refineText(sentence, key) { rewritten ->
             if (rewritten == null) {
-                toast("AI ব্যর্থ হয়েছে — আবার চেষ্টা করুন")
+                toast("AI failed — try again")
                 return@refineText
             }
             pushUndoSnapshot()
@@ -2613,12 +3036,12 @@ class NexaKeyboardService : InputMethodService() {
     private fun runRewrite() {
         val key = requireGeminiKey() ?: return
         val (sentence, length) = currentSentence() ?: run {
-            toast("আগে কিছু লিখুন")
+            toast("Type something first")
             return
         }
         GeminiClient.rewriteText(sentence, key) { rewritten ->
             if (rewritten == null) {
-                toast("AI ব্যর্থ হয়েছে — আবার চেষ্টা করুন")
+                toast("AI failed — try again")
                 return@rewriteText
             }
             pushUndoSnapshot()
@@ -2634,12 +3057,12 @@ class NexaKeyboardService : InputMethodService() {
     private fun runAskAi() {
         val key = requireGeminiKey() ?: return
         val (sentence, length) = currentSentence() ?: run {
-            toast("আগে প্রশ্নটা লিখুন")
+            toast("Type the question first")
             return
         }
         GeminiClient.askAi(sentence, key) { answer ->
             if (answer == null) {
-                toast("AI ব্যর্থ হয়েছে — আবার চেষ্টা করুন")
+                toast("AI failed — try again")
                 return@askAi
             }
             pushUndoSnapshot()

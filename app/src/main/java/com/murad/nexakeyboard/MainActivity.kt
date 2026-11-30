@@ -5,10 +5,12 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -17,8 +19,6 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -27,13 +27,21 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
 /**
- * NexaKeyboard Settings (v2.5).
+ * NexaKeyboard Settings (v2.7).
+ *
+ * v2.7.0 redesign (Hazari-style): every section sits in a
+ * rounded-corner card with its title outside, above the card.
+ * Choice options are single-row segmented controls (setupSegmented)
+ * instead of vertical RadioGroups — the selected option gets a
+ * highlighted pill background. Switches sit at the right end of
+ * their row. Functionality is unchanged — same prefs, same names,
+ * only the layout changed.
  *
  * Sections (top to bottom): microphone permission, Gemini API key
  * (save / update / clear / REAL test that calls Gemini), enable /
  * pick keyboard, Tone chooser (Original / Refine only), per-language
  * autocorrect (Settings › Typing › Auto-correction › By language),
- * Bangla layout, theme editor (theme presets + key font size),
+ * theme editor (theme presets + key font size),
  * toolbar order (reorderable/hideable, incl. Ask AI + Rewrite),
  * Quick Phrases (add/delete), clipboard history (clear).
  *
@@ -53,7 +61,7 @@ class MainActivity : AppCompatActivity() {
 
     // Toolbar editor: every item, icon + name, in Settings.
     // The keyboard itself shows icons only, in the saved visible order.
-    // v2.5.16 — রঙিন emoji নয়, শুধু monochrome গ্লিফ/সাদা লেখা।
+    // v2.5.16 — no colourful emoji, only monochrome glyphs/white text.
     private val toolbarLabels = mapOf(
         "grammar" to "✎ Grammar Fix",
         "tone" to "Tone",
@@ -67,10 +75,49 @@ class MainActivity : AppCompatActivity() {
         "settings" to "Settings"
     )
 
+    /**
+     * v2.7.0 — Hazari-style segmented control: one row of options
+     * on a slate track (bg_segment_track); the selected option gets
+     * the darker pill (bg_segment_selected) + white bold text,
+     * the rest stay grey. Tapping an option saves it via onSelect
+     * and re-renders the row with the new selection.
+     */
+    private fun setupSegmented(
+        container: LinearLayout,
+        options: List<Pair<String, String>>,
+        current: String,
+        onSelect: (String) -> Unit
+    ) {
+        container.removeAllViews()
+        for ((value, label) in options) {
+            val tv = TextView(this).apply {
+                text = label
+                gravity = Gravity.CENTER
+                textSize = 15f
+                setPadding(0, 20, 0, 20)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { setMargins(4, 4, 4, 4) }
+                setOnClickListener {
+                    onSelect(value)
+                    setupSegmented(container, options, value, onSelect)
+                }
+            }
+            if (value == current) {
+                tv.setBackgroundResource(R.drawable.bg_segment_selected)
+                tv.setTextColor(Color.WHITE)
+                tv.setTypeface(null, Typeface.BOLD)
+            } else {
+                tv.setTextColor(Color.parseColor("#94A3B8"))
+            }
+            container.addView(tv)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        // v2.5.4-diag — super.onCreate-এর আগেই ক্র্যাশ হ্যান্ডলার
-        // বসানো, যাতে AppCompat চালু হওয়ার সময়ের ক্র্যাশও
-        // ধরা পড়ে CrashActivity দেখাতে পারে।
+        // v2.5.4-diag — install the crash handler before super.onCreate,
+        // so crashes while AppCompat starts are caught too and can
+        // show CrashActivity.
         CrashHandler.install(this)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -79,7 +126,7 @@ class MainActivity : AppCompatActivity() {
         // Voice typing needs RECORD_AUDIO at RUNTIME — declaring it in
         // the manifest alone is not enough, and no code ever asked for
         // it, so the mic failed the instant it was tapped. Ask on
-        // launch (with a Bengali explanation first) and show the
+        // launch (with an explanation first) and show the
         // state in a visible row the user can come back to.
         refreshMicStatus()
         findViewById<Button>(R.id.btn_mic_permission).setOnClickListener {
@@ -87,7 +134,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (!hasMicPermission()) {
             Toast.makeText(
-                this, "ভয়েস টাইপিংয়ের জন্য মাইকের অনুমতি লাগবে",
+                this, "Microphone permission is needed for voice typing",
                 Toast.LENGTH_LONG
             ).show()
             requestMicPermission()
@@ -102,16 +149,16 @@ class MainActivity : AppCompatActivity() {
             imm.showInputMethodPicker()
         }
 
-        // ---------- 0b. হেডার X (বন্ধ) বাটন — v2.5.13 ----------
+        // ---------- 0b. Header X (close) button — v2.5.13 ----------
         findViewById<ImageButton>(R.id.btn_close_settings).setOnClickListener {
             finish()
         }
 
-        // ---------- 2. Gemini API key — v2.5.13 নতুন ডিজাইন
-        // (মুরাদের ছবি): একাধিক কী, কার্ডে মাস্ক করা কী, ক্লিকে
-        // active বদল, পেনসিলে এডিট, ট্র্যাশে ডিলিট, "+ নতুন key
-        // যোগ করুন" বাটন, নিচে "টেস্ট করুন" + AI Studio লিংক।
-        // পুরো কী কখনো স্ক্রিনে দেখানো হয় না।
+        // ---------- 2. Gemini API key — v2.5.13 new design
+        // (Murad's picture): multiple keys, masked key on a card,
+        // tap to change active, pencil to edit, trash to delete,
+        // "+ Add new key" button, "Test" + AI Studio link below.
+        // The full key is never shown on screen.
         refreshApiKeyList()
 
         findViewById<Button>(R.id.btn_add_key).setOnClickListener {
@@ -124,10 +171,10 @@ class MainActivity : AppCompatActivity() {
         }
         // v2.3 — Test now REALLY calls Gemini ("Say OK") and shows the
         // result. The button is disabled while the call runs, so the
-        // user is never left with no result. v2.5.13 — active কী-টাই
-        // টেস্ট হয়। v2.5.14 — ফলাফল শুধু Toast পপআপে ("টেস্ট সফল
-        // হয়েছে" / "টেস্ট ব্যর্থ হয়েছে — কারণ"), নিচে কোনো স্থায়ী
-        // স্ট্যাটাস লেখা নেই।
+        // user is never left with no result. v2.5.13 — the active key
+        // is the one tested. v2.5.14 — the result is only a Toast
+        // popup ("Test succeeded" / "Test failed — reason"), no
+        // persistent status line below.
         val btnTest = findViewById<Button>(R.id.btn_test_key)
         btnTest.setOnClickListener {
             val key = SettingsStore.activeGeminiKey(this)
@@ -141,13 +188,13 @@ class MainActivity : AppCompatActivity() {
                 when (result) {
                     is GeminiClient.GeminiResult.Ok -> {
                         Toast.makeText(
-                            this, "টেস্ট সফল হয়েছে",
+                            this, "Test succeeded",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
                     is GeminiClient.GeminiResult.Fail -> {
                         Toast.makeText(
-                            this, "টেস্ট ব্যর্থ হয়েছে — ${result.reason}",
+                            this, "Test failed — ${result.reason}",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -155,15 +202,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // ---------- 3. Tone (v2.5.16 — শুধু ২টা: Original আর Refine) ----------
-        val toneGroup = findViewById<RadioGroup>(R.id.radio_tone)
-        val toneToId = mapOf(
-            "Original" to R.id.radio_tone_original,
-            "Refine" to R.id.radio_tone_refine
-        )
-        toneGroup.check(toneToId[SettingsStore.tone(this)] ?: R.id.radio_tone_refine)
-        toneGroup.setOnCheckedChangeListener { _, checkedId ->
-            val tone = toneToId.entries.firstOrNull { it.value == checkedId }?.key ?: "Refine"
+        // ---------- 3. Tone (v2.5.16 — only 2: Original and Refine) ----------
+        // v2.7.0 — segmented row instead of a vertical RadioGroup.
+        setupSegmented(
+            findViewById(R.id.segment_tone),
+            listOf("Original" to "Original", "Refine" to "Refine"),
+            SettingsStore.tone(this)
+        ) { tone ->
             SettingsStore.prefs(this).edit().putString("tone", tone).apply()
         }
 
@@ -179,8 +224,8 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.prefs(this).edit().putBoolean("autocorrect_english", checked).apply()
         }
 
-        // v2.5.15 — "বাংলা লেআউট" রেডিও পুরো বাদ: বিজয় লেআউট
-        // ডিলিট করা হয়েছে, শুধু Gboard direct লেআউট থাকবে।
+        // v2.5.15 — "Bangla layout" radio removed entirely: the Bijoy
+        // layout was deleted, only the Gboard direct layout remains.
 
         // ---------- 5. Theme editor ----------
         val swTheme = findViewById<Switch>(R.id.switch_theme)
@@ -189,38 +234,36 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.prefs(this).edit().putBoolean("dark_theme", checked).apply()
         }
 
-        // v2.5.16 — কি-র রং শুধু ২টা: White আর Dark।
-        val colourGroup = findViewById<RadioGroup>(R.id.radio_key_colour)
-        val colourToId = mapOf(
-            "white" to R.id.radio_colour_white,
-            "dark" to R.id.radio_colour_dark
-        )
-        colourGroup.check(colourToId[SettingsStore.keyColour(this)] ?: R.id.radio_colour_dark)
-        colourGroup.setOnCheckedChangeListener { _, checkedId ->
-            val v = colourToId.entries.firstOrNull { it.value == checkedId }?.key ?: "dark"
-            SettingsStore.prefs(this).edit().putString("key_colour", v).apply()
+        // v2.5.16 — key colour only 2: White and Dark.
+        // v2.7.0 — segmented row; re-rendered when a theme preset
+        // changes the colour (see the preset block below).
+        val segColour = findViewById<LinearLayout>(R.id.segment_key_colour)
+        val renderColour: () -> Unit = {
+            setupSegmented(
+                segColour,
+                listOf("white" to "White", "dark" to "Dark"),
+                SettingsStore.keyColour(this)
+            ) { v ->
+                SettingsStore.prefs(this).edit().putString("key_colour", v).apply()
+            }
         }
+        renderColour()
 
-        val shapeGroup = findViewById<RadioGroup>(R.id.radio_key_shape)
-        val shapeToId = mapOf(
-            "rounded" to R.id.radio_shape_rounded,
-            "square" to R.id.radio_shape_square
-        )
-        shapeGroup.check(shapeToId[SettingsStore.keyShape(this)] ?: R.id.radio_shape_rounded)
-        shapeGroup.setOnCheckedChangeListener { _, checkedId ->
-            val v = shapeToId.entries.firstOrNull { it.value == checkedId }?.key ?: "rounded"
+        // v2.7.0 — key shape as a segmented row (Rounded | Square).
+        setupSegmented(
+            findViewById(R.id.segment_key_shape),
+            listOf("rounded" to "Rounded", "square" to "Square"),
+            SettingsStore.keyShape(this)
+        ) { v ->
             SettingsStore.prefs(this).edit().putString("key_shape", v).apply()
         }
 
-        val heightGroup = findViewById<RadioGroup>(R.id.radio_keyboard_height)
-        val heightToId = mapOf(
-            "short" to R.id.radio_height_short,
-            "medium" to R.id.radio_height_medium,
-            "tall" to R.id.radio_height_tall
-        )
-        heightGroup.check(heightToId[SettingsStore.keyboardHeight(this)] ?: R.id.radio_height_short)
-        heightGroup.setOnCheckedChangeListener { _, checkedId ->
-            val v = heightToId.entries.firstOrNull { it.value == checkedId }?.key ?: "short"
+        // v2.7.0 — keyboard height as a segmented row.
+        setupSegmented(
+            findViewById(R.id.segment_keyboard_height),
+            listOf("short" to "Short", "medium" to "Medium", "tall" to "Tall"),
+            SettingsStore.keyboardHeight(this)
+        ) { v ->
             SettingsStore.prefs(this).edit().putString("keyboard_height", v).apply()
         }
 
@@ -231,18 +274,16 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.prefs(this).edit().putBoolean("number_row", checked).apply()
         }
 
-        // ---------- v2.5 — থিম প্রিসেট ----------
+        // ---------- v2.5 — theme presets ----------
         // Picking a preset applies its dark/light + key colour at
         // once, and keeps the editor controls above in sync.
-        // v2.5.16 — থিম প্রিসেট শুধু ২টা: White আর Dark।
-        val presetGroup = findViewById<RadioGroup>(R.id.radio_theme_preset)
-        val presetToId = mapOf(
-            "White" to R.id.radio_preset_white,
-            "Dark" to R.id.radio_preset_dark
-        )
-        presetGroup.check(presetToId[SettingsStore.themePreset(this)] ?: R.id.radio_preset_dark)
-        presetGroup.setOnCheckedChangeListener { _, checkedId ->
-            val name = presetToId.entries.firstOrNull { it.value == checkedId }?.key ?: "Dark"
+        // v2.5.16 — theme presets only 2: White and Dark.
+        // v2.7.0 — segmented row instead of a horizontal RadioGroup.
+        setupSegmented(
+            findViewById(R.id.segment_theme_preset),
+            listOf("White" to "White", "Dark" to "Dark"),
+            SettingsStore.themePreset(this)
+        ) { name ->
             val preset = SettingsStore.THEME_PRESETS.firstOrNull { it.name == name }
                 ?: SettingsStore.THEME_PRESETS.first()
             SettingsStore.saveThemePreset(this, preset.name)
@@ -251,40 +292,38 @@ class MainActivity : AppCompatActivity() {
                 .putString("key_colour", preset.keyColour)
                 .apply()
             swTheme.isChecked = preset.dark
-            colourGroup.check(colourToId[preset.keyColour] ?: R.id.radio_colour_dark)
-            Toast.makeText(this, "থিম প্রিসেট: ${preset.name} ✓", Toast.LENGTH_SHORT).show()
+            renderColour()
+            Toast.makeText(this, "Theme preset: ${preset.name} ✓", Toast.LENGTH_SHORT).show()
         }
 
-        // ---------- v2.5 — কি-র ফন্ট সাইজ ----------
-        val fontGroup = findViewById<RadioGroup>(R.id.radio_key_font_size)
-        val fontToId = mapOf(
-            "small" to R.id.radio_font_small,
-            "medium" to R.id.radio_font_medium,
-            "large" to R.id.radio_font_large
-        )
-        fontGroup.check(fontToId[SettingsStore.keyFontSize(this)] ?: R.id.radio_font_medium)
-        fontGroup.setOnCheckedChangeListener { _, checkedId ->
-            val size = fontToId.entries.firstOrNull { it.value == checkedId }?.key ?: "medium"
+        // ---------- v2.5 — key font size ----------
+        // v2.7.0 — segmented row (Small | Medium | Large).
+        setupSegmented(
+            findViewById(R.id.segment_key_font_size),
+            listOf("small" to "Small", "medium" to "Medium", "large" to "Large"),
+            SettingsStore.keyFontSize(this)
+        ) { size ->
             SettingsStore.saveKeyFontSize(this, size)
         }
 
         // ---------- 6. Toolbar order ----------
         refreshToolbarOrder()
 
-        // v2.5.15 — "৭. Quick Phrases" সেকশন পুরো বাদ (মুরাদের
-        // অনুরোধে)। কীবোর্ডের 💬 phrases মোড আর জমা ফ্রেজ
-        // আগের মতোই আছে — শুধু সেটিংসের ম্যানেজমেন্ট বাদ গেছে।
+        // v2.5.15 — "7. Quick Phrases" section removed entirely
+        // (at Murad's request). The keyboard's phrases mode and the
+        // saved phrases are unchanged — only the Settings management
+        // section is gone.
 
-        // ---------- ৭. Clipboard history (v2.5.15 — তথ্যের লেখা
-        // বাদ; শুধু Clear বাটন) ----------
+        // ---------- 7. Clipboard history (v2.5.15 — info text
+        // removed; only the Clear button) ----------
         findViewById<Button>(R.id.btn_clear_clipboard).setOnClickListener {
-            SettingsStore.prefs(this).edit().remove("clipboard_history").apply()
+            SettingsStore.clearClipboardHistory(this)
             Toast.makeText(this, "Clipboard history cleared", Toast.LENGTH_SHORT).show()
         }
 
-        // ---------- v2.5.15 — সংস্করণ লাইন (একেবারে নিচে):
-        // রানটাইমে আসল versionName বসানো হয়, যাতে ভবিষ্যতে
-        // আর পুরনো নম্বর না থাকে। ----------
+        // ---------- v2.5.15 — version line (at the very bottom):
+        // the runtime PackageManager versionName is set, so no stale
+        // hardcoded number ever stays. ----------
         refreshVersionLine()
     }
 
@@ -305,13 +344,13 @@ class MainActivity : AppCompatActivity() {
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
             ) {
                 Toast.makeText(
-                    this, "মাইকের অনুমতি দেওয়া হয়েছে ✓ — এখন ভয়েস টাইপিং চলবে",
+                    this, "Microphone permission granted ✓ — voice typing will work now",
                     Toast.LENGTH_SHORT
                 ).show()
             } else {
                 Toast.makeText(
                     this,
-                    "মাইকের অনুমতি দেওয়া হয়নি — ভয়েস টাইপিং চলবে না",
+                    "Microphone permission not granted — voice typing won't work",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -330,11 +369,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * v2.5.19 — অনুমতি থাকলে মাইক অনুমতির সারিটা পুরোটাই উধাও
-     * (GONE) — কিছুই দেখায় না; না থাকলে শুধু একটাই পূর্ণ-চওড়া
-     * বাটন "মাইক্রোফোন অনুমতি দিন" (চাপলে requestMicPermission)।
-     * onResume/onRequestPermissionsResult আগেই এটা ডাকে, তাই
-     * অনুমতি দিয়ে ফিরলেই সারিটা সাথে সাথে উধাও হয়।
+     * v2.5.19 — when permission is granted the whole mic-permission
+     * row disappears (GONE) — nothing shows; otherwise only one
+     * full-width button "Allow microphone permission" (tap calls
+     * requestMicPermission). onResume/onRequestPermissionsResult
+     * call this already, so the row hides the moment permission
+     * is granted and the user comes back.
      */
     private fun refreshMicStatus() {
         val row = findViewById<LinearLayout>(R.id.mic_permission_row)
@@ -342,28 +382,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * v2.5.15 — সংস্করণ লাইন (সেটিংসের একেবারে নিচে): রানটাইমে
-     * আসল versionName বসানো হয়, যাতে হার্ডকোড করা পুরনো নম্বর
-     * আর কখনো না থাকে।
+     * v2.5.15 — version line (at the very bottom of Settings):
+     * the runtime versionName is set, so a hardcoded old number
+     * never stays.
      */
     @Suppress("DEPRECATION")
     private fun refreshVersionLine() {
         try {
             val info = packageManager.getPackageInfo(packageName, 0)
             findViewById<TextView>(R.id.text_version).text =
-                "Gboard-ধাঁচের বাংলা + ইংরেজি কীবোর্ড — সংস্করণ v${info.versionName}"
+                "Gboard-style Bangla + English keyboard — version v${info.versionName}"
         } catch (e: Exception) {
-            // fallback: XML-এর লেখাটাই থাকবে।
+            // fallback: the XML text stays.
         }
     }
 
     /**
-     * v2.5.13 — কী কার্ডগুলো আবার বসানো: প্রতিটা কার্ডে নাম,
-     * নম্বর, মাস্ক করা কী, ACTIVE ব্যাজ (শুধু active কী-তে)।
-     * কার্ডে ক্লিক = সেই কী active; পেনসিল = এডিট; ট্র্যাশ =
-     * কনফার্মের পর ডিলিট (active কী ডিলিট হলে প্রথম বাকি কী
-     * active হয়)। কোনো কী না থাকলে "এখনো কোনো কী দেওয়া হয়নি"
-     * লাইন দেখায়।
+     * v2.5.13 — rebuild the key cards: each card has a name,
+     * number, masked key, ACTIVE badge (only on the active key).
+     * Tap a card = make that key active; pencil = edit; trash =
+     * delete after confirm (deleting the active key makes the
+     * first remaining key active). With no keys, a
+     * "No key added yet" line shows.
      */
     private fun refreshApiKeyList() {
         val container = findViewById<LinearLayout>(R.id.layout_api_keys)
@@ -371,7 +411,7 @@ class MainActivity : AppCompatActivity() {
         val keys = SettingsStore.apiKeys(this)
         if (keys.isEmpty()) {
             val empty = TextView(this).apply {
-                text = "এখনো কোনো কী দেওয়া হয়নি — \"+ নতুন key যোগ করুন\" চাপুন"
+                text = "No key added yet — tap \"+ Add new key\""
                 setTextColor(Color.parseColor("#8A9BB0"))
                 textSize = 15f
             }
@@ -387,35 +427,35 @@ class MainActivity : AppCompatActivity() {
                 SettingsStore.maskApiKey(entry.key)
             card.findViewById<TextView>(R.id.text_key_active).visibility =
                 if (entry.active) View.VISIBLE else View.GONE
-            // কার্ডে ক্লিক = এই কী-টা active করো।
+            // Tap a card = make this key active.
             card.setOnClickListener {
                 if (!entry.active) {
                     val updated = keys.mapIndexed { i, e -> e.copy(active = i == index) }
                     SettingsStore.saveApiKeys(this, updated)
                     refreshApiKeyList()
-                    Toast.makeText(this, "${entry.name} চালু করা হলো", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "${entry.name} activated", Toast.LENGTH_SHORT).show()
                 }
             }
-            // পেনসিল = নাম ও কী এডিট।
+            // Pencil = edit name and key.
             card.findViewById<ImageButton>(R.id.btn_edit_key).setOnClickListener {
                 showKeyDialog(existing = index)
             }
-            // ট্র্যাশ = কনফার্মের পর ডিলিট।
+            // Trash = delete after confirm.
             card.findViewById<ImageButton>(R.id.btn_delete_key).setOnClickListener {
                 AlertDialog.Builder(this)
-                    .setTitle("কী মুছে ফেলবেন?")
-                    .setMessage("\"${entry.name}\" মুছে ফেলবেন? এই কী দিয়ে আর AI কাজ করবে না।")
-                    .setPositiveButton("মুছে ফেলুন") { _, _ ->
+                    .setTitle("Delete key?")
+                    .setMessage("Delete \"${entry.name}\"? AI will no longer work with this key.")
+                    .setPositiveButton("Delete") { _, _ ->
                         val remaining = keys.filterIndexed { i, _ -> i != index }
                         SettingsStore.saveApiKeys(this, remaining)
                         refreshApiKeyList()
-                        Toast.makeText(this, "ডিলিট হয়েছে", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show()
                     }
-                    .setNegativeButton("বাতিল", null)
+                    .setNegativeButton("Cancel", null)
                     .show()
             }
             container.addView(card)
-            // কার্ডগুলোর মাঝে একটু ফাঁক।
+            // A little gap between cards.
             val params = card.layoutParams as LinearLayout.LayoutParams
             params.topMargin = if (index == 0) 0 else 12
             card.layoutParams = params
@@ -423,19 +463,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * v2.5.13 — কী যোগ/এডিট ডায়ালগ: নাম (ডিফল্ট "API Key N")
-     * ও কী লেখার জায়গা। নতুন কী-টাই active হয়। "AIza" বা
-     * "AQ." দিয়ে শুরু না হলে সতর্কতা দেখিয়ে তবু সেভ হয়।
+     * v2.5.13 — add/edit key dialog: name (default "API Key N")
+     * and key field. The new key becomes active. A key not
+     * starting with "AIza" or "AQ." still saves, with a warning.
      */
     private fun showKeyDialog(existing: Int?) {
         val keys = SettingsStore.apiKeys(this)
         val entry = existing?.let { keys.getOrNull(it) }
         val nameInput = EditText(this).apply {
-            hint = "নাম — যেমন: Primary API Key"
+            hint = "Name — e.g. Primary API Key"
             setText(entry?.name ?: "API Key ${keys.size + 1}")
         }
         val keyInput = EditText(this).apply {
-            hint = "Gemini API কী লিখুন"
+            hint = "Enter Gemini API key"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(entry?.key ?: "")
         }
@@ -446,20 +486,20 @@ class MainActivity : AppCompatActivity() {
             addView(keyInput)
         }
         AlertDialog.Builder(this)
-            .setTitle(if (entry == null) "নতুন key যোগ করুন" else "কী এডিট করুন")
+            .setTitle(if (entry == null) "Add new key" else "Edit key")
             .setView(layout)
-            .setPositiveButton("সেভ করুন") { _, _ ->
+            .setPositiveButton("Save") { _, _ ->
                 val name = nameInput.text.toString().trim().ifBlank {
                     "API Key ${keys.size + 1}"
                 }
                 val key = keyInput.text.toString().trim()
                 if (key.isEmpty()) {
-                    Toast.makeText(this, "API key খালি — আগে কী লিখুন", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "API key is empty — enter a key first", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
                 val updated = keys.toMutableList()
                 if (entry == null) {
-                    // নতুন কী — বাকিগুলো inactive, এটাই active।
+                    // New key — the rest go inactive, this one is active.
                     for (i in updated.indices) updated[i] = updated[i].copy(active = false)
                     updated.add(SettingsStore.ApiKeyEntry(name, key, true))
                 } else {
@@ -467,21 +507,21 @@ class MainActivity : AppCompatActivity() {
                 }
                 SettingsStore.saveApiKeys(this, updated)
                 refreshApiKeyList()
-                // v2.5.14 — ফিডব্যাক শুধু Toast পপআপে, কোনো স্থায়ী
-                // স্ট্যাটাস লাইন নেই।
+                // v2.5.14 — feedback is Toast-only, no persistent
+                // status line.
                 Toast.makeText(
-                    this, "সেভ হয়েছে",
+                    this, "Saved",
                     Toast.LENGTH_SHORT
                 ).show()
                 if (!SettingsStore.isGeminiKeyFormat(key)) {
                     Toast.makeText(
                         this,
-                        "সতর্কতা: এটা Gemini API কী মনে হচ্ছে না — 'AIza' বা 'AQ.' দিয়ে শুরু হওয়া কী লাগবে",
+                        "Warning: this doesn't look like a Gemini API key — it must start with 'AIza' or 'AQ.'",
                         Toast.LENGTH_LONG
                     ).show()
                 }
             }
-            .setNegativeButton("বাতিল", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 

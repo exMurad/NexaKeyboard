@@ -27,7 +27,11 @@ import org.json.JSONArray
  *  number_row          Boolean, default true (show the Bangla/English number row)
  *  tone                String: one of TONES ("Original" | "Refine")
  *  quick_phrases       String, JSON array of strings
- *  clipboard_history   String, JSON array of strings (last 10)
+ *  clipboard_history   String, JSON array of strings (last 10) — old format,
+ *                      migrated once to clipboard_items below
+ *  clipboard_items     String, JSON array of {"t": text, "p": pinned} (v2.7.0:
+ *                      pinned items on top, unpinned trimmed to last 10)
+ *  clipboard_enabled   Boolean, default true (Gboard-style clipboard on/off)
  */
 object SettingsStore {
 
@@ -297,13 +301,104 @@ object SettingsStore {
         }
     }
 
-    /** Add an item to the front of the clipboard history, keep last 10, de-duplicated. */
+    /** v2.7.0 — Gboard-style clipboard item: text + pinned flag.
+     *  Stored as a JSON array of {"t": text, "p": pinned} under
+     *  "clipboard_items" (SharedPreferences — survives keyboard/app
+     *  restarts). Pinned items stay at the top and never count
+     *  toward the 10-item unpinned limit. */
+    data class ClipboardItem(val text: String, val pinned: Boolean)
+
+    /** Clipboard on/off (Gboard-style toggle in the clipboard panel
+     *  header). Off = new copies are not saved. Default on. */
+    fun isClipboardEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("clipboard_enabled", true)
+
+    fun setClipboardEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("clipboard_enabled", enabled).apply()
+    }
+
+    /** All saved items in display order: pinned first, then
+     *  unpinned most-recent-first. Migrates the old plain-string
+     *  list ("clipboard_history") once, as unpinned items. */
+    fun clipboardItems(context: Context): List<ClipboardItem> {
+        val rawNew = prefs(context).getString("clipboard_items", null)
+        if (rawNew != null) {
+            return try {
+                val arr = JSONArray(rawNew)
+                val out = mutableListOf<ClipboardItem>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val t = o.optString("t")
+                    if (t.isNotEmpty()) out.add(ClipboardItem(t, o.optBoolean("p", false)))
+                }
+                out
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+        val old = clipboardHistory(context)
+        if (old.isEmpty()) return emptyList()
+        val migrated = old.map { ClipboardItem(it, false) }
+        saveClipboardItems(context, migrated)
+        return migrated
+    }
+
+    private fun saveClipboardItems(context: Context, items: List<ClipboardItem>) {
+        val arr = JSONArray()
+        items.forEach { e ->
+            val o = org.json.JSONObject()
+            o.put("t", e.text)
+            o.put("p", e.pinned)
+            arr.put(o)
+        }
+        prefs(context).edit().putString("clipboard_items", arr.toString()).apply()
+    }
+
+    /** Add an item to the front of the unpinned history, keep last
+     *  10 unpinned, de-duplicated. A pinned item copied again stays
+     *  pinned where it is. */
     fun addClipboardItem(context: Context, text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
-        val list = (listOf(clean) + clipboardHistory(context).filter { it != clean }).take(10)
-        val arr = JSONArray()
-        list.forEach { arr.put(it) }
-        prefs(context).edit().putString("clipboard_history", arr.toString()).apply()
+        val items = clipboardItems(context)
+        val existing = items.firstOrNull { it.text == clean }
+        if (existing != null && existing.pinned) return
+        val rest = items.filter { it.text != clean }
+        val pinned = rest.filter { it.pinned }
+        val unpinned = (listOf(ClipboardItem(clean, false)) + rest.filter { !it.pinned }).take(10)
+        saveClipboardItems(context, pinned + unpinned)
+    }
+
+    /** Delete one item (used by the clipboard panel, with Undo). */
+    fun deleteClipboardItem(context: Context, text: String) {
+        saveClipboardItems(context, clipboardItems(context).filter { it.text != text })
+    }
+
+    /** Put an item back at a position (Undo after delete). */
+    fun insertClipboardItemAt(context: Context, index: Int, item: ClipboardItem) {
+        val items = clipboardItems(context).toMutableList()
+        items.removeAll { it.text == item.text }
+        items.add(index.coerceIn(0, items.size), item)
+        val pinned = items.filter { it.pinned }
+        val unpinned = items.filter { !it.pinned }.take(10)
+        saveClipboardItems(context, pinned + unpinned)
+    }
+
+    /** Pin/unpin: pinned items move to the top section; unpinned
+     *  ones go back to the front of Recent. */
+    fun setClipboardItemPinned(context: Context, text: String, pinned: Boolean) {
+        val items = clipboardItems(context)
+        val target = items.firstOrNull { it.text == text } ?: return
+        val rest = items.filter { it.text != text }
+        val pinnedList = rest.filter { it.pinned }.toMutableList()
+        val unpinned = rest.filter { !it.pinned }.toMutableList()
+        if (pinned) pinnedList.add(0, target.copy(pinned = true))
+        else unpinned.add(0, target.copy(pinned = false))
+        saveClipboardItems(context, pinnedList + unpinned.take(10))
+    }
+
+    /** Clear all clipboard history (Settings clear button). */
+    fun clearClipboardHistory(context: Context) {
+        prefs(context).edit().remove("clipboard_items").remove("clipboard_history").apply()
     }
 }

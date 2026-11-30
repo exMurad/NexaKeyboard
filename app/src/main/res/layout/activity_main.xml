@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- v2.7.0 — Settings redesign, Hazari-style: every section sits in
+     a rounded-corner card (bg_dark_panel, 16dp corners) with its
+     title OUTSIDE, above the card. Choice options are a single-row
+     segmented control (bg_segment_track + bg_segment_selected pill),
+     built in code by MainActivity.setupSegmented — no vertical
+     RadioGroups any more. Switches sit at the right end of their
+     row, like Hazari. Functionality is unchanged — only the layout. -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -11,8 +18,7 @@
         android:background="#000000"
         android:orientation="vertical">
 
-        <!-- v2.5.13 — হেডার (মুরাদের ডিজাইন): ডার্ক নেভি বার, নীল
-             চাবির আইকন + "সেটিংস" + ডানে X (বন্ধ) বাটন। -->
+        <!-- Header: dark navy bar, blue key icon + "Settings" + X. -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -31,7 +37,7 @@
                 <ImageView
                     android:layout_width="28dp"
                     android:layout_height="28dp"
-                    android:contentDescription="সেটিংস"
+                    android:contentDescription="Settings"
                     android:src="@drawable/ic_key" />
             </LinearLayout>
 
@@ -40,7 +46,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="16dp"
                 android:layout_weight="1"
-                android:text="সেটিংস"
+                android:text="Settings"
                 android:textColor="#FFFFFF"
                 android:textSize="26sp"
                 android:textStyle="bold" />
@@ -50,23 +56,20 @@
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="বন্ধ করুন"
+                android:contentDescription="Close"
                 android:src="@drawable/ic_close" />
         </LinearLayout>
 
-        <!-- v2.5.15 — সংস্করণ লাইন আর উপরে নেই; একেবারে নিচে
-             (বিজয় টাইপিং নিয়মের লেখার জায়গায়) গেছে, আর লেখাটা
-             রানটাইমে MainActivity থেকে বসে। -->
-
-        <!-- Microphone permission (v2.4) — v2.5.19: অনুমতি থাকলে
-             পুরো সারিটাই উধাও (GONE); না থাকলে শুধু একটাই
-             পূর্ণ-চওড়া বাটন "মাইক্রোফোন অনুমতি দিন"। -->
+        <!-- Microphone permission — only shown when permission is
+             missing (MainActivity hides the whole card otherwise). -->
         <LinearLayout
             android:id="@+id/mic_permission_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:orientation="horizontal">
+            android:background="@drawable/bg_dark_panel"
+            android:orientation="horizontal"
+            android:padding="12dp">
 
             <Button
                 android:id="@+id/btn_mic_permission"
@@ -77,23 +80,29 @@
                 android:drawableTint="#FFFFFF"
                 android:drawablePadding="8dp"
                 android:padding="12dp"
-                android:text="মাইক্রোফোন অনুমতি দিন"
+                android:text="Allow microphone permission"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- 1. Gemini API key — v2.5.13 নতুন ডিজাইন (মুরাদের ছবি):
-             ডার্ক নেভি প্যানেল; "API KEY" লেবেল + নীল "+ নতুন key
-             যোগ করুন" বাটন; নিচে কী কার্ডগুলো (layout_api_keys-এ
-             কোড দিয়ে বসানো হয়); তার নিচে "টেস্ট করুন" + AI
-             Studio লিংক। v2.5.14 — মাঝখানের ইন্সট্রাকশন প্যারাগ্রাফ
-             আর নিচের স্ট্যাটাস লাইন বাদ: সেভ/টেস্টের ফলাফল শুধু
-             Toast পপআপে দেখায়, এখানে কোনো স্থায়ী লেখা নেই। -->
+        <!-- 1. Gemini API key — dark navy card; "API KEY" label + blue
+             "+ Add new key" button; key cards below (added in code);
+             "Test" + AI Studio link at the bottom. Feedback is
+             Toast-only, no persistent status line. -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Gemini API key"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="8dp"
             android:background="@drawable/bg_dark_panel"
             android:orientation="vertical"
             android:padding="16dp">
@@ -122,7 +131,7 @@
                     android:paddingTop="10dp"
                     android:paddingEnd="16dp"
                     android:paddingBottom="10dp"
-                    android:text="+ নতুন key যোগ করুন"
+                    android:text="+ Add new key"
                     android:textColor="#FFFFFF"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -141,7 +150,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:background="@drawable/bg_dark_button"
-                android:text="টেস্ট করুন"
+                android:text="Test"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -152,340 +161,338 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_dark_button"
-                android:text="AI Studio থেকে কী নিন"
+                android:text="Get a key from AI Studio"
                 android:textColor="#FFFFFF"
                 android:textSize="15sp" />
         </LinearLayout>
 
-        <!-- 2. Enable -->
+        <!-- 2. Enable keyboard -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="২. কীবোর্ড চালু করুন"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btn_enable"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_button"
-            android:text="কীবোর্ড চালু করুন"
-            android:textColor="#FFFFFF" />
-
-        <Button
-            android:id="@+id/btn_pick"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_button"
-            android:text="কীবোর্ড বেছে নিন"
-            android:textColor="#FFFFFF" />
-
-        <EditText
-            android:id="@+id/edit_test"
-            android:layout_width="match_parent"
-            android:layout_height="120dp"
-            android:layout_marginTop="8dp"
-            android:background="#1E293B"
-            android:gravity="top"
-            android:hint="এখানে টাইপ করে দেখুন…"
-            android:inputType="textMultiLine"
+            android:text="2. Enable keyboard"
             android:textColor="#FFFFFF"
-            android:textColorHint="#8A9BB0" />
-
-        <!-- 3. Tone (v2.5.16 — শুধু Original আর Refine) -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="৩. Tone (AI-তে লেখার ভঙ্গি)"
             android:textSize="17sp"
             android:textStyle="bold" />
 
-                <RadioGroup
-            android:id="@+id/radio_tone"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <RadioButton
-                android:id="@+id/radio_tone_original"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Original" />
-
-            <RadioButton
-                android:id="@+id/radio_tone_refine"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Refine" />
-        </RadioGroup>
-
-        <!-- 4. Autocorrect per language — CleverType-ধাঁচের কাঠামো:
-             Settings › Typing › Auto-correction › By language.
-             আচরণ বদলায়নি — শুধু সাজানো হয়েছে। -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="৪. Typing › Auto-correction › By language (প্রতি ভাষায় আলাদা অটোকারেক্ট)"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <Switch
-            android:id="@+id/switch_autocorrect_bangla"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Autocorrect Bangla (ডিফল্ট: বন্ধ)" />
+            android:background="@drawable/bg_dark_panel"
+            android:orientation="vertical"
+            android:padding="16dp">
 
-        <Switch
-            android:id="@+id/switch_autocorrect_english"
+            <Button
+                android:id="@+id/btn_enable"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_dark_button"
+                android:text="Enable keyboard"
+                android:textColor="#FFFFFF" />
+
+            <Button
+                android:id="@+id/btn_pick"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_dark_button"
+                android:text="Choose keyboard"
+                android:textColor="#FFFFFF" />
+
+            <EditText
+                android:id="@+id/edit_test"
+                android:layout_width="match_parent"
+                android:layout_height="120dp"
+                android:layout_marginTop="8dp"
+                android:background="#1E293B"
+                android:gravity="top"
+                android:hint="Type here to try…"
+                android:inputType="textMultiLine"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#8A9BB0" />
+        </LinearLayout>
+
+        <!-- 3. Tone — segmented row: Original | Refine -->
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Autocorrect English (ডিফল্ট: চালু)" />
+            android:layout_marginTop="20dp"
+            android:text="3. Tone (AI writing style)"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
+            android:textStyle="bold" />
 
-        <!-- v2.5.15 — "বাংলা লেআউট" সেকশন পুরো বাদ: বিজয় লেআউট
-             ডিলিট করা হয়েছে, শুধু Gboard direct লেআউট থাকবে। -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_dark_panel"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <LinearLayout
+                android:id="@+id/segment_tone"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_segment_track"
+                android:orientation="horizontal"
+                android:padding="4dp" />
+        </LinearLayout>
+
+        <!-- 4. Autocorrect per language -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="4. Typing › Auto-correction › By language"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_dark_panel"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <Switch
+                android:id="@+id/switch_autocorrect_bangla"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Autocorrect Bangla (Default: off)"
+                android:textColor="#FFFFFF" />
+
+            <Switch
+                android:id="@+id/switch_autocorrect_english"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Autocorrect English (Default: on)"
+                android:textColor="#FFFFFF" />
+        </LinearLayout>
 
         <!-- 5. Theme editor -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="৫. থিম এডিটর (Gboard-ধাঁচ)"
+            android:text="5. Theme editor"
+            android:textColor="#FFFFFF"
             android:textSize="17sp"
             android:textStyle="bold" />
 
-        <Switch
-            android:id="@+id/switch_theme"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:checked="true"
-            android:text="ডার্ক থিম" />
+            android:background="@drawable/bg_dark_panel"
+            android:orientation="vertical"
+            android:padding="16dp">
 
+            <Switch
+                android:id="@+id/switch_theme"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="Dark theme"
+                android:textColor="#FFFFFF" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="Key color"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/segment_key_colour"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_segment_track"
+                android:orientation="horizontal"
+                android:padding="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="Key shape"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/segment_key_shape"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_segment_track"
+                android:orientation="horizontal"
+                android:padding="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="Keyboard height"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/segment_keyboard_height"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_segment_track"
+                android:orientation="horizontal"
+                android:padding="4dp" />
+
+            <Switch
+                android:id="@+id/switch_number_row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:checked="true"
+                android:text="Show number row (English only — Bangla has no number row, like Gboard)"
+                android:textColor="#FFFFFF" />
+        </LinearLayout>
+
+        <!-- Theme presets -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="কি-র রং"
+            android:layout_marginTop="20dp"
+            android:text="Theme presets"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
             android:textStyle="bold" />
 
-                <RadioGroup
-            android:id="@+id/radio_key_colour"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <RadioButton
-                android:id="@+id/radio_colour_white"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="White" />
-
-            <RadioButton
-                android:id="@+id/radio_colour_dark"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Dark" />
-        </RadioGroup>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="কি-র আকার"
-            android:textStyle="bold" />
-
-        <RadioGroup
-            android:id="@+id/radio_key_shape"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <RadioButton
-                android:id="@+id/radio_shape_rounded"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Rounded" />
-
-            <RadioButton
-                android:id="@+id/radio_shape_square"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Square" />
-        </RadioGroup>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="কীবোর্ডের উচ্চতা"
-            android:textStyle="bold" />
-
-        <RadioGroup
-            android:id="@+id/radio_keyboard_height"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <RadioButton
-                android:id="@+id/radio_height_short"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Short" />
-
-            <RadioButton
-                android:id="@+id/radio_height_medium"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Medium" />
-
-            <RadioButton
-                android:id="@+id/radio_height_tall"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Tall" />
-        </RadioGroup>
-
-        <Switch
-            android:id="@+id/switch_number_row"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:checked="true"
-            android:text="Number row দেখান (শুধু ইংরেজি — বাংলা এখন Gboard-এর মতো, নম্বরের সারি ছাড়া)" />
-
-        <!-- v2.5 — থিম প্রিসেট (CleverType-ধাঁচের তৈরি থিম) -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="থিম প্রিসেট"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="প্রিসেট বাছলে ডার্ক/লাইট থিম আর কি-র রং একসাথে বদলে যাবে — উপরের এডিটর দিয়েও পরে বদলানো যাবে।"
-            android:textSize="14sp" />
-
-                <RadioGroup
-            android:id="@+id/radio_theme_preset"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:orientation="horizontal">
+            android:background="@drawable/bg_dark_panel"
+            android:orientation="vertical"
+            android:padding="16dp">
 
-            <RadioButton
-                android:id="@+id/radio_preset_white"
-                android:layout_width="wrap_content"
+            <TextView
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="White" />
+                android:text="Choosing a preset changes the dark/light theme and key color together — you can still change them later in the editor above."
+                android:textColor="#CBD5E1"
+                android:textSize="14sp" />
 
-            <RadioButton
-                android:id="@+id/radio_preset_dark"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:id="@+id/segment_theme_preset"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Dark" />
-        </RadioGroup>
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_segment_track"
+                android:orientation="horizontal"
+                android:padding="4dp" />
+        </LinearLayout>
 
-        <!-- v2.5 — কি-র ফন্ট সাইজ -->
+        <!-- Key font size -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="কি-র ফন্ট সাইজ"
+            android:layout_marginTop="20dp"
+            android:text="Key font size"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
             android:textStyle="bold" />
 
-        <RadioGroup
-            android:id="@+id/radio_key_font_size"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:orientation="horizontal">
+            android:background="@drawable/bg_dark_panel"
+            android:orientation="vertical"
+            android:padding="16dp">
 
-            <RadioButton
-                android:id="@+id/radio_font_small"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:id="@+id/segment_key_font_size"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Small" />
-
-            <RadioButton
-                android:id="@+id/radio_font_medium"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Medium" />
-
-            <RadioButton
-                android:id="@+id/radio_font_large"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Large" />
-        </RadioGroup>
+                android:background="@drawable/bg_segment_track"
+                android:orientation="horizontal"
+                android:padding="4dp" />
+        </LinearLayout>
 
         <!-- 6. Toolbar order -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="৬. টুলবার (আইকন-শুধু — দেখান / লুকান / ক্রম বদলান)"
+            android:text="6. Toolbar (icons only — show / hide / reorder)"
+            android:textColor="#FFFFFF"
             android:textSize="17sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="কীবোর্ডে টুলবারে শুধু আইকন দেখাবে — কোনো লেখা থাকবে না। টিক চিহ্ন দিয়ে দেখান/লুকান, Up / Down চেপে ক্রম বদলান।"
-            android:textSize="14sp" />
-
         <LinearLayout
-            android:id="@+id/layout_toolbar_order"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:orientation="vertical" />
+            android:background="@drawable/bg_dark_panel"
+            android:orientation="vertical"
+            android:padding="16dp">
 
-        <!-- v2.5.15 — "৭. Quick Phrases" সেকশন পুরো বাদ (মুরাদের
-             অনুরোধে)। কীবোর্ডের ভেতরের 💬 phrases মোড আর জমা থাকা
-             ফ্রেজগুলো আগের মতোই আছে — শুধু সেটিংসের ম্যানেজমেন্ট
-             সেকশনটা বাদ গেছে। -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="The toolbar shows icons only — no text. Tick to show/hide, use Up / Down to reorder."
+                android:textColor="#CBD5E1"
+                android:textSize="14sp" />
 
-        <!-- ৭. ক্লিপবোর্ড হিস্ট্রি (v2.5.15 — নম্বর ঠিক করা: Quick
-             Phrases বাদ যাওয়ায় ৮ থেকে ৭ হয়েছে) -->
+            <LinearLayout
+                android:id="@+id/layout_toolbar_order"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical" />
+        </LinearLayout>
+
+        <!-- 7. Clipboard history -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="৭. ক্লিপবোর্ড হিস্ট্রি"
+            android:text="7. Clipboard history"
+            android:textColor="#FFFFFF"
             android:textSize="17sp"
             android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btn_clear_clipboard"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_button"
-            android:text="Clear clipboard history"
-            android:textColor="#FFFFFF" />
+            android:background="@drawable/bg_dark_panel"
+            android:orientation="vertical"
+            android:padding="16dp">
 
-        <!-- v2.5.15 — সংস্করণ লাইন: একেবারে নিচে, সবার শেষে।
-             লেখাটা রানটাইমে MainActivity থেকে আসল versionName
-             দিয়ে বসানো হয় (হার্ডকোড নয়)। -->
+            <Button
+                android:id="@+id/btn_clear_clipboard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_dark_button"
+                android:text="Clear clipboard history"
+                android:textColor="#FFFFFF" />
+        </LinearLayout>
+
+        <!-- Version line: at the very bottom, set at runtime from
+             the real versionName (never hardcoded). -->
         <TextView
             android:id="@+id/text_version"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
             android:gravity="center"
-            android:text="Gboard-ধাঁচের বাংলা + ইংরেজি কীবোর্ড — সংস্করণ v2.5.15"
+            android:text="Gboard-style Bangla + English keyboard — version v2.7.0"
             android:textColor="#8A9BB0"
             android:textSize="14sp" />
 
