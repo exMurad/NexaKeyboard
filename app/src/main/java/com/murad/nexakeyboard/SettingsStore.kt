@@ -239,11 +239,14 @@ object SettingsStore {
     fun showNumberRow(context: Context): Boolean =
         prefs(context).getBoolean("number_row", true)
 
-    // v2.5.16 — শুধু "Original" | "Refine"; আগের সেভ করা
-    // টোন (Professional ইত্যাদি) থাকলে "Refine" ধরে নেওয়া হয়।
+    // v2.5.16 — শুধু "Original" | "Refine". v2.7.3 — ডিফল্ট
+    // "Original" (আগে "Refine" ছিল): লেখা হুবহু যেমন আছে
+    // তেমনই থাকবে, AI কিছু বদলাবে না — Refine চাইলে নিজে
+    // সিলেক্ট করতে হবে। আগের সেভ করা অচেনা টোন থাকলে
+    // "Original" ধরে নেওয়া হয়।
     fun tone(context: Context): String {
-        val t = prefs(context).getString("tone", "Refine") ?: "Refine"
-        return if (t in TONES) t else "Refine"
+        val t = prefs(context).getString("tone", "Original") ?: "Original"
+        return if (t in TONES) t else "Original"
     }
 
     /** The tone Gemini should actually use. */

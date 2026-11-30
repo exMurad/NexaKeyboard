@@ -54,10 +54,18 @@ object GeminiClient {
      * অডিও ইনপুট নেয়। অডিও আপলোড + প্রসেসিংয়ের জন্য
      * timeout লম্বা (৩০/১২০ সেকেন্ড)।
      */
-    fun transcribeAudio(audioBytes: ByteArray, apiKey: String, callback: (GeminiResult) -> Unit) {
+    // v2.7.3 — verbatim = true হলে (Tone = Original) যা বলা
+    // হয়েছে হুবহু লেখা হয় — ব্যাকরণ ঠিক করা হয় না, নতুন করে
+    // লেখা হয় না। false হলে আগের মতোই যতিচিহ্নসহ ট্রান্সক্রিপশন।
+    fun transcribeAudio(
+        audioBytes: ByteArray,
+        apiKey: String,
+        verbatim: Boolean = false,
+        callback: (GeminiResult) -> Unit
+    ) {
         Thread {
             val result = try {
-                postAudio(audioBytes, apiKey)
+                postAudio(audioBytes, apiKey, verbatim)
             } catch (e: java.net.UnknownHostException) {
                 GeminiResult.Fail("No internet — check connection")
             } catch (e: java.net.SocketTimeoutException) {
@@ -222,12 +230,22 @@ object GeminiClient {
      *  inlineData অডিও (WAV, base64) — একই এন্ডপয়েন্ট, একই কী,
      *  একই x-goog-api-key হেডার। উত্তর থেকে markdown/কোট
      *  পরিষ্কার করে শুধু লেখাটা ফেরত দেয়। */
-    private fun postAudio(audioBytes: ByteArray, apiKey: String): GeminiResult {
-        val prompt = "Transcribe the speech in this audio exactly, in the " +
-            "language spoken. If Bengali, write in Bengali script. If " +
-            "English, write in English. Add proper punctuation. Return " +
-            "ONLY the transcription, with no explanation and no quotes " +
-            "around it."
+    private fun postAudio(audioBytes: ByteArray, apiKey: String, verbatim: Boolean = false): GeminiResult {
+        val prompt = if (verbatim) {
+            "Transcribe the speech in this audio exactly as spoken, " +
+                "word for word. Do not correct grammar, do not add " +
+                "punctuation that was not spoken, do not rewrite " +
+                "anything. If Bengali, write in Bengali script. If " +
+                "English, write in English. Return ONLY the " +
+                "transcription, with no explanation and no quotes " +
+                "around it."
+        } else {
+            "Transcribe the speech in this audio exactly, in the " +
+                "language spoken. If Bengali, write in Bengali script. If " +
+                "English, write in English. Add proper punctuation. Return " +
+                "ONLY the transcription, with no explanation and no quotes " +
+                "around it."
+        }
         val audioBase64 = android.util.Base64.encodeToString(audioBytes, android.util.Base64.NO_WRAP)
         val parts = org.json.JSONArray()
             .put(JSONObject().put("text", prompt))

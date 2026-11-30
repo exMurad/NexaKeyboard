@@ -424,45 +424,12 @@
                 android:padding="4dp" />
         </LinearLayout>
 
-        <!-- 6. Toolbar order -->
+        <!-- 6. Clipboard history -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="6. Toolbar (icons only — show / hide / reorder)"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_dark_panel"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="The toolbar shows icons only — no text. Tick to show/hide, use Up / Down to reorder."
-                android:textColor="#CBD5E1"
-                android:textSize="14sp" />
-
-            <LinearLayout
-                android:id="@+id/layout_toolbar_order"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="vertical" />
-        </LinearLayout>
-
-        <!-- 7. Clipboard history -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="7. Clipboard history"
+            android:text="6. Clipboard history"
             android:textColor="#FFFFFF"
             android:textSize="17sp"
             android:textStyle="bold" />

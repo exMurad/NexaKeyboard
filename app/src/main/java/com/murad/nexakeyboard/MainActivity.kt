@@ -15,7 +15,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -58,22 +57,6 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val REQUEST_MIC = 1001
     }
-
-    // Toolbar editor: every item, icon + name, in Settings.
-    // The keyboard itself shows icons only, in the saved visible order.
-    // v2.5.16 — no colourful emoji, only monochrome glyphs/white text.
-    private val toolbarLabels = mapOf(
-        "grammar" to "✎ Grammar Fix",
-        "tone" to "Tone",
-        "askai" to "✦ Ask AI (Gemini)",
-        "rewrite" to "↻ Rewrite",
-        "clipboard" to "Clipboard",
-        "phrases" to "Phrases",
-        "paste" to "Paste",
-        "undo" to "↩ Undo",
-        "redo" to "↪ Redo",
-        "settings" to "Settings"
-    )
 
     /**
      * v2.7.0 — Hazari-style segmented control: one row of options
@@ -306,8 +289,10 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.saveKeyFontSize(this, size)
         }
 
-        // ---------- 6. Toolbar order ----------
-        refreshToolbarOrder()
+        // ---------- 6. Toolbar order — v2.7.3-এ ডিলিট: টুলবার
+        // এখন কীবোর্ডের মেনুবার (ফিচার প্যানেল) থেকেই ড্র্যাগ করে
+        // রিঅ্যারেঞ্জ/হাইড করা যায় — সেটিংসে আলাদা সেকশন আর
+        // দরকার নেই। (toolbarOrder ডেটা অক্ষত — মেনুবারই ব্যবহার করে।)
 
         // v2.5.15 — "7. Quick Phrases" section removed entirely
         // (at Murad's request). The keyboard's phrases mode and the
@@ -331,7 +316,6 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshMicStatus()
         refreshApiKeyList()
-        refreshToolbarOrder()
     }
 
     override fun onRequestPermissionsResult(
@@ -523,84 +507,5 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
-    }
-
-    /**
-     * Toolbar editor: all 8 items, visible ones first in saved order,
-     * then hidden ones. Each row has a Show checkbox and Up / Down
-     * buttons (Up/Down only move visible items). Unchecking hides the
-     * item from the keyboard; checking it again brings it back at the
-     * end, and it can then be moved up.
-     */
-    private fun refreshToolbarOrder() {
-        val container = findViewById<LinearLayout>(R.id.layout_toolbar_order)
-        container.removeAllViews()
-        val visible = SettingsStore.toolbarOrder(this).toMutableList()
-        val displayOrder = visible + SettingsStore.TOOLBAR_ITEMS.filter { it !in visible }
-        for (item in displayOrder) {
-            val isVisible = item in visible
-            val index = visible.indexOf(item)
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 8, 0, 8)
-            }
-            val check = CheckBox(this).apply {
-                isChecked = isVisible
-                setOnCheckedChangeListener { _, checked ->
-                    val current = SettingsStore.toolbarOrder(this@MainActivity).toMutableList()
-                    if (checked && item !in current) {
-                        current.add(item)
-                    } else if (!checked) {
-                        current.remove(item)
-                    }
-                    SettingsStore.saveToolbarOrder(this@MainActivity, current)
-                    refreshToolbarOrder()
-                }
-            }
-            val label = TextView(this).apply {
-                text = toolbarLabels[item] ?: item
-                textSize = 16f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val btnUp = Button(this).apply {
-                text = "↑ Up"
-                isEnabled = isVisible && index > 0
-                setOnClickListener {
-                    if (isVisible && index > 0) {
-                        val mutable = SettingsStore.toolbarOrder(this@MainActivity).toMutableList()
-                        val pos = mutable.indexOf(item)
-                        if (pos > 0) {
-                            val tmp = mutable[pos - 1]
-                            mutable[pos - 1] = mutable[pos]
-                            mutable[pos] = tmp
-                            SettingsStore.saveToolbarOrder(this@MainActivity, mutable)
-                            refreshToolbarOrder()
-                        }
-                    }
-                }
-            }
-            val btnDown = Button(this).apply {
-                text = "↓ Down"
-                isEnabled = isVisible && index >= 0 && index < visible.size - 1
-                setOnClickListener {
-                    if (isVisible) {
-                        val mutable = SettingsStore.toolbarOrder(this@MainActivity).toMutableList()
-                        val pos = mutable.indexOf(item)
-                        if (pos >= 0 && pos < mutable.size - 1) {
-                            val tmp = mutable[pos + 1]
-                            mutable[pos + 1] = mutable[pos]
-                            mutable[pos] = tmp
-                            SettingsStore.saveToolbarOrder(this@MainActivity, mutable)
-                            refreshToolbarOrder()
-                        }
-                    }
-                }
-            }
-            row.addView(check)
-            row.addView(label)
-            row.addView(btnUp)
-            row.addView(btnDown)
-            container.addView(row)
-        }
     }
 }
