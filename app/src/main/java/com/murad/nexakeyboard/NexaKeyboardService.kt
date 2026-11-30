@@ -1202,6 +1202,16 @@ class NexaKeyboardService : InputMethodService() {
         // v2.5.19 — প্যাড টল: ৪ সারি x padH = ৫ সারি x keyHeightDp,
         // যাতে মোট উচ্চতা অক্ষরের কীবোর্ডের সমান হয়।
         val padH = (keyHeightDp * 5) / 4
+        // v2.6.2 — প্যাডের ফন্ট দুই সাইজে: এক অক্ষরের কি
+        // (নম্বর, +, %, /, ×, –, =, ., ,) একটু বড়
+        // (keyFontSizeSp + 2f); একাধিক অক্ষরের কি ("ABC",
+        // "?123") একটু ছোটো (keyFontSizeSp - 2f) — বড়
+        // সাইজে "?123" কি-তে আঁটে না (ক্লিপ হয়ে "?" দেখাত),
+        // ছোটো করলে পুরো দেখায়। উচ্চতা padH আগের মতোই
+        // (keyHeightDp × 5/4) — অক্ষরের কীবোর্ডের মোট
+        // উচ্চতার সমান থাকে, তাই কমানো হয়নি।
+        val padSingleSp = keyFontSizeSp + 2f
+        val padMultiSp = keyFontSizeSp - 2f
         val d = if (isBangla) {
             listOf("১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯", "০")
         } else {
@@ -1217,7 +1227,7 @@ class NexaKeyboardService : InputMethodService() {
             orientation = LinearLayout.VERTICAL
         }
         for (op in listOf("+", "%", "/")) {
-            leftCol.addView(makePadKey(op, keyFontSizeSp, rowHeightDp = padH, onClick = { onCharKey(KeyDef(op, op)) }))
+            leftCol.addView(makePadKey(op, padSingleSp, rowHeightDp = padH, onClick = { onCharKey(KeyDef(op, op)) }))
         }
         pad.addView(
             leftCol,
@@ -1233,7 +1243,7 @@ class NexaKeyboardService : InputMethodService() {
             for (c in 0 until 3) {
                 val ch = d[r * 3 + c]
                 row.addView(
-                    makeKeyView(ch, null, 1f, keyFontSizeSp, { onCharKey(KeyDef(ch, ch)) }, rowHeightDp = padH)
+                    makeKeyView(ch, null, 1f, padSingleSp, { onCharKey(KeyDef(ch, ch)) }, rowHeightDp = padH)
                 )
             }
             midCol.addView(
@@ -1251,13 +1261,13 @@ class NexaKeyboardService : InputMethodService() {
         val rightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        rightCol.addView(makePadKey("×", keyFontSizeSp, rowHeightDp = padH, onClick = { onCharKey(KeyDef("×", "×")) }))
+        rightCol.addView(makePadKey("×", padSingleSp, rowHeightDp = padH, onClick = { onCharKey(KeyDef("×", "×")) }))
         rightCol.addView(
-            makePadKey("–", keyFontSizeSp, rowHeightDp = padH,
+            makePadKey("–", padSingleSp, rowHeightDp = padH,
                 onClick = { onCharKey(KeyDef("-", "-")) })
         )
         rightCol.addView(
-            makePadKey("⌫", keyFontSizeSp, holdRepeat = { onSpecialKey(SpecialKey.DELETE) }, rowHeightDp = padH,
+            makePadKey("⌫", padSingleSp, holdRepeat = { onSpecialKey(SpecialKey.DELETE) }, rowHeightDp = padH,
                 onClick = { onSpecialKey(SpecialKey.DELETE) })
         )
         pad.addView(
@@ -1265,26 +1275,32 @@ class NexaKeyboardService : InputMethodService() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f)
         )
         root.addView(pad)
-        // v2.6.1 — নিচের সারি: একটাই পূর্ণ-চওড়া সারি (ABC , ?123 ০ = .
+        // v2.6.2 — নিচের সারি: একটাই পূর্ণ-চওড়া সারি (ABC , ?123 ০ = .
         // ENTER) — আগের "/" কি-টা বাদ, "!?" এখন "?123" (অ্যাকশন একই —
-        // SYMBOLS_PAGE টগল)। ওজন মোট 5.7f (প্যাডের মোট প্রস্থের সমান):
-        // "0"-র বামে 2.25f, ডানে 2.25f — কেন্দ্র ঠিক ৫০%-এ, মাঝের নম্বর
-        // কলামের (২–৫–৮) বরাবর নিচে; "0" চওড়া 1.2f = নম্বর কি-র সমান।
-        // থিম আমাদেরটাই: ধূসর Enter pill, padH উচ্চতা, keyFontSizeSp লেবেল।
+        // SYMBOLS_PAGE টগল)। ওজন মোট 5.7f (প্যাডের মোট প্রস্থের সমান)।
+        // "0"-র অ্যালাইনমেন্ট (v2.6.1-এর ভুল শুধরে): উপরের ব্লকে বাম
+        // কলাম 0.8f + মাঝের ৩×৩ 3.6f (এক কলাম 1.2f) + ডান কলাম
+        // 1.3f — মাঝের নম্বর কলামের (২–৫–৮) স্প্যান [2.0, 3.2],
+        // কেন্দ্র 2.6f (৪৫.৬%, ৫০% নয়)। তাই নিচের সারিতে "0"-র
+        // বামে (ABC + "," + "?123") = 0.8 + 1.2 = 2.0f, "0" =
+        // 1.2f, ডানে ("=" + "." + ENTER) = 1.2 + 1.3 = 2.5f —
+        // "0"-র স্প্যান [2.0, 3.2] মাঝের কলামের স্প্যানের হুবহু সমান।
+        // ফন্ট: লেবেল ১ অক্ষরের হলে padSingleSp, একাধিক অক্ষরের
+        // হলে padMultiSp। থিম আমাদেরটাই: ধূসর Enter pill, padH উচ্চতা।
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
         val bottomKeys: List<Triple<String, Float, () -> Unit>> = listOf(
-            Triple("ABC", 1.0f, { onSpecialKey(SpecialKey.ABC) }),
-            Triple(",", 0.5f, { onCharKey(KeyDef(",", ",")) }),
-            Triple("?123", 0.75f, { onSpecialKey(SpecialKey.SYMBOLS_PAGE) }),
+            Triple("ABC", 0.85f, { onSpecialKey(SpecialKey.ABC) }),
+            Triple(",", 0.3f, { onCharKey(KeyDef(",", ",")) }),
+            Triple("?123", 0.85f, { onSpecialKey(SpecialKey.SYMBOLS_PAGE) }),
             Triple(d[9], 1.2f, { onCharKey(KeyDef(d[9], d[9])) }),
-            Triple("=", 0.55f, { onCharKey(KeyDef("=", "=")) }),
-            Triple(".", 0.4f, { onCharKey(KeyDef(".", ".")) })
+            Triple("=", 0.7f, { onCharKey(KeyDef("=", "=")) }),
+            Triple(".", 0.5f, { onCharKey(KeyDef(".", ".")) })
         )
         for ((label, w, action) in bottomKeys) {
             bottom.addView(
-                makeKeyView(label, null, 1f, keyFontSizeSp, action),
+                makeKeyView(label, null, 1f, if (label.length > 1) padMultiSp else padSingleSp, action),
                 LinearLayout.LayoutParams(0, dp(padH), w).apply {
                     setMargins(dp(2), dp(3), dp(2), dp(3))
                 }
