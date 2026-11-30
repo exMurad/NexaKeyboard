@@ -1,10 +1,31 @@
-# NexaKeyboard — সংস্করণ v2.5.10
+# NexaKeyboard — সংস্করণ v2.5.11
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
 মুরাদের জন্য বানানো — নাম **NexaKeyboard**।
 
-NexaKeyboard v2.5.10 — Bangla + English Android keyboard in Kotlin,
+NexaKeyboard v2.5.11 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.5.11 — শুনে জমাও, থামলে Gemini-তে ঠিক করে বসাও (v2.5.10-এর সব ফিচার একই আছে)
+
+- **সমস্যা:** মুরাদ জানান (v2.5.10) — কথা বলার সাথে সাথে লেখা
+  উঠলে ভাষার কারেকশন, দাঁড়ি-কমা ঠিকমতো হয় না। তিনি চান কথা
+  বলার সময় লেখার ঘরেও কিছু না উঠুক, সাজেশন বারেও না — মাইক
+  সব শুনে জমাবে, বন্ধ করলে Gemini-তে ঠিক হয়ে তারপর মেসেজ ঘরে
+  বসবে।
+- **ফিক্স:** লাইভ composing তুলে দেওয়া হয়েছে। `onPartialResults`-এ
+  আর `setComposingText` ডাকা হয় না, সাজেশন বারেও partial লেখা
+  দেখায় না — শুধু "🎤 শুনছি…" স্ট্যাটাস থাকে (শেষ partial-টা
+  `voicePendingPartial`-এ রাখা হয়)। প্রতিটি `onResults`-এর লেখা
+  `voiceSegments` লিস্টে জমা হয়, ফিল্ডে কিছু বসে না। মাইক বন্ধ
+  করলে (`stopVoiceTyping()` — ম্যানুয়াল, কীবোর্ড বন্ধ, বা error-এ
+  থেমে গেলে) জমানো সব সেগমেন্ট + শেষ partial একসাথে Gemini
+  `refineVoiceTextDetailed` দিয়ে ঠিক হয়ে (ভাষা, দাঁড়ি-কমা, প্রশ্নে
+  "?"; প্রম্পটে একাধিক বাক্যের কথা বলা আছে) তারপর মেসেজ ঘরে বসে।
+  কী না থাকলে প্রতি সেগমেন্টে লোকাল যতিচিহ্ন বসিয়ে বসানো হয়।
+  জমানো লেখা খালি থাকলে (ভুলে মাইক চাপলে) কিছু বসে না। v2.5.10-এর
+  লাইভ composing-এর যন্ত্রপাতি (`voiceComposing`, `lastVoiceSpan`,
+  `replaceVoiceSpan`, `finishVoiceComposing`) সরিয়ে দেওয়া হয়েছে।
 
 ## v2.5.10 — লাইভ composing: বলা কথা সরাসরি মেসেজ ঘরে (v2.5.9-এর সব ফিচার একই আছে)
 

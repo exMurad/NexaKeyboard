@@ -45,6 +45,9 @@ object GeminiClient {
 
     fun refineVoiceText(raw: String, apiKey: String, callback: (String?) -> Unit) {
         val prompt = "You are cleaning up a voice-typing transcript. " +
+            "The transcript may contain several sentences spoken one after " +
+            "another — punctuate every sentence correctly, keeping them in " +
+            "the same order. " +
             "Add correct punctuation: end each sentence with a full stop " +
             "('।' for Bengali text, '.' for English text), and add commas, " +
             "question marks and exclamation marks wherever they fit. " +
@@ -69,6 +72,9 @@ object GeminiClient {
         callback: (GeminiResult) -> Unit
     ) {
         val prompt = "You are cleaning up a voice-typing transcript. " +
+            "The transcript may contain several sentences spoken one after " +
+            "another — punctuate every sentence correctly, keeping them in " +
+            "the same order. " +
             "Add correct punctuation: end each sentence with a full stop " +
             "('।' for Bengali text, '.' for English text), and add commas, " +
             "question marks and exclamation marks wherever they fit. " +

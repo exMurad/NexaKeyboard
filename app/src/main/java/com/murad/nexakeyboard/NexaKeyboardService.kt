@@ -102,8 +102,9 @@ class NexaKeyboardService : InputMethodService() {
     private var clipboardChipView: TextView? = null
     private var clipboardFullText: String? = null
     /** While voice typing is active, the middle suggestion shows the
-     *  live status ("🎤 শুনছি…", the partial transcript, or
-     *  "AI ঠিক করছে…") instead of word suggestions. */
+     *  live status ("🎤 শুনছি…" or "AI ঠিক করছে…") instead of word
+     *  suggestions. v2.5.11 — বলা কথা আর কোথাও দেখানো হয় না;
+     *  মাইক শুধু শোনে, থামলে ঠিক করা লেখা একবারে বসে। */
     private var voiceStatus: String? = null
     private val undoStack = ArrayDeque<String>()
     private val redoStack = ArrayDeque<String>()
@@ -117,12 +118,14 @@ class NexaKeyboardService : InputMethodService() {
     // পরপর ৫ বার এলে তবেই থামা। সফল ফলাফল/partial এলে রিসেট।
     private var voiceRestartAttempts = 0
     private var voiceUnknownErrorStreak = 0
-    // v2.5.10 — লাইভ composing: partial লেখা সরাসরি ইনপুট ফিল্ডে
-    // composing text হিসেবে বসে (Gboard-এর মতো); চূড়ান্ত ফলাফলে
-    // সেটা পাকা করে যতিচিহ্নসহ লেখা বসানো হয়। lastVoiceSpan হলো
-    // শেষ সেগমেন্টের বসানো লেখা, refine এলে সেটাই বদলানো হয়।
-    private var voiceComposing: String? = null
-    private var lastVoiceSpan: String? = null
+    // v2.5.11 — শুনে জমাও, থামলে ঠিক করে বসাও: কথা বলার সময়
+    // ফিল্ডে/সাজেশন বারে কিছু ওঠে না; প্রতিটি সেগমেন্ট
+    // voiceSegments-এ জমা হয়, আর চলমান সেগমেন্টের শেষ partial
+    // voicePendingPartial-এ থাকে। মাইক বন্ধ করলে পুরো জমানো
+    // লেখা একসাথে Gemini-তে ঠিক হয়ে (ভাষা, দাঁড়ি-কমা, "?")
+    // তারপর মেসেজ ঘরে বসে।
+    private val voiceSegments = mutableListOf<String>()
+    private var voicePendingPartial: String? = null
     private var micButtonView: Button? = null
     private val voiceRestartHandler = Handler(Looper.getMainLooper())
     private var voiceRestartRunnable: Runnable? = null
@@ -1043,34 +1046,14 @@ class NexaKeyboardService : InputMethodService() {
         voiceErrorStreak = 0
         voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
         voiceRestartRunnable = null
-        // v2.5.10 — থামার আগে composing লেখাটা পাকা করো, যাতে
-        // মাঝপথে থামালেও বলা কথা মেসেজ ঘরে থেকে যায়।
-        finishVoiceComposing()
         speechRecognizer?.destroy()
         speechRecognizer = null
         setVoiceBeepsMuted(false)
-        setVoiceStatus(null)
         updateMicIcon()
-    }
-
-    /** composing লেখা থাকলে সেটা ফিল্ডে পাকা করো (সাধারণ লেখা
-     *  হয়ে যায়), আর voiceComposing মোছো। */
-    private fun finishVoiceComposing() {
-        if (voiceComposing == null) return
-        voiceComposing = null
-        try {
-            currentInputConnection?.finishComposingText()
-        } catch (e: Exception) {
-            // পাকা করা না গেলেও থামা আটকাবে না।
-        }
-    }
-
-    /** কার্সরের ঠিক আগের লেখা কি [text] দিয়ে শেষ হচ্ছে? */
-    private fun textBeforeEndsWith(text: String): Boolean {
-        if (text.isEmpty()) return false
-        val before = currentInputConnection
-            ?.getTextBeforeCursor(text.length, 0)?.toString() ?: return false
-        return before == text
+        // v2.5.11 — থামার সময় জমানো লেখা ঠিক করে বসাও (থাকলে)।
+        // commitVoiceBuffer নিজেই স্ট্যাটাস দেখায় ("AI ঠিক করছে…")
+        // বা মোছে, তাই এখানে setVoiceStatus(null) ডাকা হয় না।
+        commitVoiceBuffer()
     }
 
     /** টুলবারের মাইক আইকন: শুনতে থাকলে 🔴, না শুনলে 🎤। */
@@ -1218,15 +1201,11 @@ class NexaKeyboardService : InputMethodService() {
                     voiceErrorStreak = 0
                     voiceRestartAttempts = 0
                     voiceUnknownErrorStreak = 0
-                    // v2.5.10 — লাইভ composing (Gboard-এর মতো):
-                    // partial লেখা সরাসরি ইনপুট ফিল্ডে composing
-                    // text হিসেবে বসে, যাতে কথা বলার সাথে সাথে
-                    // মেসেজ ঘরে লেখা উঠতে থাকে। সাজেশন বারে শুধু
-                    // "শুনছি…" স্ট্যাটাস দেখায়, partial লেখা নয়।
-                    if (partial != voiceComposing) {
-                        voiceComposing = partial
-                        currentInputConnection?.setComposingText(partial, 1)
-                    }
+                    // v2.5.11 — partial শুধু জমিয়ে রাখো: থামার সময়
+                    // এটাই শেষ সেগমেন্ট হিসেবে জমা হবে। ফিল্ডে বা
+                    // সাজেশন বারে কিছু বসবে না — শুধু "শুনছি…"
+                    // স্ট্যাটাস দেখায়।
+                    voicePendingPartial = partial
                     setVoiceStatus("🎤 শুনছি…")
                 }
             }
@@ -1297,8 +1276,8 @@ class NexaKeyboardService : InputMethodService() {
                     ?.trim()
                 if (raw.isNullOrEmpty()) {
                     // খালি সেগমেন্ট — টোস্ট নয়, শুনতে থাকলে আবার শোনা।
-                    // composing লেখা (partial) থাকলে সেটা যেমন আছে
-                    // তেমনই থাকে; পরের partial এসে সেটা বদলে দেবে।
+                    // শেষ partial (থাকলে) জমাই থাকে — থামার সময়
+                    // সেটা শেষ সেগমেন্ট হিসেবে কাজে লাগবে।
                     if (isVoiceListening) scheduleVoiceRestart()
                     return
                 }
@@ -1306,7 +1285,12 @@ class NexaKeyboardService : InputMethodService() {
                 voiceErrorStreak = 0
                 voiceRestartAttempts = 0
                 voiceUnknownErrorStreak = 0
-                commitVoiceText(raw)
+                // v2.5.11 — সেগমেন্ট ফিল্ডে না বসিয়ে জমাও; থামলে
+                // পুরো জমানো লেখা একসাথে ঠিক হয়ে বসবে। এই
+                // সেগমেন্টের partial (থাকলে) আর দরকার নেই — চূড়ান্ত
+                // ফলাফলই জমা হচ্ছে।
+                voiceSegments.add(raw)
+                voicePendingPartial = null
                 // v2.5.8 — পরের সেগমেন্ট সাথে সাথে নয়, ৪০০ms দেরিতে:
                 // destroy আর create-এর মাঝে একটু ফাঁক থাকলে কিছু
                 // ফোনে ERROR_RECOGNIZER_BUSY কমে।
@@ -1314,89 +1298,69 @@ class NexaKeyboardService : InputMethodService() {
             }
         }
 
-    /** ভয়েস সেগমেন্টের লেখা বসানো (v2.5.10 — লাইভ composing):
-     *  ১. composing লেখাটা পাকা করে মুছে ফেলে যতিচিহ্নসহ চূড়ান্ত
-     *     লেখা + স্পেস বসানো হয় (lastVoiceSpan-এ রাখা হয়)।
-     *  ২. Gemini কী থাকলে refine চলে; Ok হলে lastVoiceSpan-টুকু
-     *     বদলে refined লেখা বসে, Fail হলে যতিচিহ্নসহ আসল লেখাটাই
-     *     থেকে যায়। কী না থাকলে ১ নম্বর ধাপেই কাজ শেষ। */
-    private fun commitVoiceText(raw: String) {
-        val isBangla = mode == Mode.BANGLA || lastLangMode == Mode.BANGLA
-        // composing লেখাটা পাকা করে মুছে ফেলো — মুছার আগে দেখো
-        // কার্সরের আগের লেখা সত্যিই ওই composing লেখা দিয়ে শেষ
-        // হচ্ছে কিনা; না হলে মুছবে না।
-        val composing = voiceComposing
-        voiceComposing = null
-        val ic = currentInputConnection
-        if (composing != null && ic != null) {
-            ic.finishComposingText()
-            if (textBeforeEndsWith(composing)) {
-                ic.deleteSurroundingText(composing.length, 0)
-            }
+    /** v2.5.11 — থামার সময় জমানো লেখা একসাথে ঠিক করে বসানো:
+     *  মাইক বন্ধ করলে (ম্যানুয়াল, কীবোর্ড বন্ধ, বা error-এ থেমে
+     *  গেলে) জমানো সব সেগমেন্ট + চলমান সেগমেন্টের শেষ partial
+     *  একসাথে refine করে মেসেজ ঘরে বসানো হয়। কথা বলার সময়
+     *  ফিল্ডে কিছু বসে না — শুধু মাইক শোনে। জমানো লেখা খালি
+     *  থাকলে (ভুলে মাইক চাপলে) কিছু বসে না, চুপচাপ থামে। */
+    private fun commitVoiceBuffer() {
+        val pending = voicePendingPartial
+        voicePendingPartial = null
+        if (!pending.isNullOrBlank()) voiceSegments.add(pending)
+        if (voiceSegments.isEmpty()) {
+            setVoiceStatus(null)
+            return
         }
-        pushUndoSnapshot()
-        val finalText = "${applyLocalPunctuation(raw, isBangla)} "
-        ic?.commitText(finalText, 1)
-        lastVoiceSpan = finalText
-        updateSuggestions()
+        val isBangla = mode == Mode.BANGLA || lastLangMode == Mode.BANGLA
+        // লিস্টের কপি রাখো — refine async, এর মধ্যে নতুন সেশনের
+        // সেগমেন্ট জমতে পারে; সেগুলোর সাথে গুলিয়ে যাবে না।
+        val segments = voiceSegments.toList()
+        voiceSegments.clear()
+        val joined = segments.joinToString(" ").trim()
+        val ic = currentInputConnection
+        if (ic == null) {
+            // কীবোর্ড বন্ধ হয়ে গেছে — লেখা বসানোর জায়গা নেই।
+            setVoiceStatus(null)
+            return
+        }
         val key = SettingsStore.geminiKey(this)
-        if (key.isBlank()) return
+        if (key.isBlank()) {
+            // কী নেই — প্রতি সেগমেন্টে লোকাল যতিচিহ্ন বসিয়ে বসাও।
+            pushUndoSnapshot()
+            ic.commitText("${punctuateVoiceBuffer(segments, isBangla)} ", 1)
+            setVoiceStatus(null)
+            updateSuggestions()
+            return
+        }
         // Show that Gemini is working on the transcript, so the
         // user knows it is not stuck.
         setVoiceStatus("AI ঠিক করছে…")
-        val spanAtRefineStart = finalText
-        GeminiClient.refineVoiceTextDetailed(raw, key) { result ->
-            // রিফাইন শেষ হতে হতে পরের সেগমেন্ট শুরু হয়ে গিয়ে থাকলে
+        GeminiClient.refineVoiceTextDetailed(joined, key) { result ->
+            // রিফাইন শেষ হতে হতে নতুন সেশন শুরু হয়ে গিয়ে থাকলে
             // স্ট্যাটাস মোছা যাবে না — সেটা নতুন সেগমেন্টের "শুনছি…"।
             if (!isVoiceListening) setVoiceStatus(null)
+            val target = currentInputConnection ?: return@refineVoiceTextDetailed
             when (result) {
                 is GeminiClient.GeminiResult.Ok -> {
-                    replaceVoiceSpan(spanAtRefineStart, "${result.text} ")
+                    pushUndoSnapshot()
+                    target.commitText("${result.text} ", 1)
                 }
                 is GeminiClient.GeminiResult.Fail -> {
-                    // যতিচিহ্নসহ আসল লেখাটা আগেই বসানো আছে — শুধু
-                    // টোস্ট দেখাও, আর কিছু বসাবে না।
-                    if (lastVoiceSpan == spanAtRefineStart) {
-                        toast("AI রিফাইন ব্যর্থ হয়েছে — আসল লেখাটাই বসানো হলো (${result.reason})")
-                    }
+                    pushUndoSnapshot()
+                    target.commitText("${punctuateVoiceBuffer(segments, isBangla)} ", 1)
+                    toast("AI রিফাইন ব্যর্থ হয়েছে — আসল লেখাটাই বসানো হলো (${result.reason})")
                 }
             }
             updateSuggestions()
         }
     }
 
-    /** refine-এর ফলাফল দিয়ে শেষ সেগমেন্টের বসানো লেখা ([oldSpan])
-     *  বদলানো: কার্সরের আগের লেখা oldSpan দিয়ে শেষ হলে সেটুকু
-     *  মুছে নতুন লেখা বসাও। পরের সেগমেন্টের composing লেখা চালু
-     *  থাকলে (oldSpan + composing) মুছে নতুন লেখা বসিয়ে composing
-     *  আবার লাগিয়ে দাও। ব্যবহারকারী মাঝে কিছু লিখে/মুছে ফেললে
-     *  (কোনোটাই না মিললে) কিছু না মুছে শুধু নতুন লেখাটা বসাও।
-     *  আরেকটা সেগমেন্ট ইতিমধ্যে বসে গিয়ে থাকলে (oldSpan আর
-     *  বর্তমান span নয়) কিছু করবে না — পুরনো refine-এর ফলাফল
-     *  নতুন লেখা নষ্ট করবে না। */
-    private fun replaceVoiceSpan(oldSpan: String, newText: String) {
-        if (lastVoiceSpan != oldSpan) return
-        val ic = currentInputConnection ?: return
-        val composing = voiceComposing
-        val beforeLen = oldSpan.length + (composing?.length ?: 0)
-        val before = ic.getTextBeforeCursor(beforeLen, 0)?.toString() ?: ""
-        when {
-            composing != null && before.endsWith(oldSpan + composing) -> {
-                ic.deleteSurroundingText(beforeLen, 0)
-                ic.commitText(newText, 1)
-                lastVoiceSpan = newText
-                ic.setComposingText(composing, 1)
-            }
-            before.endsWith(oldSpan) -> {
-                ic.deleteSurroundingText(oldSpan.length, 0)
-                ic.commitText(newText, 1)
-                lastVoiceSpan = newText
-            }
-            else -> {
-                ic.commitText(newText, 1)
-                lastVoiceSpan = newText
-            }
-        }
+    /** লোকাল ফলব্যাক (Gemini কী না থাকলে, বা refine ব্যর্থ হলে):
+     *  প্রতিটি জমানো সেগমেন্টে আলাদা করে যতিচিহ্ন বসিয়ে জোড়া
+     *  দাও — বাংলায় "।" (প্রশ্ন হলে "?"), ইংরেজিতে "."/"?"। */
+    private fun punctuateVoiceBuffer(segments: List<String>, isBangla: Boolean): String {
+        return segments.map { applyLocalPunctuation(it, isBangla) }.joinToString(" ")
     }
 
     /**
