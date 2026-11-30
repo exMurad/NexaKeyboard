@@ -144,6 +144,11 @@ class NexaKeyboardService : InputMethodService() {
     // v2.5.7 — একটানা ভয়েস টাইপিং: মাইক টগল, সেগমেন্ট শেষে আবার শোনা।
     private var isVoiceListening = false
     private var voiceIntent: Intent? = null
+    // v2.5.19 — চেনা ভাষা (onLanguageDetection থেকে): লেআউটের
+    // ভাষা থেকে আলাদা হলে শোনার ভাষা বদলে নেওয়া হয় —
+    // recognizer-এর switch extra-র উপর ভরসা না করে, callback দিয়েই।
+    private var voiceDetectedLanguage: String? = null
+    private var voiceListeningLanguage: String = "en-US"
     private var voiceErrorStreak = 0
     // v2.5.9 — restart-এ হার মানবে না: সেগমেন্ট শুরু ব্যর্থ হলে
     // সর্বোচ্চ ৫ বার চেষ্টা (দেরি বাড়িয়ে), অজানা error কোড
@@ -350,7 +355,9 @@ class NexaKeyboardService : InputMethodService() {
         // v2.5.14 — ক্রম বদল: সাজেশন বার (স্ট্রিপ) উপরে, টুলবার তার
         // নিচে। তাই টুলবার আগে বানানো হলেও root-এ যোগ করা হয়
         // স্ট্রিপের পরে।
-        if (mode == Mode.BANGLA || mode == Mode.ENGLISH) {
+        // v2.5.19 — SYMBOLS মোডেও (নম্বর প্যাড + চিহ্নের দ্বিতীয়
+        // পেজ) একই টুলবার/স্ট্রিপ থাকে — আগে শুধু অক্ষরের মোডে হতো।
+        if (mode == Mode.BANGLA || mode == Mode.ENGLISH || mode == Mode.SYMBOLS) {
             val toolbar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(bgColor())
@@ -538,7 +545,8 @@ class NexaKeyboardService : InputMethodService() {
         // v2.5.17 — iconSizeDp: Shift/Enter-এর তীর বড় (২৮dp)।
         iconRes: Int? = null,
         rowHeightDp: Int = keyHeightDp,
-        iconSizeDp: Int = 24
+        iconSizeDp: Int = 24,
+        sideMarginDp: Int = 2
     ): View {
         // v2.5.17 — Gboard-এর মতো overlap লেআউট: ছোট বিকল্প চিহ্ন
         // (৯sp, আগের সাইজই) কি-র উপরের ডান কোণে, আর মূল অক্ষর
@@ -548,7 +556,7 @@ class NexaKeyboardService : InputMethodService() {
         val key = FrameLayout(this).apply {
             if (bg != null) background = bg else setBackgroundColor(Color.TRANSPARENT)
             layoutParams = LinearLayout.LayoutParams(0, dp(rowHeightDp), weight).apply {
-                setMargins(dp(2), dp(3), dp(2), dp(3))
+                setMargins(dp(sideMarginDp), dp(3), dp(sideMarginDp), dp(3))
             }
             isClickable = true
             isFocusable = false
@@ -569,6 +577,9 @@ class NexaKeyboardService : InputMethodService() {
                 textSize = textSizeSp
                 setTextColor(textColorOverride ?: textColor())
                 gravity = Gravity.CENTER
+                // v2.5.19 — লেবেল কখনো দুই লাইনে ভাঙবে না (নম্বর
+                // প্যাডের "ABC" এভাবে ভেঙে গিয়েছিল)।
+                maxLines = 1
                 setPadding(0, 0, 0, 0)
             }
         }
@@ -640,7 +651,7 @@ class NexaKeyboardService : InputMethodService() {
 
     // v2.5.16 — heightScale: বাংলায় অক্ষরের সারি বেশি বলে
     // কি ছোট করে মোট উচ্চতা ইংরেজির সমান করা হয় (1f = নরমাল)।
-    private fun addRow(root: LinearLayout, keys: List<UiKey>, textSizeSp: Float = 22f, heightScale: Float = 1f) {
+    private fun addRow(root: LinearLayout, keys: List<UiKey>, textSizeSp: Float = 22f, heightScale: Float = 1f, tight: Boolean = false) {
         // v2.5 — letter rows use the default size (26f), which now
         // follows the Settings font-size choice (Small 24 / Medium 26
         // / Large 28). Number/symbol rows pass their own size.
@@ -690,7 +701,8 @@ class NexaKeyboardService : InputMethodService() {
                         makeKeyView(
                             label, alt, k.weight, rowTextSize, { onCharKey(def) }, longPress,
                             bg = letterBg, textColorOverride = keyTextColor(),
-                            rowHeightDp = rowKeyHeight
+                            rowHeightDp = rowKeyHeight,
+                            sideMarginDp = if (tight) 1 else 2
                         )
                     )
                 }
@@ -756,7 +768,8 @@ class NexaKeyboardService : InputMethodService() {
                             k.label, null, k.weight, size,
                             { onSpecialKey(k.type) }, longPress,
                             pillBg, textOverride, holdRepeat,
-                            iconRes, rowKeyHeight, iconSizeDp
+                            iconRes, rowKeyHeight, iconSizeDp,
+                            sideMarginDp = if (tight && k.type != SpecialKey.SPACE) 1 else 2
                         )
                     )
                 }
@@ -1116,16 +1129,19 @@ class NexaKeyboardService : InputMethodService() {
      * here any more — in v2.3 it sits at the top-right of the toolbar.
      */
     private fun addBottomRow(root: LinearLayout, isBangla: Boolean) {
+        // v2.5.19 — স্পেস বার বড়: ?১২৩/গ্লোব/ইমোজি চাপানো,
+        // ডট/Enter-ও কাছাকাছি — স্পেস ৩f থেকে ৪f।
         addRow(
             root,
             listOf(
-                UiKey.Special(SpecialKey.SYMBOLS, if (isBangla) "?১২৩" else "?123", 1.5f),
-                UiKey.Special(SpecialKey.LANG, "", 1.2f),
-                UiKey.Special(SpecialKey.EMOJI, "", 1.1f),
-                UiKey.Special(SpecialKey.SPACE, spaceLabel(), 3f),
-                UiKey.Special(SpecialKey.DOT, if (isBangla) "।" else ".", 1f),
-                UiKey.Special(SpecialKey.ENTER, "⏎", 1.5f)
-            )
+                UiKey.Special(SpecialKey.SYMBOLS, if (isBangla) "?১২৩" else "?123", 1.2f),
+                UiKey.Special(SpecialKey.LANG, "", 1.0f),
+                UiKey.Special(SpecialKey.EMOJI, "", 1.0f),
+                UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
+                UiKey.Special(SpecialKey.DOT, if (isBangla) "।" else ".", 0.9f),
+                UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
+            ),
+            tight = true
         )
     }
 
@@ -1144,16 +1160,20 @@ class NexaKeyboardService : InputMethodService() {
             addRow(
                 root,
                 listOf(
-                    UiKey.Special(SpecialKey.ABC, "ABC", 1.5f),
-                    UiKey.Special(SpecialKey.SYMBOLS_PAGE, if (isBangla) "১২৩" else "123", 1.2f),
-                    UiKey.Special(SpecialKey.LANG, if (isBangla) "EN" else "বাং", 1.2f),
-                    UiKey.Special(SpecialKey.SPACE, spaceLabel(), 3f),
-                    UiKey.Special(SpecialKey.ENTER, "⏎", 1.5f)
-                )
+                    UiKey.Special(SpecialKey.ABC, "ABC", 1.2f),
+                    UiKey.Special(SpecialKey.SYMBOLS_PAGE, if (isBangla) "১২৩" else "123", 1.0f),
+                    UiKey.Special(SpecialKey.LANG, if (isBangla) "EN" else "বাং", 1.0f),
+                    UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
+                    UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
+                ),
+                tight = true
             )
             return
         }
         // নম্বর প্যাড।
+        // v2.5.19 — প্যাড টল: ৪ সারি x padH = ৫ সারি x keyHeightDp,
+        // যাতে মোট উচ্চতা অক্ষরের কীবোর্ডের সমান হয়।
+        val padH = (keyHeightDp * 5) / 4
         val d = if (isBangla) {
             listOf("১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯", "০")
         } else {
@@ -1168,7 +1188,7 @@ class NexaKeyboardService : InputMethodService() {
             orientation = LinearLayout.VERTICAL
         }
         for (op in listOf("+", "-", "*")) {
-            leftCol.addView(makePadKey(op, 20f, onClick = { onCharKey(KeyDef(op, op)) }))
+            leftCol.addView(makePadKey(op, 24f, rowHeightDp = padH, onClick = { onCharKey(KeyDef(op, op)) }))
         }
         pad.addView(
             leftCol,
@@ -1184,7 +1204,7 @@ class NexaKeyboardService : InputMethodService() {
             for (c in 0 until 3) {
                 val ch = d[r * 3 + c]
                 row.addView(
-                    makeKeyView(ch, null, 1f, keyFontSizeSp, { onCharKey(KeyDef(ch, ch)) })
+                    makeKeyView(ch, null, 1f, keyFontSizeSp, { onCharKey(KeyDef(ch, ch)) }, rowHeightDp = padH)
                 )
             }
             midCol.addView(
@@ -1202,13 +1222,13 @@ class NexaKeyboardService : InputMethodService() {
         val rightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        rightCol.addView(makePadKey("%", 20f, onClick = { onCharKey(KeyDef("%", "%")) }))
+        rightCol.addView(makePadKey("%", 24f, rowHeightDp = padH, onClick = { onCharKey(KeyDef("%", "%")) }))
         rightCol.addView(
-            makePadKey("", 20f, iconRes = R.drawable.ic_enter, iconSizeDp = 28,
+            makePadKey("", 24f, iconRes = R.drawable.ic_enter, iconSizeDp = 28, rowHeightDp = padH,
                 onClick = { onSpecialKey(SpecialKey.ENTER) })
         )
         rightCol.addView(
-            makePadKey("⌫", 20f, holdRepeat = { onSpecialKey(SpecialKey.DELETE) },
+            makePadKey("⌫", 24f, holdRepeat = { onSpecialKey(SpecialKey.DELETE) }, rowHeightDp = padH,
                 onClick = { onSpecialKey(SpecialKey.DELETE) })
         )
         pad.addView(
@@ -1223,8 +1243,8 @@ class NexaKeyboardService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
         }
         bottom.addView(
-            makeKeyView("/", null, 1f, 20f, { onCharKey(KeyDef("/", "/")) }),
-            LinearLayout.LayoutParams(0, dp(keyHeightDp), 0.8f).apply {
+            makeKeyView("/", null, 1f, 24f, { onCharKey(KeyDef("/", "/")) }),
+            LinearLayout.LayoutParams(0, dp(padH), 0.8f).apply {
                 setMargins(dp(2), dp(3), dp(2), dp(3))
             }
         )
@@ -1232,17 +1252,17 @@ class NexaKeyboardService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
         }
         val midBottomKeys: List<Triple<String, Float, () -> Unit>> = listOf(
-            Triple("ABC", 1.0f, { onSpecialKey(SpecialKey.ABC) }),
+            Triple("ABC", 1.4f, { onSpecialKey(SpecialKey.ABC) }),
             Triple(",", 0.6f, { onCharKey(KeyDef(",", ",")) }),
             Triple("!?#", 0.9f, { onSpecialKey(SpecialKey.SYMBOLS_PAGE) }),
             Triple(d[9], 1.0f, { onCharKey(KeyDef(d[9], d[9])) }),
-            Triple("=", 1.2f, { onCharKey(KeyDef("=", "=")) }),
-            Triple(".", 1.3f, { onCharKey(KeyDef(".", ".")) })
+            Triple("=", 1.1f, { onCharKey(KeyDef("=", "=")) }),
+            Triple(".", 1.2f, { onCharKey(KeyDef(".", ".")) })
         )
         for ((label, w, action) in midBottomKeys) {
             midBottom.addView(
-                makeKeyView(label, null, 1f, 20f, action),
-                LinearLayout.LayoutParams(0, dp(keyHeightDp), w).apply {
+                makeKeyView(label, null, 1f, 24f, action),
+                LinearLayout.LayoutParams(0, dp(padH), w).apply {
                     setMargins(dp(2), dp(3), dp(2), dp(3))
                 }
             )
@@ -1257,9 +1277,9 @@ class NexaKeyboardService : InputMethodService() {
             setColor(enterBg())
         }
         bottom.addView(
-            makeKeyView("⏎", null, 1f, 20f, { onSpecialKey(SpecialKey.ENTER) },
-                null, enterPill, enterTextColor(), null, R.drawable.ic_enter, keyHeightDp, 28),
-            LinearLayout.LayoutParams(0, dp(keyHeightDp), 1.3f).apply {
+            makeKeyView("⏎", null, 1f, 24f, { onSpecialKey(SpecialKey.ENTER) },
+                null, enterPill, enterTextColor(), null, R.drawable.ic_enter, padH, 28),
+            LinearLayout.LayoutParams(0, dp(padH), 1.3f).apply {
                 setMargins(dp(2), dp(3), dp(2), dp(3))
             }
         )
@@ -1277,14 +1297,15 @@ class NexaKeyboardService : InputMethodService() {
         holdRepeat: (() -> Unit)? = null,
         iconRes: Int? = null,
         iconSizeDp: Int = 24,
+        rowHeightDp: Int = keyHeightDp,
         onClick: () -> Unit
     ): View {
         val v = makeKeyView(
             label, null, 1f, textSizeSp, onClick, onLongClick,
-            bg, textColorOverride, holdRepeat, iconRes, keyHeightDp, iconSizeDp
+            bg, textColorOverride, holdRepeat, iconRes, rowHeightDp, iconSizeDp
         )
         v.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(keyHeightDp)
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(rowHeightDp)
         ).apply {
             setMargins(dp(2), dp(3), dp(2), dp(3))
         }
@@ -1737,6 +1758,7 @@ class NexaKeyboardService : InputMethodService() {
      *  destroy, মিউট খোলা, স্ট্যাটাস ও মাইক আইকন স্বাভাবিক। */
     private fun stopVoiceTyping() {
         isVoiceListening = false
+        voiceDetectedLanguage = null
         voiceRestartAttempts = 0
         voiceUnknownErrorStreak = 0
         voiceErrorStreak = 0
@@ -1760,6 +1782,44 @@ class NexaKeyboardService : InputMethodService() {
             if (isVoiceListening) Color.parseColor("#FF3B30") else textColor()
         )
     }
+
+    /**
+     * v2.5.19 — শোনার intent বানানো (ভাষা প্যারামিটার দিয়ে):
+     * EXTRA_LANGUAGE = শুরুর ভাষা (লেআউটের ভাষা, বা
+     * onLanguageDetection-এ চেনা ভাষা); detection/switch extras
+     * আগের মতোই থাকে — যে ফোনের recognizer মানে, সেখানে কাজ
+     * করবে; না মানলে callback-ই ভাষা বদলায় (onVoiceLanguageDetected)।
+     */
+    private fun buildVoiceIntent(locale: Locale): Intent =
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                arrayListOf("bn-BD", "en-US")
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
+                RecognizerIntent.LANGUAGE_SWITCH_BALANCED
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                arrayListOf("bn-BD", "en-US")
+            )
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            // v2.4 — partial results were handled in onPartialResults
+            // but never actually requested, so the live "শুনছি…"
+            // feedback often never appeared.
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            // v2.5.12 — silence-সহনশীলতা কমানো (10000/5000ms
+            // থেকে 4000/2000ms): স্বাভাবিক বিরতিতেই (২-৪ সেকেন্ড)
+            // সেগমেন্ট শেষ হয়ে onResults দিয়ে জমা হবে — লম্বা
+            // কথায় নিয়মিত জমা হয়, একটানা শোনা restart লুপে
+            // চলতেই থাকে। এগুলো recognizer-কে দেওয়া hint; না
+            // মানলে ক্ষতি নেই।
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000)
+        }
 
     private fun startVoiceTyping() {
         // v2.4 — BUG FIX: RECORD_AUDIO was declared in the manifest
@@ -1788,9 +1848,11 @@ class NexaKeyboardService : InputMethodService() {
         //   EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES = ["bn-BD", "en-US"]
         //   EXTRA_ENABLE_LANGUAGE_SWITCH = LANGUAGE_SWITCH_BALANCED +
         //   EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES = ["bn-BD", "en-US"]
-        // switch-ই আসল কাজটা করে — বলা ভাষায় লেখা ওঠে, এক
-        // ভাষায় আটকে থাকে না; detection শুধু চেনা ভাষাটা
-        // onLanguageDetection-এ জানায়। সাবধান: EXTRA_SUPPORTED_LANGUAGES
+        // v2.5.19 — সংশোধন: মুরাদের ফোনে switch extra কাজ করেনি
+        // (recognizer মানেনি), তাই শুধু এগুলোর উপর ভরসা নয় —
+        // onLanguageDetection callback-ই (VoiceListener.java)
+        // চেনা ভাষায় শোনা বদলে দেয়; এগুলো শুধু অতিরিক্ত হিসেবে
+        // থাকে। সাবধান: EXTRA_SUPPORTED_LANGUAGES
         // এ কাজের extra নয় — ওটা ACTION_GET_LANGUAGE_DETAILS-এর
         // উত্তরে আসে, শোনার অনুরোধে দিলে recognizer উপেক্ষা করে
         // (Android ডক দেখে যাচাই করা)। EXTRA_LANGUAGE আগের
@@ -1801,36 +1863,9 @@ class NexaKeyboardService : InputMethodService() {
         } else {
             Locale.US
         }
-        voiceIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
-                arrayListOf("bn-BD", "en-US")
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
-                RecognizerIntent.LANGUAGE_SWITCH_BALANCED
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
-                arrayListOf("bn-BD", "en-US")
-            )
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            // v2.4 — partial results were handled in onPartialResults
-            // but never actually requested, so the live "শুনছি…"
-            // feedback often never appeared.
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            // v2.5.12 — silence-সহনশীলতা কমানো (10000/5000ms
-            // থেকে 4000/2000ms): স্বাভাবিক বিরতিতেই (২-৪ সেকেন্ড)
-            // সেগমেন্ট শেষ হয়ে onResults দিয়ে জমা হবে — লম্বা
-            // কথায় নিয়মিত জমা হয়, একটানা শোনা restart লুপে
-            // চলতেই থাকে। এগুলো recognizer-কে দেওয়া hint; না
-            // মানলে ক্ষতি নেই।
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000)
-        }
+        voiceDetectedLanguage = null
+        voiceListeningLanguage = locale.toLanguageTag()
+        voiceIntent = buildVoiceIntent(locale)
         isVoiceListening = true
         voiceErrorStreak = 0
         voiceRestartAttempts = 0
@@ -1867,7 +1902,13 @@ class NexaKeyboardService : InputMethodService() {
         return try {
             val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
             speechRecognizer = recognizer
-            recognizer.setRecognitionListener(makeVoiceListener(recognizer))
+            // v2.5.19 — Java হেলপার দিয়ে মোড়ানো: onLanguageDetection
+            // callback ধরতে (kotlinc এই default মেথড override করতে পারে না)।
+            recognizer.setRecognitionListener(
+                VoiceListener(makeVoiceListener(recognizer)) { tag, confidence ->
+                    onVoiceLanguageDetected(recognizer, tag, confidence)
+                }
+            )
             recognizer.startListening(intent)
             true
         } catch (e: Exception) {
@@ -1912,6 +1953,35 @@ class NexaKeyboardService : InputMethodService() {
      * v2.5.7-এ এই গার্ড ছিল না বলে পুরনো listener-এর ERROR_CLIENT
      * নতুন সেশনটাকেও মেরে ফেলছিল (মাইক ৫ সেকেন্ড পর বন্ধ হয়ে যেত)।
      */
+    /** v2.5.19 — recognizer বলা ভাষা চিনেছে (onLanguageDetection
+     *  callback, Java হেলপার VoiceListener দিয়ে — kotlinc এই
+     *  default মেথড override করতে পারে না)। চেনা ভাষা এখনকার
+     *  শোনার ভাষার থেকে আলাদা হলে (bn-BD/en-US) intent আবার
+     *  বানিয়ে সেই ভাষায় নতুন সেগমেন্ট শুরু করো — switch extra
+     *  না মানলেও পরের কথা সঠিক ভাষায় শোনা যাবে। আত্মবিশ্বাস
+     *  কম হলে ভুল switch ঠেকাও (confidence না জানালে UNKNOWN
+     *  আসে — সেটা হলে চেনা ভাষাটাই নেওয়া হয়)। */
+    private fun onVoiceLanguageDetected(owner: SpeechRecognizer, tag: String, confidence: Int) {
+        if (!isVoiceListening || speechRecognizer !== owner) return
+        if (confidence != SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL_UNKNOWN &&
+            confidence < SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL_CONFIDENT
+        ) return
+        val detected = when {
+            tag.startsWith("bn", ignoreCase = true) -> "bn-BD"
+            tag.startsWith("en", ignoreCase = true) -> "en-US"
+            else -> return
+        }
+        if (detected == voiceListeningLanguage) return
+        voiceDetectedLanguage = detected
+        voiceListeningLanguage = detected
+        // চলতি সেগমেন্টের partial জমিয়ে নাও, তারপর নতুন ভাষায় শোনা।
+        flushVoicePartial()
+        voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
+        voiceRestartRunnable = null
+        voiceIntent = buildVoiceIntent(Locale.forLanguageTag(detected))
+        if (!beginVoiceSegment()) scheduleVoiceRestart()
+    }
+
     private fun makeVoiceListener(owner: SpeechRecognizer): RecognitionListener =
         object : RecognitionListener {
             /** এই listener কি এখনো বর্তমান সেশনের? না হলে উপেক্ষা। */
@@ -1954,13 +2024,12 @@ class NexaKeyboardService : InputMethodService() {
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
 
-            // v2.5.17 — onLanguageDetection ইচ্ছে করে বসানো
-            // হয়নি: এটা RecognitionListener-এর Java default
-            // মেথড (API 33+), kotlinc 1.9.24 সেটা override করতে
-            // দেয় না ("overrides nothing" — javac দেয়, kotlinc
-            // দেয় না, ছোট repro দিয়ে যাচাই করা)। callback শুধু
-            // তথ্য জানাত — শোনার ভাষা recognizer নিজেই বদলে নেয়
-            // (switch extra), তাই এটা ছাড়াই আসল কাজটা হয়।
+            // v2.5.19 — onLanguageDetection এখানে নয়, Java
+            // হেলপার VoiceListener-এ ধরা হয় (kotlinc এই Java
+            // default মেথড override করতে পারে না)। চেনা ভাষা
+            // লেআউটের ভাষার থেকে আলাদা হলে শোনার ভাষা বদলে যায়
+            // (onVoiceLanguageDetected দেখো) — v2.5.17-এ switch
+            // extra-র উপর ভরসা করে এটা বাদ দেওয়া ভুল ছিল।
             override fun onError(error: Int) {
                 // পুরনো recognizer-এর callback — নতুন সেশনকে ছোঁবে না।
                 if (!isCurrent()) return

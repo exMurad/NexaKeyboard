@@ -58,7 +58,9 @@ object GeminiClient {
             "statements end with '।' (Bengali) or '.' (English). Fix words " +
             "that were misheard, using the context to choose the right word. " +
             "Keep the meaning exactly and keep the same language as the " +
-            "transcript (use Bengali punctuation for Bengali text). Drop filler " +
+            "transcript (use Bengali punctuation for Bengali text). If the " +
+            "transcript is Bengali written in Latin (Roman) letters, rewrite it " +
+            "in Bengali script; if it is English, keep it in English. Drop filler " +
             "words like 'um', 'uh' and repeated self-corrections, and return ONLY " +
             "the refined text, with no explanation and no quotes around it.\n\n" +
             "Transcript:\n$raw"
@@ -85,7 +87,9 @@ object GeminiClient {
             "statements end with '।' (Bengali) or '.' (English). Fix words " +
             "that were misheard, using the context to choose the right word. " +
             "Keep the meaning exactly and keep the same language as the " +
-            "transcript (use Bengali punctuation for Bengali text). Drop filler " +
+            "transcript (use Bengali punctuation for Bengali text). If the " +
+            "transcript is Bengali written in Latin (Roman) letters, rewrite it " +
+            "in Bengali script; if it is English, keep it in English. Drop filler " +
             "words like 'um', 'uh' and repeated self-corrections, and return ONLY " +
             "the refined text, with no explanation and no quotes around it.\n\n" +
             "Transcript:\n$raw"

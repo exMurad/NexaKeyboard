@@ -330,26 +330,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * v2.4 — মাইক অনুমতির এক-লাইনের সারি (v2.5.15): বামে স্ট্যাটাস,
-     * ডানে ছোট "অনুমতি দিন" বাটন — অনুমতি থাকলে বাটন লুকানো থাকে।
-     * v2.5.16 — স্ট্যাটাস লেখাটাও বাটনের মতো (bg_dark_button
-     * ব্যাকগ্রাউন্ড + সাদা লেখা, XML-এ বসানো) — 🎤 emoji নয়,
-     * mic vector আইকন (compound drawable)।
+     * v2.5.19 — অনুমতি থাকলে মাইক অনুমতির সারিটা পুরোটাই উধাও
+     * (GONE) — কিছুই দেখায় না; না থাকলে শুধু একটাই পূর্ণ-চওড়া
+     * বাটন "মাইক্রোফোন অনুমতি দিন" (চাপলে requestMicPermission)।
+     * onResume/onRequestPermissionsResult আগেই এটা ডাকে, তাই
+     * অনুমতি দিয়ে ফিরলেই সারিটা সাথে সাথে উধাও হয়।
      */
     private fun refreshMicStatus() {
-        val status = findViewById<TextView>(R.id.text_mic_status)
-        val button = findViewById<Button>(R.id.btn_mic_permission)
-        if (hasMicPermission()) {
-            status.text = "মাইক্রোফোন: অনুমতি দেওয়া হয়েছে ✓"
-            status.setTextColor(Color.parseColor("#FFFFFF"))
-            button.visibility = View.GONE
-        } else {
-            status.text = "মাইক্রোফোন: অনুমতি দেওয়া হয়নি"
-            status.setTextColor(Color.parseColor("#FFFFFF"))
-            button.text = "অনুমতি দিন"
-            button.isEnabled = true
-            button.visibility = View.VISIBLE
-        }
+        val row = findViewById<LinearLayout>(R.id.mic_permission_row)
+        row.visibility = if (hasMicPermission()) View.GONE else View.VISIBLE
     }
 
     /**

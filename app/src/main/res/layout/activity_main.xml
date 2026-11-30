@@ -58,38 +58,29 @@
              (বিজয় টাইপিং নিয়মের লেখার জায়গায়) গেছে, আর লেখাটা
              রানটাইমে MainActivity থেকে বসে। -->
 
-        <!-- Microphone permission (v2.4) — এক লাইনে (v2.5.15):
-             বামে স্ট্যাটাস, ডানে ছোট "অনুমতি দিন" বাটন; অনুমতি
-             থাকলে বাটন লুকানো থাকে। -->
+        <!-- Microphone permission (v2.4) — v2.5.19: অনুমতি থাকলে
+             পুরো সারিটাই উধাও (GONE); না থাকলে শুধু একটাই
+             পূর্ণ-চওড়া বাটন "মাইক্রোফোন অনুমতি দিন"। -->
         <LinearLayout
+            android:id="@+id/mic_permission_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/text_mic_status"
-                android:layout_width="0dp"
+            <Button
+                android:id="@+id/btn_mic_permission"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:background="@drawable/bg_dark_button"
                 android:drawableStart="@drawable/ic_mic"
                 android:drawableTint="#FFFFFF"
                 android:drawablePadding="8dp"
                 android:padding="12dp"
-                android:text="মাইক্রোফোন: অনুমতি দেওয়া হয়নি"
+                android:text="মাইক্রোফোন অনুমতি দিন"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp"
                 android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btn_mic_permission"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_dark_button"
-                android:text="অনুমতি দিন"
-                android:textColor="#FFFFFF" />
         </LinearLayout>
 
         <!-- 1. Gemini API key — v2.5.13 নতুন ডিজাইন (মুরাদের ছবি):
