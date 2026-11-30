@@ -664,7 +664,10 @@ class NexaKeyboardService : InputMethodService() {
         iconRes: Int? = null,
         rowHeightDp: Int = keyHeightDp,
         iconSizeDp: Int = 24,
-        sideMarginDp: Int = 2
+        sideMarginDp: Int = 2,
+        // v2.7.2 — পিক্সেলে নিখুঁত উচ্চতা (বাংলা/ইংরেজি সমান
+        // করতে): দিলে dp(rowHeightDp)-র বদলে এটাই কি-র উচ্চতা হয়।
+        rowHeightPx: Int? = null
     ): View {
         // v2.5.17 — Gboard-এর মতো overlap লেআউট: ছোট বিকল্প চিহ্ন
         // (৯sp, আগের সাইজই) কি-র উপরের ডান কোণে, আর মূল অক্ষর
@@ -673,7 +676,7 @@ class NexaKeyboardService : InputMethodService() {
         // প্যাডিং/মার্জিন/আইকনের সাইজও আর ছোট করা হয় না।
         val key = FrameLayout(this).apply {
             if (bg != null) background = bg else setBackgroundColor(Color.TRANSPARENT)
-            layoutParams = LinearLayout.LayoutParams(0, dp(rowHeightDp), weight).apply {
+            layoutParams = LinearLayout.LayoutParams(0, rowHeightPx ?: dp(rowHeightDp), weight).apply {
                 setMargins(dp(sideMarginDp), dp(3), dp(sideMarginDp), dp(3))
             }
             isClickable = true
@@ -831,7 +834,7 @@ class NexaKeyboardService : InputMethodService() {
 
     // v2.5.16 — heightScale: বাংলায় অক্ষরের সারি বেশি বলে
     // কি ছোট করে মোট উচ্চতা ইংরেজির সমান করা হয় (1f = নরমাল)।
-    private fun addRow(root: LinearLayout, keys: List<UiKey>, textSizeSp: Float = 22f, heightScale: Float = 1f, tight: Boolean = false) {
+    private fun addRow(root: LinearLayout, keys: List<UiKey>, textSizeSp: Float = 22f, heightScale: Float = 1f, tight: Boolean = false, rowHeightPx: Int? = null) {
         // v2.5 — letter rows use the default size (26f), which now
         // follows the Settings font-size choice (Small 24 / Medium 26
         // / Large 28). The English number row uses the same default
@@ -885,6 +888,7 @@ class NexaKeyboardService : InputMethodService() {
                             label, alt, k.weight, rowTextSize, { onCharKey(def) }, longPress,
                             bg = letterBg, textColorOverride = keyTextColor(),
                             rowHeightDp = rowKeyHeight,
+                            rowHeightPx = rowHeightPx,
                             sideMarginDp = if (tight) 1 else 2
                         )
                     )
@@ -952,7 +956,8 @@ class NexaKeyboardService : InputMethodService() {
                             { onSpecialKey(k.type) }, longPress,
                             pillBg, textOverride, holdRepeat,
                             iconRes, rowKeyHeight, iconSizeDp,
-                            sideMarginDp = if (tight && k.type != SpecialKey.SPACE) 1 else 2
+                            sideMarginDp = if (tight && k.type != SpecialKey.SPACE) 1 else 2,
+                            rowHeightPx = rowHeightPx
                         )
                     )
                 }
@@ -1263,41 +1268,53 @@ class NexaKeyboardService : InputMethodService() {
             // সারি নেই: ৫ সারি অক্ষর (row1-4 + row5)। নম্বর
             // পাওয়া যাবে ?১২৩ সিম্বল লেয়ারে আর কি-র উপরের
             // ছোট বিকল্প চিহ্ন long-press করে। showNumberRow
-            // এখন শুধু ইংরেজি লেআউটে প্রযোজ্য। বাংলায় ৫ সারি,
-            // ইংরেজিতে নম্বর সারিসহ ৪ / ছাড়া ৩ — তাই কি-র
-            // উচ্চতা ৪/৫ (০.৮) বা ৩/৫ (০.৬) স্কেল হয়, যাতে
-            // মোট উচ্চতা ইংরেজির সমান হয়। লেখার সাইজ কিন্তু
-            // স্কেল হয় না (v2.5.17-এর addRow/makeKeyView)।
-            val englishRows = if (showNumberRow) 4 else 3
-            val banglaRows = 5
-            val banglaScale = englishRows.toFloat() / banglaRows
+            // এখন শুধু ইংরেজি লেআউটে প্রযোজ্য।
+            // v2.7.2 — বাংলা/ইংরেজি মোট উচ্চতা হুবহু সমান
+            // (পিক্সেলে হিসাব): আগে banglaScale (৪/৫ বা ৩/৫)
+            // শুধু কি-র উচ্চতা স্কেল করত; প্রতি সারির ৩dp+৩dp
+            // মার্জিন স্কেল হতো না — বাংলায় ৬ সারি, ইংরেজিতে
+            // ৫ সারি বলে এক সারির মার্জিন (+৬dp) বেশি জমত, আর
+            // (K×০.৮).toInt()-এর truncation-ও প্রতি সারিতে
+            // ~১dp হারাত — তাই বাংলা ২–৬dp লম্বা হতো (নম্বর
+            // সারি অফ থাকলে ৬–১২dp)। এখন ইংরেজির মোট উচ্চতা
+            // থেকে হিসাব: নিচের সারি পূর্ণ keyHeightDp রাখা হয়,
+            // বাকিটা ৫ অক্ষরের সারিতে ভাগ হয়; ভাগশেষ (০–৪px)
+            // নিচের সারিতে যোগ হয়, তাই মোট উচ্চতা পিক্সেলে
+            // হুবহু মেলে। লেখার সাইজে হাত দেওয়া হয় না।
+            val marginPx = dp(3)
+            val englishRowPx = dp(keyHeightDp) + 2 * marginPx
+            val englishRows = if (showNumberRow) 5 else 4
+            val englishTotalPx = englishRows * englishRowPx
+            val banglaKeyPx = englishTotalPx - dp(keyHeightDp) - 12 * marginPx
+            val banglaRowPx = banglaKeyPx / 5
+            val banglaBottomPx = dp(keyHeightDp) + banglaKeyPx % 5
             if (shift) {
                 // Shift layer: vowel signs, hasanta/conjuncts, numerals.
-                addRow(root, GboardBanglaLayout.shiftRow1.map { UiKey.Char(it) }, 22f, banglaScale)
-                addRow(root, GboardBanglaLayout.shiftRow2.map { UiKey.Char(it) }, 22f, banglaScale)
-                addRow(root, GboardBanglaLayout.shiftRow3.map { UiKey.Char(it) }, 22f, banglaScale)
-                addRow(root, GboardBanglaLayout.shiftRow4.map { UiKey.Char(it) }, 22f, banglaScale)
+                addRow(root, GboardBanglaLayout.shiftRow1.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
+                addRow(root, GboardBanglaLayout.shiftRow2.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
+                addRow(root, GboardBanglaLayout.shiftRow3.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
+                addRow(root, GboardBanglaLayout.shiftRow4.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
                 addRow(
                     root,
                     listOf(UiKey.Special(SpecialKey.SHIFT, "⇪", 1.5f)) +
                         GboardBanglaLayout.shiftRow5.map { UiKey.Char(it) } +
                         listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.5f)),
-                    22f, banglaScale
+                    22f, rowHeightPx = banglaRowPx
                 )
             } else {
-                addRow(root, GboardBanglaLayout.row1.map { UiKey.Char(it) }, 22f, banglaScale)
-                addRow(root, GboardBanglaLayout.row2.map { UiKey.Char(it) }, 22f, banglaScale)
-                addRow(root, GboardBanglaLayout.row3.map { UiKey.Char(it) }, 22f, banglaScale)
-                addRow(root, GboardBanglaLayout.row4.map { UiKey.Char(it) }, 22f, banglaScale)
+                addRow(root, GboardBanglaLayout.row1.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
+                addRow(root, GboardBanglaLayout.row2.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
+                addRow(root, GboardBanglaLayout.row3.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
+                addRow(root, GboardBanglaLayout.row4.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
                 addRow(
                     root,
                     listOf(UiKey.Special(SpecialKey.SHIFT, "⇧", 1.5f)) +
                         GboardBanglaLayout.row5.map { UiKey.Char(it) } +
                         listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.5f)),
-                    22f, banglaScale
+                    22f, rowHeightPx = banglaRowPx
                 )
             }
-            addBottomRow(root, isBangla = true)
+            addBottomRow(root, isBangla = true, bottomRowHeightPx = banglaBottomPx)
             return
         }
         // English — unchanged row structure.
@@ -1331,7 +1348,7 @@ class NexaKeyboardService : InputMethodService() {
      * Space pill (language name), '.', blue Enter pill. The mic is NOT
      * here any more — in v2.3 it sits at the top-right of the toolbar.
      */
-    private fun addBottomRow(root: LinearLayout, isBangla: Boolean) {
+    private fun addBottomRow(root: LinearLayout, isBangla: Boolean, bottomRowHeightPx: Int? = null) {
         // v2.5.19 — স্পেস বার বড়: ?১২৩/গ্লোব/ইমোজি চাপানো,
         // ডট/Enter-ও কাছাকাছি — স্পেস ৩f থেকে ৪f।
         addRow(
@@ -1344,7 +1361,7 @@ class NexaKeyboardService : InputMethodService() {
                 UiKey.Special(SpecialKey.DOT, if (isBangla) "।" else ".", 0.9f),
                 UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
             ),
-            tight = true
+            tight = true, rowHeightPx = bottomRowHeightPx
         )
     }
 
