@@ -3,15 +3,16 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- v2.7.7 — Shift বন্ধ থাকলে খালি/আউটলাইন তীর (Gboard-ধাঁচে):
-         ভরা তীরের (ic_shift) আকৃতিই, শুধু stroke/আউটলাইন —
-         ভেতর খালি। fillColor স্বচ্ছ, stroke কালো; tint runtime-এ
-         বসে (ধূসর), ভরা তীরের মতোই।
-         v2.7.8 — আউটলাইনের দাগ মোটা করা (strokeWidth ২→৩.৫):
-         শিফট ধরা থাকলে আর না থাকলে — দুই অবস্থাতেই চোখে পড়ে। -->
+    <!-- v2.7.11 (২) — মুরাদের স্যাম্পল অনুযায়ী: আউটলাইন
+         একেবারে চিকন (strokeWidth ১.৫ — v2.7.8-এর ৩.৫ মোটা
+         করা ভুল ছিল, চিকন করতে বলেছিলেন), আইকন একটু
+         প্রশস্ত (মাথা ১৬→১৮, শ্যাফট ৮→৯)। ভেতর ফাঁকা/
+         ট্রান্সপারেন্ট; চালু অবস্থায় ভেতরটা ধূসর ফিল হয়
+         (ic_shift_filled — একই পাথ)। fillColor স্বচ্ছ,
+         stroke কালো; tint runtime-এ বসে (textColor)। -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="3.5"
-        android:pathData="M12,3L20,11h-4v10h-8V11H4z" />
+        android:strokeWidth="1.5"
+        android:pathData="M12,3L21,11h-4.5v10h-9V11H3z" />
 </vector>

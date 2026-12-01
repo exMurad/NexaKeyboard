@@ -165,6 +165,9 @@ class NexaKeyboardService : InputMethodService() {
     private var toolbarView: LinearLayout? = null
     // v2.5.17 — নম্বর মোডের পেজ: 0 = নম্বর প্যাড, 1 = চিহ্নের পেজ।
     private var symbolsPage = 0
+    // v2.7.11 (৪) — আগের ফিল্ডটা শুধু-নম্বরের ছিল বলে প্যাড
+    // অটো-খুলেছিল কিনা (টেক্সট ফিল্ডে ফিরলে অক্ষরে ফেরাতে)।
+    private var numericPadAutoOpened = false
     private var showNumberRow = true
     // v2.5.20 — লেআউট-বদলানো সেটিংসের fingerprint: onStartInputView-এ
     // সেটিং বদলেছে কি না মিলিয়ে দেখা হয়; বদলে থাকলে ভিউ আবার বানানো হয়।
@@ -234,9 +237,6 @@ class NexaKeyboardService : InputMethodService() {
     // শব্দ নিজের জায়গায় স্থির, শুধু ডট বাড়বে-কমবে।
     private var voiceStatusWordView: TextView? = null
     private var voiceStatusDotsView: TextView? = null
-    // v2.7.9 (২) — Shift চালু থাকলে তীরের ভেতরে ধূসর ফিল
-    // (আউটলাইন আইকনের পেছনের ভিউ)।
-    private var shiftFillView: ImageView? = null
     // v2.7.9 (১) — টাচ চলছে কিনা: ডাউন থাকা pointer-দের id
     // (খালি না থাকলে rebuild স্থগিত থাকে); ফাঁকায় পড়া
     // টাচের pointerId → টার্গেট কি।
@@ -379,6 +379,16 @@ class NexaKeyboardService : InputMethodService() {
         return buildView()
     }
 
+    /** v2.7.11 (৪) — ফিল্ডটা কি শুধু-নম্বরের? TYPE_CLASS_NUMBER
+     *  (দশমিক/সইন ফ্ল্যাগসহ) বা TYPE_CLASS_PHONE। */
+    private fun isNumericInputType(info: EditorInfo?): Boolean {
+        if (info == null) return false
+        return when (info.inputType and EditorInfo.TYPE_MASK_CLASS) {
+            EditorInfo.TYPE_CLASS_NUMBER, EditorInfo.TYPE_CLASS_PHONE -> true
+            else -> false
+        }
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         loadSettings()
@@ -444,13 +454,36 @@ class NexaKeyboardService : InputMethodService() {
                 homeReset = true
             }
         }
+        // v2.7.11 (৪) — শুধু-নম্বরের ফিল্ডে সরাসরি নম্বর প্যাড:
+        // inputType NUMBER/PHONE হলে মোড SYMBOLS + প্যাড
+        // (symbolsPage 0)। টেক্সট ফিল্ডে ফিরলে (আগে অটো-প্যাড
+        // খুলে থাকলে) অক্ষরে ফেরাও; হাতে খোলা সিম্বল/প্যাডে
+        // হাত দিই না — একই অ্যাপের ভেতরে ফিল্ড বদলে মোড
+        // আগের মতোই থাকে।
+        var numericModeChanged = false
+        val numericField = isNumericInputType(info)
+        if (numericField) {
+            if (mode != Mode.SYMBOLS || symbolsPage != 0) {
+                mode = Mode.SYMBOLS
+                symbolsPage = 0
+                numericModeChanged = true
+            }
+            numericPadAutoOpened = true
+        } else if (numericPadAutoOpened) {
+            numericPadAutoOpened = false
+            if (mode == Mode.SYMBOLS) {
+                mode = lastLangMode
+                symbolsPage = 0
+                numericModeChanged = true
+            }
+        }
         // v2.5.20 — নম্বর-সারির সুইচের বাগ: সেটিং পড়া হতো ঠিকই,
         // কিন্তু ভিউ বানানো হতো শুধু onCreateInputView-এ একবারই;
         // সেটিং বদলালেও বানানো ভিউতে পুরনো সারিই থেকে যেত, কীবোর্ড
         // বন্ধ করে আবার খুললেও না (ভিউ ক্যাশে থাকে)। fingerprint
         // বদলে থাকলে ভিউ আবার বানাও; না বদলালে rebuild নয় — ভয়েস
         // বা টুলবার প্যানেলের অবস্থা যাতে না নড়ে।
-        if (appSwitched || homeReset || currentLayoutFingerprint() != lastBuiltLayoutFingerprint) {
+        if (appSwitched || homeReset || numericModeChanged || currentLayoutFingerprint() != lastBuiltLayoutFingerprint) {
             setInputView(buildView())
             lastBuiltLayoutFingerprint = currentLayoutFingerprint()
         }
@@ -658,7 +691,6 @@ class NexaKeyboardService : InputMethodService() {
         lastShownShiftState = null
         lastLabelShiftState = null
         shiftIconView = null
-        shiftFillView = null
         lastShownCapsLock = null
         // v2.7.9 (৬) — রিবিল্ডে পুরনো "কোন ভয়েস ইনপুট পাওয়া
         // যায়নি" লেখার দাগ থাকবে না (শুধু দেখানোর অবস্থা —
@@ -1049,7 +1081,11 @@ class NexaKeyboardService : InputMethodService() {
         sideMarginDp: Int = 2,
         // v2.7.2 — পিক্সেলে নিখুঁত উচ্চতা (বাংলা/ইংরেজি সমান
         // করতে): দিলে dp(rowHeightDp)-র বদলে এটাই কি-র উচ্চতা হয়।
-        rowHeightPx: Int? = null
+        rowHeightPx: Int? = null,
+        // v2.7.11 (১) — প্যাডের Enter/?123-এর ছোট বর্ডার:
+        // বর্ডার লেবেল/আইকনকে জড়িয়ে ধরবে (ছোট/টাইট বক্স),
+        // পুরো কি-সেল জুড়ে বড় বক্স নয়।
+        contentBorder: GradientDrawable? = null
     ): View {
         // v2.5.17 — Gboard-এর মতো overlap লেআউট: ছোট বিকল্প চিহ্ন
         // (৯sp, আগের সাইজই) কি-র উপরের ডান কোণে, আর মূল অক্ষর
@@ -1086,9 +1122,32 @@ class NexaKeyboardService : InputMethodService() {
                 setPadding(0, 0, 0, 0)
             }
         }
+        if (contentBorder != null) {
+            // v2.7.11 (১) — বর্ডার লেবেল/আইকনকে জড়িয়ে ধরবে
+            // (ছোট/টাইট বক্স): TextView WRAP_CONTENT + ছোট
+            // প্যাডিং, ImageView আইকন + প্যাডিং — পুরো সেল
+            // জুড়ে বড় বক্স নয়।
+            mainView.background = contentBorder
+            if (iconRes != null) {
+                mainView.setPadding(dp(8), dp(8), dp(8), dp(8))
+            } else {
+                mainView.setPadding(dp(3), dp(6), dp(3), dp(6))
+            }
+        }
         key.addView(
             mainView,
-            if (iconRes != null) {
+            if (contentBorder != null) {
+                if (iconRes != null) {
+                    FrameLayout.LayoutParams(dp(iconSizeDp + 16), dp(iconSizeDp + 16)).apply {
+                        gravity = Gravity.CENTER
+                    }
+                } else {
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { gravity = Gravity.CENTER }
+                }
+            } else if (iconRes != null) {
                 FrameLayout.LayoutParams(dp(iconSizeDp), dp(iconSizeDp)).apply {
                     gravity = Gravity.CENTER
                 }
@@ -1836,20 +1895,6 @@ class NexaKeyboardService : InputMethodService() {
                         shiftKeyView = keyView
                         shiftIconView =
                             (keyView as? android.view.ViewGroup)?.getChildAt(0) as? ImageView
-                        // v2.7.9 (২) — ধূসর ফিলের ভিউ: আউটলাইন
-                        // আইকনের পেছনে (index 0) বসে — চালু
-                        // থাকলে দেখাবে, বন্ধ থাকলে লুকাবে।
-                        // tint নেই, তাই fill #808080 ধূসরই থাকে।
-                        val fillView = ImageView(this).apply {
-                            setImageResource(R.drawable.ic_shift_fill)
-                            scaleType = ImageView.ScaleType.CENTER_INSIDE
-                            visibility = View.GONE
-                            layoutParams = FrameLayout.LayoutParams(
-                                dp(iconSizeDp), dp(iconSizeDp)
-                            ).apply { gravity = Gravity.CENTER }
-                        }
-                        (keyView as? android.view.ViewGroup)?.addView(fillView, 0)
-                        shiftFillView = fillView
                     }
                     row.addView(keyView)
                 }
@@ -2409,10 +2454,11 @@ class NexaKeyboardService : InputMethodService() {
         )
         for ((label, w, action) in bottomKeys) {
             bottom.addView(
-                // v2.7.7 (৮) — প্যাডের ?123-ও Enter-এর মতো
-                // 0.5dp হেয়ারলাইন বর্ডার পাবে।
+                // v2.7.11 (১) — প্যাডের ?123-এর বর্ডার ছোট/
+                // টাইট (contentBorder — লেবেলকে জড়িয়ে ধরা),
+                // পুরো সেল জুড়ে বড় বক্স নয়।
                 makeKeyView(label, null, 1f, if (label.length > 1) padMultiSp else padSingleSp, action,
-                    bg = if (label == "?123") enterBorderBackground() else null),
+                    contentBorder = if (label == "?123") padKeyBorderBackground() else null),
                 LinearLayout.LayoutParams(0, dp(padH), w).apply {
                     setMargins(dp(2), dp(3), dp(2), dp(3))
                 }
@@ -2421,9 +2467,12 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.5 — প্যাডের Enter-ও ধূসর পিল নয়: ট্রান্সপারেন্ট
         // রেক্ট্যাঙ্গুলার বক্স + অক্ষরের সারির Enter-এর মতোই
         // চিকন বর্ডার।
+        // v2.7.11 (১) — Enter-এর বর্ডার ছোট/টাইট (contentBorder
+        // — ⏎ আইকনকে জড়িয়ে ধরা), চওড়া সেলে বড় খালি বক্স নয়।
         bottom.addView(
             makeKeyView("⏎", null, 1f, keyFontSizeSp, { onSpecialKey(SpecialKey.ENTER) },
-                null, enterBorderBackground(), enterTextColor(), null, R.drawable.ic_enter, padH, 28),
+                null, null, enterTextColor(), null, R.drawable.ic_enter, padH, 28,
+                contentBorder = padKeyBorderBackground()),
             LinearLayout.LayoutParams(0, dp(padH), 1.3f).apply {
                 setMargins(dp(2), dp(3), dp(2), dp(3))
             }
@@ -3674,6 +3723,21 @@ class NexaKeyboardService : InputMethodService() {
     private fun enterBorderWidthPx(): Int =
         (resources.displayMetrics.density * 0.5f).toInt().coerceAtLeast(1)
 
+    /** v2.7.11 (১) — নম্বর প্যাডের Enter/?123-এর বর্ডার: ছোট,
+     *  টাইট বক্স — লেবেল/আইকনকে জড়িয়ে ধরা (contentBorder),
+     *  পুরো কি-সেল জুড়ে বড় বক্স নয় (Enter-এর চওড়া সেলে বড়
+     *  খালি বক্স দেখাত)। স্ট্রোক চিকন (0.5dp হেয়ারলাইন),
+     *  ভেতর ট্রান্সপারেন্ট, গোল-কোণা কি-শেপ মানে। ডিজিট
+     *  কি-গুলোতে বর্ডার নেই (আগের মতোই পরিষ্কার); অক্ষরের
+     *  কীবোর্ডের Enter/?123-এ enterBorderBackground() অক্ষত। */
+    private fun padKeyBorderBackground(): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = keyCornerRadius()
+            setColor(Color.TRANSPARENT)
+            setStroke(enterBorderWidthPx(), altTextColor())
+        }
+
     /** v2.7.4 — Shift কি-র ভরা/খালি অবস্থা জায়গাতেই বদলাও
      *  (পুরো ভিউ rebuild না করে): বাক্যের শুরুতে অটো-শিফট
      *  চালু দেখাবে, অক্ষর বসলে বা Shift অফ করলে খালি হবে।
@@ -3695,14 +3759,22 @@ class NexaKeyboardService : InputMethodService() {
         lastShownShiftState = active
         lastShownCapsLock = locked
         shiftKeyView?.background = shiftKeyBackground(active)
-        // v2.7.9 (২) — চালু থাকলে আউটলাইন তীর + ভেতরে ধূসর
-        // ফিল (মুরাদের ছবির স্যাম্পল); v2.7.8-এর সলিড ভরা
-        // তীর (ic_shift) আর ব্যবহৃত হয় না। ক্যাপস লকে
-        // লক-আইকন, ফিল লুকানো।
+        // v2.7.11 (২) — আলাদা ফিলের ভিউ (shiftFillView /
+        // ic_shift_fill) আর নেই: চালু অবস্থায় একটাই drawable
+        // (ic_shift_filled — একই পাথের ধূসর ফিল + চিকন
+        // আউটলাইন একসাথে; লাইট থিমে ic_shift_filled_light),
+        // বন্ধ অবস্থায় শুধু আউটলাইন — তাই তীরের ভেতরে
+        // আরেকটা তীরের মতো দেখায় না। ফিলের রঙ বেক করা বলে
+        // চালু অবস্থায় আইকনের tint সরাতে হয় (নইলে ধূসর
+        // ফিলও textColor হয়ে যেত); বন্ধ/লক অবস্থায় আগের
+        // মতো textColor tint। ক্যাপস লকে লক-আইকন।
         shiftIconView?.setImageResource(
-            if (locked) R.drawable.ic_shift_lock else R.drawable.ic_shift_outline
+            if (locked) R.drawable.ic_shift_lock
+            else if (active) (if (darkTheme) R.drawable.ic_shift_filled else R.drawable.ic_shift_filled_light)
+            else R.drawable.ic_shift_outline
         )
-        shiftFillView?.visibility = if (active && !locked) View.VISIBLE else View.GONE
+        if (active && !locked) shiftIconView?.clearColorFilter()
+        else shiftIconView?.setColorFilter(textColor())
     }
 
     /** v2.7.8 (৫) — কি-র লেবেলের হিসাব এক জায়গায়: addRow-এ

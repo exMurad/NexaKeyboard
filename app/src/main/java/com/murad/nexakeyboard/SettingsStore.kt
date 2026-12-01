@@ -190,18 +190,39 @@ object SettingsStore {
         val known = TOOLBAR_ITEMS
         val ordered = list.filter { it in known }
         if (ordered.isEmpty()) return DEFAULT_TOOLBAR_ORDER
-        // Migration from v2: the old saved list only had paste/undo/redo.
-        // Keep that order, and put the newer items before it so
-        // nothing disappears for existing users.
+        // v2.7.11 (৩) — টুলবার রিগ্রেশন: নতুন ফিচারের
+        // মাইগ্রেশন (askai/rewrite/translate/selectall/
+        // dictionary যোগ) আগে প্রতিবার toolbarOrder() পড়ার
+        // সময় চলত — loadSettings() প্রতিটা onStartInputView-এ
+        // চলে বলে মুরাদ টুলবার থেকে সরানো আইকন কিছুক্ষণ পর
+        // নিজে নিজে ফিরে আসত। এখন মাইগ্রেশন শুধু একবার
+        // (ফ্ল্যাগ "toolbar_migrated_v2711" — ফলাফল সেভও
+        // করে দেওয়া হয়); তারপর সেভ করা অর্ডারই চূড়ান্ত —
+        // সরানো আইকন আর ফেরে না। phrases-এর মতো সরানো
+        // ফিচার known-ফিল্টারেই বাদ থাকে (v2.7.9-এর নিয়ম
+        // অক্ষত)। নোট: আপগ্রেডের পর একবারের মাইগ্রেশনে ওই
+        // ৫টা আইটেম (আগে সরানো থাকলেও) একবার ফিরে আসতে
+        // পারে — আবার সরালে আর ফিরবে না।
+        if (!prefs(context).getBoolean("toolbar_migrated_v2711", false)) {
+            val result = migrateToolbarOrder(ordered)
+            saveToolbarOrder(context, result)
+            prefs(context).edit().putBoolean("toolbar_migrated_v2711", true).apply()
+            return result
+        }
+        return ordered
+    }
+
+    /** একবারের মাইগ্রেশন (v2.7.11): পুরনো সেভ করা অর্ডারে
+     *  নতুন ফিচারগুলো তাদের ডিফল্ট জায়গায় বসাও — v2-এর
+     *  paste/undo/redo-শুধু তালিকা, askai/rewrite,
+     *  translate, selectall, dictionary। */
+    private fun migrateToolbarOrder(ordered: List<String>): List<String> {
         val oldOnly = ordered.all { it in listOf("paste", "undo", "redo") }
         val withNew = if (oldOnly) {
             listOf("grammar", "tone", "askai", "rewrite", "clipboard") + ordered
         } else {
             ordered
         }
-        // v2.5 migration: users who saved a list before "askai" /
-        // "rewrite" existed get them inserted in the default spots
-        // (after Tone), instead of silently appended at the end.
         val result = withNew.toMutableList()
         if ("askai" !in result) {
             val afterTone = result.indexOf("tone")
@@ -212,22 +233,16 @@ object SettingsStore {
             if (afterAskAi >= 0) result.add(afterAskAi + 1, "rewrite")
             else result.add("rewrite")
         }
-        // v2.7.10 (5) — Translate: আগের সেভ করা টুলবারেও
-        // যোগ করো (Rewrite-এর পরে), যাতে পুরনো ইউজারদের কাছেও আসে।
         if ("translate" !in result) {
             val afterRewrite = result.indexOf("rewrite")
             if (afterRewrite >= 0) result.add(afterRewrite + 1, "translate")
             else result.add("translate")
         }
-        // v2.7.5 — Select All: আগের সেভ করা টুলবারেও যোগ করো
-        // (Rewrite-এর পরে), যাতে পুরনো ইউজারদের কাছেও আসে।
         if ("selectall" !in result) {
             val afterRewrite = result.indexOf("rewrite")
             if (afterRewrite >= 0) result.add(afterRewrite + 1, "selectall")
             else result.add("selectall")
         }
-        // v2.7.10 (২) — Dictionary: আগের সেভ করা টুলবারেও
-        // যোগ করো (Clipboard-এর পরে), যাতে পুরনো ইউজারদের কাছেও আসে।
         if ("dictionary" !in result) {
             val afterClipboard = result.indexOf("clipboard")
             if (afterClipboard >= 0) result.add(afterClipboard + 1, "dictionary")
