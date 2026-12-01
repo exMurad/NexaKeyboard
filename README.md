@@ -1056,3 +1056,7 @@ v2.6.1-এ "0"-র কেন্দ্র ৫০%-এ বসানো হয়�
 
 Play Store-এ দিতে হলে আলাদা Google Play Developer অ্যাকাউন্ট লাগবে
 (একবার ২৫ ডলার) আর স্টোরের অনুমোদন লাগবে — শুধু GitHub দিয়ে হবে না।
+
+## Copyright
+
+Copyright © 2026 Murad. All rights reserved.
