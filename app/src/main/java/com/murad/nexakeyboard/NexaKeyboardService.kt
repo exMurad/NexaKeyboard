@@ -2505,14 +2505,16 @@ class NexaKeyboardService : InputMethodService() {
             addRow(
                 root,
                 listOf(
-                    // v2.7.15 (২/৩) — ABC ২০sp (keyFontSizeSp -
-                    // ৬f), ১২৩ ২৪sp-ই থাকে — একই sp-তে লাতিন
-                    // 'ABC' বাংলা '১২৩'-এর চেয়ে বড় দেখায়;
-                    // গ্লোব (LANG) তোলা — হোমের গ্লোব একই কাজ
-                    // করে; স্পেস ৩f → ৫f, মোট ৮.৫f-ই থাকে।
-                    UiKey.Special(SpecialKey.ABC, "ABC", 1.2f, textSizeSp = keyFontSizeSp - 6f),
+                    // v2.7.16 (১/৩) — ABC ২২sp (keyFontSizeSp -
+                    // ৪f: ২০ ছোট, ২৪ বড় — মাঝামাঝি, ১২৩-এর
+                    // হুবহু সমান দেখায়); স্পেস ৫f → ৪f, তার
+                    // আর Enter-এর মাঝে ডট ('.') ১.০f — ট্যাপে
+                    // '.' বসে, লং-প্রেসে ডট পপআপ (addRow-এর
+                    // DOT হ্যান্ডলিং থেকেই আসে); মোট ৮.৫f-ই থাকে।
+                    UiKey.Special(SpecialKey.ABC, "ABC", 1.2f, textSizeSp = keyFontSizeSp - 4f),
                     UiKey.Special(SpecialKey.SYMBOLS_PAGE, if (isBangla) "১২৩" else "123", 1.0f, textSizeSp = keyFontSizeSp - 2f),
-                    UiKey.Special(SpecialKey.SPACE, spaceLabel(), 5f),
+                    UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
+                    UiKey.Special(SpecialKey.DOT, ".", 1.0f, textSizeSp = keyFontSizeSp - 2f),
                     UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
                 ),
                 tight = true
