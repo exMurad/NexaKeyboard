@@ -118,11 +118,11 @@ class NexaKeyboardService : InputMethodService() {
     private var lastShiftTapTime = 0L
     private var shiftIconView: ImageView? = null
     private var lastShownCapsLock: Boolean? = null
-    // v2.7.5 — ভয়েস ক্যান্সেল: শোনা/লেখার সময় সাজেশন বারে
-    // দেখানো Cancel বাটন; voiceCommitSession = ভয়েস কমিটের
-    // সেশন নম্বর — ক্যান্সেল করলে বাড়ে, যাতে ইতিমধ্যে চলা
-    // Gemini উত্তরের লেখা আর বসে না।
-    private var voiceCancelButtonView: View? = null
+    // v2.7.5 — ভয়েস ক্যান্সেল (v2.7.6-এ সাজেশন বারের বাটন
+    // তুলে দেওয়া হয়েছে — মাইক চেপে ধরলে (লং-প্রেস) ক্যান্সেল
+    // হয়); voiceCommitSession = ভয়েস কমিটের সেশন নম্বর —
+    // ক্যান্সেল করলে বাড়ে, যাতে ইতিমধ্যে চলা Gemini উত্তরের
+    // লেখা আর বসে না।
     private var voiceCommitSession = 0
     private var pendingPreBase: String? = null
 
@@ -492,7 +492,6 @@ class NexaKeyboardService : InputMethodService() {
         lastShownShiftState = null
         shiftIconView = null
         lastShownCapsLock = null
-        voiceCancelButtonView = null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor())
@@ -549,7 +548,21 @@ class NexaKeyboardService : InputMethodService() {
             // (it used to sit in the bottom letter row).
             // v2.5.16 — WhatsApp-ধাঁচের মাইক vector আইকন (🎤/🔴
             // emoji নয়); শুনতে থাকলে আইকন লাল tint হয়।
-            val micButton = makeToolbarIconButton(R.drawable.ic_mic) { toggleVoiceTyping() }
+            // v2.7.6 — মাইক স্পেশাল: অন্য টুলবার আইকনের চেয়ে
+            // বড় (৩০dp) + হালকা অ্যাকসেন্ট রঙের গোল ব্যাকগ্রাউন্ড
+            // — ভয়েস টাইপিং এই কীবোর্ডের বিশেষ ফিচার বলে।
+            // চেপে ধরলে (লং-প্রেস) ভয়েস ক্যান্সেল হয় (সাজেশন
+            // বারের Cancel বাটন তুলে দেওয়া হয়েছে)।
+            val micButton = makeToolbarIconButton(R.drawable.ic_mic_big) { toggleVoiceTyping() }
+            micButton.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(16).toFloat()
+                setColor(micButtonBg())
+            }
+            micButton.setOnLongClickListener {
+                cancelVoiceTyping()
+                true
+            }
             micButtonView = micButton
             updateMicIcon()
             // v2.7.3 — rebuild-এ মাইক বাটন নতুন ভিউ হয়; ভয়েস
@@ -568,7 +581,7 @@ class NexaKeyboardService : InputMethodService() {
             aiBusyKey?.let { startAiBusy(it) }
             toolbar.addView(
                 micButton,
-                LinearLayout.LayoutParams(0, dp(32), 1f)
+                LinearLayout.LayoutParams(0, dp(32), 1.25f)
             )
             toolbarView = toolbar
             toolbar.setOnDragListener { _, event -> onToolbarDrag(event) }
@@ -578,29 +591,6 @@ class NexaKeyboardService : InputMethodService() {
                 gravity = Gravity.CENTER
             }
             suggestionStripView = strip
-            // v2.7.5 — ভয়েস ক্যান্সেল (Cancel): শোনা বা "লিখছে"
-            // অবস্থায় সাজেশন বারের বামে দেখায়; চাপলে রেকর্ডিং/
-            // লেখা বাতিল হয়, কিছুই বসে না। rebuild-এর সময়
-            // micAnimState দেখে আবার দেখানো হয় (নিচে)।
-            val cancelBtn = Button(this).apply {
-                text = "✕ Cancel"
-                textSize = 14f
-                isAllCaps = false
-                minimumHeight = 0
-                setTextColor(Color.parseColor("#FF8A80"))
-                setBackgroundColor(Color.TRANSPARENT)
-                setPadding(dp(8), dp(6), dp(8), dp(6))
-                visibility = if (micAnimState != 0) View.VISIBLE else View.GONE
-                setOnClickListener { cancelVoiceTyping() }
-            }
-            voiceCancelButtonView = cancelBtn
-            strip.addView(
-                cancelBtn,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            )
             // Clipboard preview chip (v2.2): last item of the strip
             // (right side, v2.7.4 — আগে বাম পাশে ছিল)। Shows a short
             // preview of whatever text is on the system clipboard;
@@ -828,8 +818,11 @@ class NexaKeyboardService : InputMethodService() {
             // যেই alt-এর উপরে আঙুল থাকে সেটা হাইলাইট হয়; আঙুল
             // তুললে (UP) হাইলাইট করা alt টাইপ হয়, কোনো alt-এর
             // উপরে আঙুল না থাকলে কিছু টাইপ হয় না — পপআপ শুধু
-            // বন্ধ হয়। টাইমার ফোটার আগে আঙুল স্লপের বাইরে
-            // সরলে ট্যাপ আর long-press দুটোই বাতিল হয়।
+            // বন্ধ হয়। v2.7.6 — টাইমার ফোটার আগে আঙুল স্লপের
+            // বাইরে সরলে শুধু long-press বাতিল হয়, ট্যাপ নয়
+            // (দ্রুত টাইপিংয়ে আঙুল সরে গেলেও অক্ষর বসবে);
+            // ট্যাপ বাতিল হয় শুধু আঙুল কি-র এলাকা থেকে অনেক
+            // দূরে সরে গেলে (tapFarOutsideKey)।
             val longClick = onLongClick
             var glideLpFired = false
             var glideLpCancelled = false
@@ -862,6 +855,9 @@ class NexaKeyboardService : InputMethodService() {
                             if (kotlin.math.abs(event.rawX - glideDownX) > slop ||
                                 kotlin.math.abs(event.rawY - glideDownY) > slop
                             ) {
+                                // v2.7.6 — স্লপের বাইরে সরলে শুধু
+                                // long-press বাতিল হয়; ট্যাপ
+                                // বাতিল হয় না (দ্রুত টাইপিং)।
                                 glideLpCancelled = true
                                 key.removeCallbacks(glideLpRunnable)
                             }
@@ -871,8 +867,17 @@ class NexaKeyboardService : InputMethodService() {
                     MotionEvent.ACTION_UP -> {
                         key.removeCallbacks(glideLpRunnable)
                         if (glideLpFired) {
-                            commitHighlightedAltPopup()
-                        } else if (!glideLpCancelled) {
+                            // v2.7.6 — পপআপ দেখিয়ে তারপর বসানো:
+                            // একটাই alt থাকলে সেটাই বসে, একাধিক
+                            // থাকলে হাইলাইট করা alt বসে।
+                            if (altPopupAlts.size == 1) {
+                                val only = altPopupAlts[0]
+                                dismissAltPopup()
+                                commitAlt(only)
+                            } else {
+                                commitHighlightedAltPopup()
+                            }
+                        } else if (!tapFarOutsideKey(key, event.rawX, event.rawY)) {
                             onClick()
                         }
                         glideLpFired = false
@@ -891,6 +896,19 @@ class NexaKeyboardService : InputMethodService() {
             key.setOnClickListener { onClick() }
         }
         return key
+    }
+
+    /** v2.7.6 — ট্যাপ বাতিল হবে শুধু আঙুল কি-র এলাকা থেকে
+     *  অনেক দূরে সরে গেলে (এক কি-র চওড়া/উঁচু পর্যন্ত সরে
+     *  গেলেও ট্যাপ ধরা হবে, Gboard-ধাঁচে — দ্রুত টাইপিংয়ে
+     *  H থেকে I-তে যাওয়ার সময় আঙুল সরে যায় বলে)। */
+    private fun tapFarOutsideKey(key: View, rawX: Float, rawY: Float): Boolean {
+        val loc = IntArray(2)
+        key.getLocationOnScreen(loc)
+        val w = key.width
+        val h = key.height
+        return rawX < loc[0] - w || rawX > loc[0] + 2 * w ||
+            rawY < loc[1] - h || rawY > loc[1] + 2 * h
     }
 
     /** Current-language label for the spacebar, Gboard-style. */
@@ -1003,7 +1021,9 @@ class NexaKeyboardService : InputMethodService() {
                         // ভরাট — বর্ডার ছাড়াই এরিয়াটা বোঝা যায়।
                         SpecialKey.SPACE -> GradientDrawable().apply {
                             shape = GradientDrawable.RECTANGLE
-                            cornerRadius = 0f
+                            // v2.7.6 — স্পেস বার কি-শেপ মানে:
+                            // Rounded হলে অক্ষরের কি-র মতোই গোল।
+                            cornerRadius = keyCornerRadius()
                             setColor(spaceFillColor())
                         }
                         // v2.7.5 — Shift: সবসময় ২dp মোটা বর্ডার;
@@ -1032,7 +1052,14 @@ class NexaKeyboardService : InputMethodService() {
                         else -> null
                     }
                     // v2.5.17 — Shift/Enter-এর তীর বড় করে (২৮dp)।
-                    val iconSizeDp = if (k.type == SpecialKey.SHIFT || k.type == SpecialKey.ENTER) 28 else 24
+                    // v2.7.6 — Shift-এর তীর আরও বড়/চওড়া (৩২dp):
+                    // মুরাদ চান কি-টা চওড়া হোক, তীরের পেটের
+                    // দিকটা স্পষ্ট দেখাক; Enter ২৮dp-ই থাকে।
+                    val iconSizeDp = when (k.type) {
+                        SpecialKey.SHIFT -> 32
+                        SpecialKey.ENTER -> 28
+                        else -> 24
+                    }
                     // v2.5.16 — LANG কি হোল্ড করলে ইনপুট মেথড
                     // পিকার খোলে (অন্য কীবোর্ড বেছে নেওয়া যায়)।
                     val longPress: ((View) -> Unit)? =
@@ -1310,7 +1337,11 @@ class NexaKeyboardService : InputMethodService() {
                 newOrder.add(insertAt.coerceIn(0, newOrder.size), itemKey)
                 toolbarOrder = newOrder
                 SettingsStore.saveToolbarOrder(this, newOrder)
-                closeToolbarPanel()
+                // v2.7.6 — ড্রপের পর প্যানেল খোলাই থাকবে (বন্ধ
+                // হবে না) — মুরাদ যত খুশি বাটন অ্যারেঞ্জ করবেন;
+                // বন্ধ হবে শুধু মেনু বাটনে দ্বিতীয়বার ক্লিক করলে।
+                // toolbarPanelOpen সত্যি থাকে বলে refreshKeyboard()
+                // প্যানেল খোলা রেখেই নতুন অর্ডারে ভিউ বানায়।
                 refreshKeyboard()
                 return true
             }
@@ -1336,7 +1367,7 @@ class NexaKeyboardService : InputMethodService() {
                     newOrder.remove(itemKey)
                     toolbarOrder = newOrder
                     SettingsStore.saveToolbarOrder(this, newOrder)
-                    closeToolbarPanel()
+                    // v2.7.6 — ড্রপের পর প্যানেল খোলাই থাকবে (১ নম্বর দেখো)।
                     refreshKeyboard()
                 }
                 return true
@@ -1398,7 +1429,7 @@ class NexaKeyboardService : InputMethodService() {
                 addRow(root, GboardBanglaLayout.shiftRow4.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
                 addRow(
                     root,
-                    listOf(UiKey.Special(SpecialKey.SHIFT, "⇪", 1.5f)) +
+                    listOf(UiKey.Special(SpecialKey.SHIFT, "⇪", 1.8f)) +
                         GboardBanglaLayout.shiftRow5.map { UiKey.Char(it) } +
                         listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.5f)),
                     22f, rowHeightPx = banglaRowPx
@@ -1410,7 +1441,7 @@ class NexaKeyboardService : InputMethodService() {
                 addRow(root, GboardBanglaLayout.row4.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
                 addRow(
                     root,
-                    listOf(UiKey.Special(SpecialKey.SHIFT, "⇧", 1.5f)) +
+                    listOf(UiKey.Special(SpecialKey.SHIFT, "⇧", 1.8f)) +
                         GboardBanglaLayout.row5.map { UiKey.Char(it) } +
                         listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.5f)),
                     22f, rowHeightPx = banglaRowPx
@@ -1438,7 +1469,7 @@ class NexaKeyboardService : InputMethodService() {
         addRow(root, r2.map { UiKey.Char(it) })
         addRow(
             root,
-            listOf(UiKey.Special(SpecialKey.SHIFT, if (shift) "⇪" else "⇧", 1.5f)) +
+            listOf(UiKey.Special(SpecialKey.SHIFT, if (shift) "⇪" else "⇧", 1.8f)) +
                 r3.map { UiKey.Char(it) } +
                 listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.5f))
         )
@@ -2092,14 +2123,12 @@ class NexaKeyboardService : InputMethodService() {
      *  commitHighlightedAltPopup দেখো)। সরাসরি ট্যাপও আগের
      *  মতোই কাজ করে (item-এর OnClickListener)। ব্যাক চাপলে
      *  পপআপ বন্ধ হয় — onKeyDown দেখো। */
-    /** v2.7.5 — long-press-এ alt বসানো: একটাই alt থাকলে চেপে
-     *  ধরলেই অটো বসে যায় (পপআপ আসে না, উপরে সোয়াইপ করতে হয়
-     *  না); একাধিক alt থাকলে আগের মতো পপআপ + গ্লাইড-সিলেক্ট। */
+    /** v2.7.6 — long-press-এ alt বসানো: পপআপটা কি-র উপরে
+     *  দেখিয়ে তারপর বসবে। একটাই alt থাকলে আঙুল তুললেই সেটা
+     *  বসে (পপআপ দেখানো ছাড়া নয়); একাধিক alt থাকলে আগের
+     *  মতো পপআপ + গ্লাইড-সিলেক্ট (আঙুল তুললে হাইলাইট করা
+     *  alt বসে — makeKeyView-র ACTION_UP দেখো)। */
     private fun handleAltLongPress(anchor: View, alts: List<String>) {
-        if (alts.size == 1) {
-            commitAlt(alts[0])
-            return
-        }
         showAltPopup(anchor, alts)
     }
 
@@ -2248,26 +2277,34 @@ class NexaKeyboardService : InputMethodService() {
     private fun isAutoCapitalLetter(def: KeyDef): Boolean =
         mode == Mode.ENGLISH && def.output.length == 1 && def.output[0] in 'a'..'z'
 
-    /** v2.7.5 — Shift কি-র ব্যাকগ্রাউন্ড: সবসময় ২dp মোটা
-     *  বর্ডার; চালু থাকলে (হাতে Shift / অটো-শিফট / ক্যাপস লক)
-     *  ভেতরটা ভরা (ইনফিল), বন্ধ থাকলে শুধু বর্ডার। */
+    /** v2.7.6 — Shift কি-র ব্যাকগ্রাউন্ড: বর্ডার নেই (v2.7.5-এর
+     *  ২dp বর্ডার ভুল ছিল — মুরাদ বর্ডার চাননি); চালু থাকলে
+     *  (হাতে Shift / অটো-শিফট / ক্যাপস লক) ভেতরটা ভরা
+     *  (ইনফিল), বন্ধ থাকলে ট্রান্সপারেন্ট। */
     private fun shiftKeyBackground(active: Boolean): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(10).toFloat()
+            cornerRadius = keyCornerRadius()
             setColor(if (active) specialBg() else Color.TRANSPARENT)
-            setStroke(dp(2), altTextColor())
         }
+
+    /** কি-র কোণার গোল: কি-শেপ সেটিং মানে (Rounded → ১০dp,
+     *  Square → ০)। স্পেস/Shift/Enter-এর ব্যাকগ্রাউন্ডে ব্যবহার
+     *  হয় (v2.7.6 — স্পেসে 0f হার্ডকোড করা ছিল বলে Rounded-এও
+     *  স্কয়ার থাকত)। */
+    private fun keyCornerRadius(): Float =
+        if (keyShape == "square") 0f else dp(10).toFloat()
 
     /** v2.7.5 — Space বারের ভরাট: হালকা ধূসর (বর্ডার নেই)। */
     private fun spaceFillColor() = specialBg()
 
     /** v2.7.5 — Enter-এর বর্ডার: ০.৫dp হেয়ারলাইন — স্পেসের
-     *  পুরনো ১dp বর্ডারের চেয়ে চিকন; ভেতর ট্রান্সপারেন্ট। */
+     *  পুরনো ১dp বর্ডারের চেয়ে চিকন; ভেতর ট্রান্সপারেন্ট।
+     *  v2.7.6 — Enter-ও কি-শেপ মানে (Rounded হলে গোল)। */
     private fun enterBorderBackground(): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 0f
+            cornerRadius = keyCornerRadius()
             setColor(Color.TRANSPARENT)
             setStroke(enterBorderWidthPx(), altTextColor())
         }
@@ -2291,6 +2328,24 @@ class NexaKeyboardService : InputMethodService() {
         shiftIconView?.setImageResource(
             if (locked) R.drawable.ic_shift_lock else R.drawable.ic_shift
         )
+    }
+
+    /** v2.7.6 — শুধু অক্ষরের সারিগুলো জায়গাতেই নতুন করে
+     *  বানাও (টুলবার/স্ট্রিপ/প্যানেল অক্ষত থাকে) — বাংলায়
+     *  Shift সারি বদলায় বলে অক্ষর বসার পর এটা লাগে; পুরো
+     *  কীবোর্ড rebuild (refreshKeyboard) করলে দ্রুত
+     *  টাইপিংয়ে পরের ট্যাপ হারিয়ে যেত। */
+    private fun refreshRowsInPlace() {
+        val container = rowsContainerView as? LinearLayout ?: return
+        container.removeAllViews()
+        when (mode) {
+            Mode.BANGLA, Mode.ENGLISH -> addLetterRows(container)
+            Mode.SYMBOLS -> addSymbolRows(container)
+            Mode.EMOJI -> addEmojiRows(container)
+            Mode.CLIPBOARD -> addClipboardRows(container)
+            Mode.PHRASES -> addPhraseRows(container)
+        }
+        updateShiftKeyVisual()
     }
 
     private fun onCharKey(def: KeyDef) {
@@ -2319,10 +2374,15 @@ class NexaKeyboardService : InputMethodService() {
         autoShiftSuppressed = false
         if (effShift && !capsLock) {
             shift = false
-            refreshKeyboard()
-        } else {
-            updateSuggestions()
+            // v2.7.6 — পুরো কীবোর্ড rebuild নয় (HH/HI-তে পরের
+            // অক্ষর হারাত): বাংলায় Shift সারি বদলায় বলে শুধু
+            // সারিগুলো জায়গাতেই বানাও; ইংরেজিতে অক্ষরের লেবেল
+            // Shift-এ বদলায় না (সবসময় বড় হাতের দেখায়), তাই
+            // শুধু Shift কি-র চেহারা in place আপডেটই যথেষ্ট
+            // (updateSuggestions() থেকে updateShiftKeyVisual)।
+            if (mode == Mode.BANGLA) refreshRowsInPlace()
         }
+        updateSuggestions()
     }
 
     private fun onSpecialKey(type: SpecialKey) {
@@ -2662,6 +2722,11 @@ class NexaKeyboardService : InputMethodService() {
         commitVoiceBuffer()
     }
 
+    /** v2.7.6 — মাইক বাটনের স্পেশাল ব্যাকগ্রাউন্ড: হালকা
+     *  অ্যাকসেন্ট নীল (দুটো থিমেই চোখে পড়ে, চোখে লাগে না)। */
+    private fun micButtonBg() =
+        if (darkTheme) Color.parseColor("#2E4A6B") else Color.parseColor("#D3E3FD")
+
     /** টুলবারের মাইক আইকন: শুনতে থাকলে লাল tint, না শুনলে
      *  নরমাল ধূসর tint (v2.5.16 — WhatsApp-ধাঁচের vector
      *  আইকন, 🎤/🔴 emoji নয়)। */
@@ -2671,19 +2736,12 @@ class NexaKeyboardService : InputMethodService() {
         )
     }
 
-    /** v2.7.5 — ভয়েস ক্যান্সেল বাটন দেখানো/লুকানো (শোনা বা
-     *  "লিখছে" অবস্থায় দেখায়, থামলে লুকায়)। */
-    private fun updateVoiceCancelButton(show: Boolean) {
-        voiceCancelButtonView?.visibility = if (show) View.VISIBLE else View.GONE
-        updateStripVisibility()
-    }
-
     /** v2.7.5 — ভয়েস ক্যান্সেল: রেকর্ডিং থামাও, জমানো ভয়েস
      *  বাফার মুছে ফেলো, কিছুই লেখা বসবে না। Gemini "লিখছে"
      *  পর্যায়ে থাকলেও (উত্তর আসার আগে) ক্যান্সেল করলে ওই
      *  উত্তরের লেখা আর বসবে না (সেশন নম্বর বাড়িয়ে দাও)।
-     *  মাইক বাটন চাপা = থামা + লেখা বসা (আগের মতোই) — ক্যান্সেল
-     *  আলাদা বোতামে। */
+     *  মাইক বাটন চাপা = থামা + লেখা বসা (আগের মতোই) —
+     *  ক্যান্সেল = মাইক চেপে ধরা (লং-প্রেস, v2.7.6)। */
     private fun cancelVoiceTyping() {
         if (!isVoiceListening && micAnimState == 0) return
         // চলতি Gemini উত্তরের লেখা যাতে আর না বসে।
@@ -2722,7 +2780,6 @@ class NexaKeyboardService : InputMethodService() {
      *  স্থির থাকে। দুই ভয়েস পথেই (recognizer + Gemini-অডিও)
      *  একই অ্যানিমেশন। */
     private fun startMicAnimationListening() {
-        updateVoiceCancelButton(true)
         if (micAnimState == 1 && micAnimator != null) return
         micAnimState = 1
         val view = micButtonView ?: return
@@ -2739,7 +2796,6 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun startMicAnimationWriting() {
-        updateVoiceCancelButton(true)
         if (micAnimState == 2 && micAnimator != null) return
         micAnimState = 2
         val view = micButtonView ?: return
@@ -2762,7 +2818,6 @@ class NexaKeyboardService : InputMethodService() {
     private fun stopMicAnimation() {
         micAnimState = 0
         stopMicAnimatorOnly()
-        updateVoiceCancelButton(false)
         updateSuggestions()
     }
 
@@ -3668,9 +3723,8 @@ class NexaKeyboardService : InputMethodService() {
         val strip = suggestionStripView ?: return
         val hasSuggestion = suggestionViews.any { it.text.isNotEmpty() }
         val chipVisible = clipboardChipView?.visibility == View.VISIBLE
-        val cancelVisible = voiceCancelButtonView?.visibility == View.VISIBLE
         strip.visibility =
-            if (hasSuggestion || chipVisible || cancelVisible) View.VISIBLE else View.GONE
+            if (hasSuggestion || chipVisible) View.VISIBLE else View.GONE
     }
 
     // v2.7.3 — setVoiceStatus ডিলিট: স্ট্যাটাস লেখা আর সাজেশন
