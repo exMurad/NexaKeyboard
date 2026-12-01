@@ -207,6 +207,20 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.prefs(this).edit().putBoolean("autocorrect_english", checked).apply()
         }
 
+        // ---------- 8. Suggestions learning (v2.7.13 (১)) ----------
+        // কীবোর্ড মুরাদের লেখা থেকে শিখবে (ডিফল্ট: অন) — বন্ধ
+        // থাকলে নতুন কিছু শিখবে না, আগে শেখা ডেটাও সাজেশনে
+        // আসবে না; "Clear learned words" শেখা পুরো মুছে ফেলে।
+        val swLearn = findViewById<Switch>(R.id.switch_learn_suggestions)
+        swLearn.isChecked = SettingsStore.isLearnEnabled(this)
+        swLearn.setOnCheckedChangeListener { _, checked ->
+            SettingsStore.setLearnEnabled(this, checked)
+        }
+        findViewById<Button>(R.id.btn_clear_learned).setOnClickListener {
+            SettingsStore.clearLearnedWords(this)
+            Toast.makeText(this, "Learned words cleared", Toast.LENGTH_SHORT).show()
+        }
+
         // v2.5.15 — "Bangla layout" radio removed entirely: the Bijoy
         // layout was deleted, only the Gboard direct layout remains.
 

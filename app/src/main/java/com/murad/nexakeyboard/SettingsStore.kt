@@ -32,6 +32,13 @@ import org.json.JSONArray
  *  clipboard_items     String, JSON array of {"t": text, "p": pinned} (v2.7.0:
  *                      pinned items on top, unpinned trimmed to last 10)
  *  clipboard_enabled   Boolean, default true (Gboard-style clipboard on/off)
+ *  learn_suggestions   Boolean, default true (v2.7.13 (১): learn
+ *                      from typed words; off = no learning and no
+ *                      learned suggestions)
+ *  learned_words       String, JSON array of {"w": word, "c": count}
+ *                      (v2.7.13 (১): word frequency, top 300)
+ *  learned_bigrams     String, JSON array of {"p": prev, "n": next,
+ *                      "c": count} (v2.7.13 (১): next-word, top 300)
  */
 object SettingsStore {
 
@@ -54,6 +61,10 @@ object SettingsStore {
         "grammar", "tone", "askai", "rewrite", "translate", "clipboard",
         "paste", "undo", "redo", "selectall", "dictionary", "settings"
     )
+    /** v2.7.13 (৬) — টুলবারে সর্বোচ্চ ৫টা টুল (মেনু বাটন ☰ আর
+     *  মাইক ফিক্সড — এই গণনায় আসে না, সরানোও যায় না)। ৫টার
+     *  কম রাখা যাবে (০–৫), বেশির সুযোগ নেই। */
+    const val MAX_VISIBLE_TOOLBAR_ITEMS = 5
     // v2.5 default visible order (6 shortcuts): Grammar, Tone,
     // Ask AI, Rewrite, Clipboard, Settings. The older items
     // (phrases, paste, undo, redo) stay available in Settings —
@@ -207,9 +218,9 @@ object SettingsStore {
             val result = migrateToolbarOrder(ordered)
             saveToolbarOrder(context, result)
             prefs(context).edit().putBoolean("toolbar_migrated_v2711", true).apply()
-            return result
+            return result.take(MAX_VISIBLE_TOOLBAR_ITEMS)
         }
-        return ordered
+        return ordered.take(MAX_VISIBLE_TOOLBAR_ITEMS)
     }
 
     /** একবারের মাইগ্রেশন (v2.7.11): পুরনো সেভ করা অর্ডারে
@@ -252,7 +263,11 @@ object SettingsStore {
     }
 
     fun saveToolbarOrder(context: Context, order: List<String>) {
-        prefs(context).edit().putString("toolbar_order", order.joinToString(",")).apply()
+        // v2.7.13 (৬) — সেভ করার সময়ও ৫-এ ক্যাপ: পুরনো ৯-আইটেমের
+        // অর্ডার থাকলে প্রথম ৫টাই টুলবারে থাকে, বাকিগুলো
+        // hiddenToolbarOrder() দিয়ে More Features-এ যায় (মোছে না)।
+        val capped = order.take(MAX_VISIBLE_TOOLBAR_ITEMS)
+        prefs(context).edit().putString("toolbar_order", capped.joinToString(",")).apply()
     }
 
     /** v2.7.12 (৪) — "More Features"-এর ক্রম: টুলবারে
@@ -506,5 +521,85 @@ object SettingsStore {
         val removed = items.mapIndexedNotNull { i, it -> if (!it.pinned) i to it else null }
         saveClipboardItems(context, items.filter { it.pinned })
         return removed
+    }
+
+    /** v2.7.13 (১) — শেখা সাজেশন: কীবোর্ড মুরাদের লেখা থেকে
+     *  শেখে — কোন শব্দ বেশি লেখেন (ফ্রিকোয়েন্সি) আর কোন
+     *  শব্দের পর কোনটা লেখেন (bigram)। সব ফোনের ভেতরেই
+     *  (SharedPreferences, JSON) — কোথাও পাঠানো হয় না।
+     *  শীর্ষ ৩০০ শব্দ + ৩০০ bigram রাখা হয়। */
+    data class LearnedWord(val word: String, val count: Int)
+    data class LearnedBigram(val prev: String, val next: String, val count: Int)
+
+    fun isLearnEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("learn_suggestions", true)
+
+    fun setLearnEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("learn_suggestions", enabled).apply()
+    }
+
+    fun learnedWords(context: Context): List<LearnedWord> {
+        val raw = prefs(context).getString("learned_words", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = mutableListOf<LearnedWord>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val w = o.optString("w")
+                val c = o.optInt("c", 0)
+                if (w.isNotEmpty() && c > 0) out.add(LearnedWord(w, c))
+            }
+            out
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveLearnedWords(context: Context, words: List<LearnedWord>) {
+        val top = words.sortedByDescending { it.count }.take(300)
+        val arr = JSONArray()
+        top.forEach { e ->
+            val o = org.json.JSONObject()
+            o.put("w", e.word)
+            o.put("c", e.count)
+            arr.put(o)
+        }
+        prefs(context).edit().putString("learned_words", arr.toString()).apply()
+    }
+
+    fun learnedBigrams(context: Context): List<LearnedBigram> {
+        val raw = prefs(context).getString("learned_bigrams", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = mutableListOf<LearnedBigram>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val p = o.optString("p")
+                val n = o.optString("n")
+                val c = o.optInt("c", 0)
+                if (p.isNotEmpty() && n.isNotEmpty() && c > 0) out.add(LearnedBigram(p, n, c))
+            }
+            out
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveLearnedBigrams(context: Context, bigrams: List<LearnedBigram>) {
+        val top = bigrams.sortedByDescending { it.count }.take(300)
+        val arr = JSONArray()
+        top.forEach { e ->
+            val o = org.json.JSONObject()
+            o.put("p", e.prev)
+            o.put("n", e.next)
+            o.put("c", e.count)
+            arr.put(o)
+        }
+        prefs(context).edit().putString("learned_bigrams", arr.toString()).apply()
+    }
+
+    /** শেখা ডেটা পুরো মুছে ফেলো (Settings-এর Clear বাটন)। */
+    fun clearLearnedWords(context: Context) {
+        prefs(context).edit().remove("learned_words").remove("learned_bigrams").apply()
     }
 }

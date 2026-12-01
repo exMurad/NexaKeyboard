@@ -175,6 +175,8 @@ class NexaKeyboardService : InputMethodService() {
     private var lastBuiltLayoutFingerprint: String? = null
 
     private val suggestionViews = mutableListOf<TextView>()
+    /** v2.7.13 (২) — সাজেশন কলামগুলোর মাঝের ডিভাইডার লাইন। */
+    private val suggestionDividers = mutableListOf<View>()
     private var clipboardChipView: View? = null
     // v2.7.8 (৬/৭) — চিপ এখন হরাইজন্টাল LinearLayout
     // (ImageView + TextView): আইকন আর লেখা লাগোয়া, একসাথে
@@ -558,6 +560,10 @@ class NexaKeyboardService : InputMethodService() {
         toolbarOrder = SettingsStore.toolbarOrder(this)
         // v2.7.9 (৫) — ডিকশনারি: সেভ করা শর্টকাট → শব্দ।
         dictionaryEntries = SettingsStore.dictionaryEntries(this)
+        // v2.7.13 (১) — শেখা ডেটা সেটিংস থেকে মুছলে/টগল
+        // বদলালে ক্যাশ বাতিল — পরেরবার পড়ার সময় নতুন করে লোড হবে।
+        learnedWordsCache = null
+        learnedBigramsCache = null
         showNumberRow = SettingsStore.showNumberRow(this)
         // v2.5 — key font size from Settings (Small/Medium/Large).
         // v2.5.18 — অক্ষর বড় বড়, চোখে বাজবে এমন (Gboard-এর মতো
@@ -610,9 +616,10 @@ class NexaKeyboardService : InputMethodService() {
         if (keyColour == "white") Color.parseColor("#5F6368")
         else if (darkTheme) Color.parseColor("#9AA0A6") else Color.parseColor("#5F6368")
 
-    /** v2.5.16 — সাজেশন লেখা নীল নয়, নরমাল ধূসর। */
-    private fun suggestionColor() =
-        if (darkTheme) Color.parseColor("#9AA0A6") else Color.parseColor("#5F6368")
+    /** v2.7.13 (২) — সাজেশন লেখা এখন ব্রাইট (Gboard-ধাঁচে):
+     *  কি-র লেখার মতোই উজ্জ্বল — আগের ধূসর (#9AA0A6/#5F6368)
+     *  ফ্যাকাশে দেখাত বলে মুরাদ বলেছেন। */
+    private fun suggestionColor() = textColor()
 
     /** v2.5.16 — Enter বাটন নীল নয়, নরমাল ধূসর (specialBg)। */
     private fun enterBg() = specialBg()
@@ -737,19 +744,16 @@ class NexaKeyboardService : InputMethodService() {
             // v2.7.12 (৩) — গ্রিড আইকনের জায়গায় তিন
             // লাইনের (☰) আইকন (মুরাদ বেছে নিয়েছেন)।
             // v2.7.12 (৩) — মেনু বাটন: তিন লাইনের (☰) আইকন
-            // + স্পেশাল লুক — একটু বড় (ওজন ১.২৫, মাইকের
-            // মতো) + হালকা রঙের গোল ব্যাকগ্রাউন্ড (মাইকের
-            // নীল থেকে আলাদা রঙ), যাতে বোঝা যায় এটা
-            // বাকি সব টুলবার মেনুর "মা"। প্যানেল খোলা
-            // থাকলে আগের মতোই ✕ দেখায়।
+            // + স্পেশাল লুক — একটু বড় (ওজন ১.২৫, মাইকের মতো),
+            // যাতে বোঝা যায় এটা বাকি সব টুলবার মেনুর "মা"।
+            // v2.7.13 (৩) — গোল ব্যাকগ্রাউন্ড তোলা (মুরাদ
+            // ১৭:৪০): আইকন এমনিতেই বড় বলে স্পষ্ট দেখা যায় —
+            // পেছনের হালকা স্লেট-ধূসর গোল রঙ আর নেই, বাটন
+            // অন্য টুলবার আইকনের মতো ট্রান্সপারেন্ট। প্যানেল
+            // খোলা থাকলে আগের মতোই ✕ দেখায়।
             val menuButton = makeToolbarIconButton(
                 if (toolbarPanelOpen) R.drawable.ic_close else R.drawable.ic_menu_hamburger, 4
             ) { toggleToolbarPanel() }
-            menuButton.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(16).toFloat()
-                setColor(menuButtonBg())
-            }
             menuButtonView = menuButton
             toolbar.addView(
                 menuButton,
@@ -796,7 +800,21 @@ class NexaKeyboardService : InputMethodService() {
                 visibility = View.GONE
             }
             suggestionsContainerView = suggestionsBox
-            repeat(3) {
+            // v2.7.13 (২) — Gboard-ধাঁচে ৩ কলাম: কলামগুলোর
+            // মাঝে ভার্টিকাল ডিভাইডার লাইন (দাগ)।
+            repeat(3) { i ->
+                if (i > 0) {
+                    val div = View(this).apply {
+                        setBackgroundColor(Color.parseColor("#5F6368"))
+                    }
+                    suggestionDividers.add(div)
+                    suggestionsBox.addView(
+                        div,
+                        LinearLayout.LayoutParams(dp(1), dp(20)).apply {
+                            setMargins(dp(6), 0, dp(6), 0)
+                        }
+                    )
+                }
                 val tv = TextView(this).apply {
                     gravity = Gravity.CENTER
                     textSize = 16f
@@ -936,18 +954,17 @@ class NexaKeyboardService : InputMethodService() {
             // v2.5.16 — WhatsApp-ধাঁচের মাইক vector আইকন (🎤/🔴
             // emoji নয়); শুনতে থাকলে আইকন লাল tint হয়।
             // v2.7.6 — মাইক স্পেশাল: অন্য টুলবার আইকনের চেয়ে
-            // বড় (৩০dp) + হালকা অ্যাকসেন্ট রঙের গোল ব্যাকগ্রাউন্ড
-            // — ভয়েস টাইপিং এই কীবোর্ডের বিশেষ ফিচার বলে।
+            // বড় (৩০dp) — ভয়েস টাইপিং এই কীবোর্ডের বিশেষ
+            // ফিচার বলে। (v2.7.13 (৩) — গোল ব্যাকগ্রাউন্ড তোলা।)
             // চেপে ধরলে (লং-প্রেস) ভয়েস ক্যান্সেল হয় (সাজেশন
             // বারের Cancel বাটন তুলে দেওয়া হয়েছে)।
             // v2.7.10 (৩) — মাইক ছোট করা হয়নি (padding 0):
             // v2.7.6-এ মুরাদের কথায় ইচ্ছা করে বড় + স্পেশাল করা।
+            // v2.7.13 (৩) — গোল ব্যাকগ্রাউন্ড তোলা (মুরাদ
+            // ১৭:৪০): মাইক আইকন (৩০dp) এমনিতেই বড় বলে স্পষ্ট
+            // দেখা যায় — পেছনের নীল গোল রঙ আর নেই, বাটন
+            // ট্রান্সপারেন্ট (makeToolbarIconButton-এর মতোই)।
             val micButton = makeToolbarIconButton(R.drawable.ic_mic_big, 0) { toggleVoiceTyping() }
-            micButton.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(16).toFloat()
-                setColor(micButtonBg())
-            }
             micButton.setOnLongClickListener {
                 cancelVoiceTyping()
                 true
@@ -2185,6 +2202,14 @@ class NexaKeyboardService : InputMethodService() {
                         break
                     }
                 }
+                // v2.7.13 (৬) — টুলবারে সর্বোচ্চ ৫টা টুল: প্যানেল
+                // থেকে নতুন আইটেম (আগে ছিল না) যোগ হবে না —
+                // টোস্ট দেখাবে; ভেতরে রিঅর্ডার (আগে থেকে থাকা
+                // আইটেম) বাধা পাবে না।
+                if (itemKey !in toolbarOrder && toolbarOrder.size >= SettingsStore.MAX_VISIBLE_TOOLBAR_ITEMS) {
+                    toast("টুলবারে সর্বোচ্চ ৫টা টুল রাখা যাবে")
+                    return true
+                }
                 val newOrder = toolbarOrder.toMutableList()
                 newOrder.remove(itemKey)
                 newOrder.add(insertAt.coerceIn(0, newOrder.size), itemKey)
@@ -2236,6 +2261,13 @@ class NexaKeyboardService : InputMethodService() {
                 }
                 val (section, index) = target
                 if (section == "visible") {
+                    // v2.7.13 (৬) — টুলবারে সর্বোচ্চ ৫টা টুল:
+                    // নতুন আইটেম যোগ হবে না, টোস্ট দেখাবে;
+                    // ভেতরে রিঅর্ডার বাধা পাবে না।
+                    if (itemKey !in toolbarOrder && toolbarOrder.size >= SettingsStore.MAX_VISIBLE_TOOLBAR_ITEMS) {
+                        toast("টুলবারে সর্বোচ্চ ৫টা টুল রাখা যাবে")
+                        return true
+                    }
                     val newOrder = toolbarOrder.toMutableList()
                     newOrder.remove(itemKey)
                     newOrder.add(index.coerceIn(0, newOrder.size), itemKey)
@@ -2549,9 +2581,13 @@ class NexaKeyboardService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
         }
         val bottomKeys: List<Triple<String, Float, () -> Unit>> = listOf(
-            Triple("ABC", 0.85f, { onSpecialKey(SpecialKey.ABC) }),
-            Triple(",", 0.3f, { onCharKey(KeyDef(",", ",")) }),
-            Triple("?123", 0.85f, { onSpecialKey(SpecialKey.SYMBOLS_PAGE) }),
+            // v2.7.13 (৫) — ABC/?123 সরু (০.৮৫f → ০.৭f);
+            // ছাড়া জায়গা ","-কে (০.৩f → ০.৬f) — বাম গ্রুপ
+            // মোট ২.০f-ই থাকে, তাই "0" ২-৫-৮-এর নিচে মাঝখানেই
+            // থাকে (v2.6.2-এর ফিক্স অক্ষত)।
+            Triple("ABC", 0.7f, { onSpecialKey(SpecialKey.ABC) }),
+            Triple(",", 0.6f, { onCharKey(KeyDef(",", ",")) }),
+            Triple("?123", 0.7f, { onSpecialKey(SpecialKey.SYMBOLS_PAGE) }),
             Triple(d[9], 1.2f, { onCharKey(KeyDef(d[9], d[9])) }),
             Triple("=", 0.7f, { onCharKey(KeyDef("=", "=")) }),
             Triple(".", 0.5f, { onCharKey(KeyDef(".", ".")) })
@@ -4193,18 +4229,24 @@ class NexaKeyboardService : InputMethodService() {
             }
             SpecialKey.SPACE -> {
                 flushPending()
+                // v2.7.13 (১) — শব্দ শেষ হলো: শেখো (ফ্রিকোয়েন্সি + bigram)।
+                learnCurrentWord()
                 pushUndoSnapshot()
                 ic?.commitText(" ", 1)
                 updateSuggestions()
             }
             SpecialKey.DOT -> {
                 flushPending()
+                // v2.7.13 (১) — শব্দ শেষ হলো: শেখো।
+                learnCurrentWord()
                 pushUndoSnapshot()
                 ic?.commitText(if (mode == Mode.BANGLA) "।" else ".", 1)
                 updateSuggestions()
             }
             SpecialKey.ENTER -> {
                 flushPending()
+                // v2.7.13 (১) — শব্দ শেষ হলো: শেখো।
+                learnCurrentWord()
                 ic?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
                 ic?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
             }
@@ -4469,17 +4511,9 @@ class NexaKeyboardService : InputMethodService() {
         commitVoiceBuffer()
     }
 
-    /** v2.7.6 — মাইক বাটনের স্পেশাল ব্যাকগ্রাউন্ড: হালকা
-     *  অ্যাকসেন্ট নীল (দুটো থিমেই চোখে পড়ে, চোখে লাগে না)। */
-    private fun micButtonBg() =
-        if (darkTheme) Color.parseColor("#2E4A6B") else Color.parseColor("#D3E3FD")
-
-    /** v2.7.12 (৩) — মেনু বাটনের স্পেশাল ব্যাকগ্রাউন্ড:
-     *  হালকা স্লেট ধূসর গোল ব্যাকগ্রাউন্ড — মাইকের নীল
-     *  থেকে আলাদা রঙ, যাতে দুটো স্পেশাল বাটন একরকম
-     *  না দেখায়। */
-    private fun menuButtonBg() =
-        if (darkTheme) Color.parseColor("#454F63") else Color.parseColor("#DDE3EA")
+    // v2.7.13 (৩) — micButtonBg()/menuButtonBg() তোলা:
+    // মাইক আর ☰-র গোল ব্যাকগ্রাউন্ড আর নেই (মুরাদ ১৭:৪০) —
+    // দুটো বাটনই এখন অন্য টুলবার আইকনের মতো ট্রান্সপারেন্ট।
 
     /** টুলবারের মাইক আইকন: শুনতে থাকলে লাল tint, না শুনলে
      *  নরমাল ধূসর tint (v2.5.16 — WhatsApp-ধাঁচের vector
@@ -5527,6 +5561,96 @@ class NexaKeyboardService : InputMethodService() {
         return if (idx >= 0) text.substring(idx + 1) else text
     }
 
+    // ---------- v2.7.13 (১) — শেখা সাজেশন ----------
+    // কীবোর্ড মুরাদের লেখা থেকে শেখে: কোন শব্দ বেশি লেখেন
+    // (ফ্রিকোয়েন্সি) আর কোন শব্দের পর কোনটা লেখেন (bigram)।
+    // শেখা সম্পূর্ণ ফোনের ভেতরেই (SettingsStore — JSON);
+    // সুইচ বন্ধ থাকলে শেখাও বন্ধ, সাজেশনেও আসবে না।
+    private var learnedWordsCache: MutableMap<String, SettingsStore.LearnedWord>? = null
+    private var learnedBigramsCache: MutableList<SettingsStore.LearnedBigram>? = null
+
+    private fun ensureLearnedLoaded() {
+        if (learnedWordsCache == null) {
+            learnedWordsCache = SettingsStore.learnedWords(this)
+                .associateBy { it.word.lowercase() }.toMutableMap()
+        }
+        if (learnedBigramsCache == null) {
+            learnedBigramsCache = SettingsStore.learnedBigrams(this).toMutableList()
+        }
+    }
+
+    /** শেখার যোগ্য শব্দ: অন্তত ২ অক্ষর, ৩০-এর বেশি নয়, অন্তত একটা অক্ষর থাকতে হবে (সংখ্যা/চিহ্ন-শুধু নয়)। */
+    private fun isLearnWordOk(word: String): Boolean {
+        if (word.length < 2 || word.length > 30) return false
+        return word.any { it.isLetter() }
+    }
+
+    /** চলতি শব্দটা শেষ হলো (স্পেস/দাঁড়ি/এন্টার/সাজেশন-ট্যাপ) — শেখো: ফ্রিকোয়েন্সি + আগের শব্দের সাথে bigram। */
+    private fun learnCommittedWord(word: String, prevWord: String) {
+        if (!SettingsStore.isLearnEnabled(this)) return
+        if (!isLearnWordOk(word)) return
+        ensureLearnedLoaded()
+        val key = word.lowercase()
+        val words = learnedWordsCache!!
+        val old = words[key]
+        words[key] = SettingsStore.LearnedWord(word, (old?.count ?: 0) + 1)
+        val prev = prevWord.trim()
+        if (prev.isNotEmpty() && isLearnWordOk(prev)) {
+            val bigrams = learnedBigramsCache!!
+            val idx = bigrams.indexOfFirst { it.prev.lowercase() == prev.lowercase() && it.next.lowercase() == key }
+            if (idx >= 0) {
+                val b = bigrams[idx]
+                bigrams[idx] = b.copy(count = b.count + 1)
+            } else {
+                bigrams.add(SettingsStore.LearnedBigram(prev, word, 1))
+            }
+            SettingsStore.saveLearnedBigrams(this, bigrams)
+        }
+        SettingsStore.saveLearnedWords(this, words.values.toList())
+    }
+
+    /** ফিল্ডে কার্সরের আগের শব্দ (চলতি শব্দটা বাদে)। */
+    private fun wordBeforeCurrentWord(current: String): String {
+        val text = currentInputConnection?.getTextBeforeCursor(80, 0)?.toString() ?: return ""
+        var t = text
+        if (current.isNotEmpty() && t.endsWith(current)) t = t.substring(0, t.length - current.length)
+        t = t.trimEnd()
+        val idx = t.indexOfLast { it == ' ' || it == '\n' || it == '\t' || it == ',' || it == '.' || it == '।' || it == '!' || it == '?' }
+        return if (idx >= 0) t.substring(idx + 1) else t
+    }
+
+    /** চলতি শব্দটা শেখো — স্পেস/দাঁড়ি/এন্টার চাপার ঠিক আগে ডাকো (শব্দটা এখনো ফিল্ডে আছে)। */
+    private fun learnCurrentWord() {
+        if (!SettingsStore.isLearnEnabled(this)) return
+        val word = currentWord()
+        if (word.isEmpty()) return
+        learnCommittedWord(word, wordBeforeCurrentWord(word))
+    }
+
+    /** চলতি prefix-এর সাথে মিলে এমন শেখা শব্দ — ফ্রিকোয়েন্সি বেশি আগে; টাইপ করা শব্দ ক্যাপিটালে শুরু হলে সাজেশনও ক্যাপিটালে। */
+    private fun learnedPrefixSuggestions(prefix: String): List<String> {
+        ensureLearnedLoaded()
+        val lower = prefix.lowercase()
+        val capitalised = prefix.isNotEmpty() && prefix[0].isUpperCase()
+        return learnedWordsCache!!.values
+            .filter { it.word.lowercase().startsWith(lower) && it.word.lowercase() != lower }
+            .sortedByDescending { it.count }
+            .take(3)
+            .map { if (capitalised) it.word.replaceFirstChar { c -> c.uppercaseChar() } else it.word }
+    }
+
+    /** আগের শব্দের পর যা লেখেন — bigram (যেমন "ভালো"-র পর "আছেন")। */
+    private fun learnedNextWords(prevWord: String): List<String> {
+        if (prevWord.isEmpty()) return emptyList()
+        ensureLearnedLoaded()
+        val prevLower = prevWord.lowercase()
+        return learnedBigramsCache!!
+            .filter { it.prev.lowercase() == prevLower }
+            .sortedByDescending { it.count }
+            .take(3)
+            .map { it.next }
+    }
+
     private fun updateSuggestions() {
         // v2.7.7 — সাজেশন বার আর আলাদা সারি নয় (৬ নম্বর) —
         // শব্দের সাজেশন এখন টুলবারের একটাই স্ট্রিপে দেখায়
@@ -5544,17 +5668,45 @@ class NexaKeyboardService : InputMethodService() {
         // (সেভ করা শর্টকাটের কেস বদলায় না)।
         val dictExpansion = dictionaryEntries.firstOrNull { it.shortcut.equals(word, ignoreCase = true) }?.word
         dictionaryExpansion = dictExpansion
-        val list = if (enabled && word.length >= 1) {
+        // v2.7.13 (১) — শেখা: prefix-মিল (ফ্রিকোয়েন্সি-ক্রমে) +
+        // শব্দ শেষে পরের শব্দ (bigram)। সুইচ বন্ধ থাকলে শেখা
+        // ডেটা ব্যবহার হয় না (আগে শেখাটাও নয়)।
+        val learnOn = SettingsStore.isLearnEnabled(this)
+        val learnedPrefix = if (learnOn && word.isNotEmpty()) learnedPrefixSuggestions(word) else emptyList()
+        val engineList = if (enabled && word.length >= 1) {
             SuggestionEngine.suggest(word, isBangla)
         } else {
             emptyList()
         }
+        val nextWords = if (learnOn && word.isEmpty()) {
+            learnedNextWords(wordBeforeCurrentWord(""))
+        } else {
+            emptyList()
+        }
+        // v2.7.13 (২) — Gboard-ধাঁচে ৩ স্লট: বামে টাইপ করা
+        // লেখাটাই, মাঝে সেরা সাজেশন (বোল্ড), ডানে আরেকটা।
+        // শেখা সাজেশন ইঞ্জিনের আগে; ডিকশনারি এক্সপ্যানশন
+        // আগের মতোই প্রথম স্লটে। একটাও সাজেশন না থাকলে
+        // স্ট্রিপ খালি থাকে (মেনু ফেরে — আগের মতোই)।
+        val merged = (learnedPrefix + engineList).distinctBy { it.lowercase() }
+        val slots: List<String> = when {
+            dictExpansion != null ->
+                (listOf(dictExpansion) + merged.filter { it.lowercase() != dictExpansion.lowercase() }).take(3)
+            word.isNotEmpty() && merged.isNotEmpty() ->
+                (listOf(word) + merged.filter { it.lowercase() != word.lowercase() }).take(3)
+            word.isEmpty() && nextWords.isNotEmpty() -> nextWords.take(3)
+            else -> emptyList()
+        }
+        val middleIsBest = slots.size >= 2 && word.isNotEmpty()
         for (i in suggestionViews.indices) {
-            suggestionViews[i].text = if (i == 0 && dictExpansion != null) {
-                dictExpansion
-            } else {
-                list.getOrNull(i) ?: ""
-            }
+            val slotText = slots.getOrNull(i) ?: ""
+            suggestionViews[i].text = slotText
+            suggestionViews[i].visibility = if (slotText.isNotEmpty()) View.VISIBLE else View.GONE
+            suggestionViews[i].setTypeface(null, if (i == 1 && middleIsBest) Typeface.BOLD else Typeface.NORMAL)
+        }
+        for (i in suggestionDividers.indices) {
+            suggestionDividers[i].visibility =
+                if (slots.getOrNull(i) != null && slots.getOrNull(i + 1) != null) View.VISIBLE else View.GONE
         }
         updateClipboardChip()
         updateStripState()
@@ -5770,9 +5922,12 @@ class NexaKeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         pushUndoSnapshot()
         val word = currentWord()
+        val prevWord = wordBeforeCurrentWord(word)
         if (word.isNotEmpty()) ic.deleteSurroundingText(word.length, 0)
         pendingPreBase = null
         ic.commitText("$suggestion ", 1)
+        // v2.7.13 (১) — সাজেশন ট্যাপে বসানো শব্দটাও শেখো।
+        learnCommittedWord(suggestion.trim(), prevWord)
         updateSuggestions()
     }
 }

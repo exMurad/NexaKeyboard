@@ -80,31 +80,41 @@ object GeminiClient {
         }.start()
     }
 
+    /** v2.7.13 (৪) — Refine ভয়েসের প্রম্পট (দুটো পাথেই):
+     *  কথা গুছিয়ে সুন্দর করে দেবে — পুনরাবৃত্তি/ফিলার সরাবে,
+     *  ভাঙা ক্রম ঠিক করবে — কিন্তু যে ভাষায়/ঢঙে বলা হয়েছে
+     *  সেই ভাষাই থাকবে (চলতি → চলতি, সাধু → সাধু); ফরমাল
+     *  বানাবে না। Professional-এর প্রম্পট আলাদা (নিচে)। */
+    private fun refineVoicePrompt(raw: String): String =
+        "You are cleaning up a voice-typing transcript into clear, " +
+        "natural written text. First fix the transcript: remove repeated " +
+        "words and phrases, drop filler words like 'um' and 'uh' and " +
+        "repeated self-corrections, and reorder broken fragments into " +
+        "natural, well-ordered sentences. Fix words that were misheard, " +
+        "using the context to choose the right word. Then add correct " +
+        "punctuation: end each sentence with a full stop ('।' for Bengali " +
+        "text, '.' for English text), and add commas, question marks and " +
+        "exclamation marks wherever they fit. IMPORTANT: if a sentence is " +
+        "a question (for example in Bengali 'কেমন আছেন', 'কি খবর', " +
+        "'কবে আসবে', or in English a sentence starting with what/where/" +
+        "when/why/how), end it with a question mark '?', NOT with a full " +
+        "stop '।' or '.'. Only ordinary statements end with '।' (Bengali) " +
+        "or '.' (English). IMPORTANT: keep the speaker's own register — if " +
+        "they spoke in colloquial everyday language, keep it colloquial; " +
+        "if they spoke formally, keep it formal. Do NOT make the text " +
+        "formal. Keep the meaning exactly and keep the same language as " +
+        "the transcript (use Bengali punctuation for Bengali text). If the " +
+        "transcript is Bengali written in Latin (Roman) letters, rewrite " +
+        "those Bengali words in Bengali script — but genuine English words " +
+        "must stay in Latin letters (for example 'I love you' must stay " +
+        "'I love you', never 'আই লাভ ইউ'). Write every word in the script " +
+        "of the language it was spoken in: Bengali words in Bengali " +
+        "script, English words in Latin letters. Return ONLY the refined " +
+        "text, with no explanation and no quotes around it.\n\n" +
+        "Transcript:\n$raw"
+
     fun refineVoiceText(raw: String, apiKey: String, callback: (String?) -> Unit) {
-        val prompt = "You are cleaning up a voice-typing transcript. " +
-            "The transcript may contain several sentences spoken one after " +
-            "another — punctuate every sentence correctly, keeping them in " +
-            "the same order. " +
-            "Add correct punctuation: end each sentence with a full stop " +
-            "('।' for Bengali text, '.' for English text), and add commas, " +
-            "question marks and exclamation marks wherever they fit. " +
-            "IMPORTANT: if a sentence is a question (for example in Bengali " +
-            "'কেমন আছেন', 'কি খবর', 'কবে আসবে', or in English a sentence " +
-            "starting with what/where/when/why/how), end it with a question " +
-            "mark '?', NOT with a full stop '।' or '.'. Only ordinary " +
-            "statements end with '।' (Bengali) or '.' (English). Fix words " +
-            "that were misheard, using the context to choose the right word. " +
-            "Keep the meaning exactly and keep the same language as the " +
-            "transcript (use Bengali punctuation for Bengali text). If the " +
-            "transcript is Bengali written in Latin (Roman) letters, rewrite those " +
-            "Bengali words in Bengali script — but genuine English words must " +
-            "stay in Latin letters (for example 'I love you' must stay " +
-            "'I love you', never 'আই লাভ ইউ'). Write every word in the script " +
-            "of the language it was spoken in: Bengali words in Bengali " +
-            "script, English words in Latin letters. Drop filler " +
-            "words like 'um', 'uh' and repeated self-corrections, and return ONLY " +
-            "the refined text, with no explanation and no quotes around it.\n\n" +
-            "Transcript:\n$raw"
+        val prompt = refineVoicePrompt(raw)
         generate(prompt, apiKey, callback)
     }
 
@@ -114,30 +124,7 @@ object GeminiClient {
         apiKey: String,
         callback: (GeminiResult) -> Unit
     ) {
-        val prompt = "You are cleaning up a voice-typing transcript. " +
-            "The transcript may contain several sentences spoken one after " +
-            "another — punctuate every sentence correctly, keeping them in " +
-            "the same order. " +
-            "Add correct punctuation: end each sentence with a full stop " +
-            "('।' for Bengali text, '.' for English text), and add commas, " +
-            "question marks and exclamation marks wherever they fit. " +
-            "IMPORTANT: if a sentence is a question (for example in Bengali " +
-            "'কেমন আছেন', 'কি খবর', 'কবে আসবে', or in English a sentence " +
-            "starting with what/where/when/why/how), end it with a question " +
-            "mark '?', NOT with a full stop '।' or '.'. Only ordinary " +
-            "statements end with '।' (Bengali) or '.' (English). Fix words " +
-            "that were misheard, using the context to choose the right word. " +
-            "Keep the meaning exactly and keep the same language as the " +
-            "transcript (use Bengali punctuation for Bengali text). If the " +
-            "transcript is Bengali written in Latin (Roman) letters, rewrite those " +
-            "Bengali words in Bengali script — but genuine English words must " +
-            "stay in Latin letters (for example 'I love you' must stay " +
-            "'I love you', never 'আই লাভ ইউ'). Write every word in the script " +
-            "of the language it was spoken in: Bengali words in Bengali " +
-            "script, English words in Latin letters. Drop filler " +
-            "words like 'um', 'uh' and repeated self-corrections, and return ONLY " +
-            "the refined text, with no explanation and no quotes around it.\n\n" +
-            "Transcript:\n$raw"
+        val prompt = refineVoicePrompt(raw)
         generateDetailed(prompt, apiKey, callback)
     }
 
@@ -151,33 +138,34 @@ object GeminiClient {
         apiKey: String,
         callback: (GeminiResult) -> Unit
     ) {
-        val prompt = "You are cleaning up a voice-typing transcript. " +
-            "The transcript may contain several sentences spoken one after " +
-            "another — punctuate every sentence correctly, keeping them in " +
-            "the same order. " +
-            "Add correct punctuation: end each sentence with a full stop " +
-            "('।' for Bengali text, '.' for English text), and add commas, " +
-            "question marks and exclamation marks wherever they fit. " +
-            "IMPORTANT: if a sentence is a question (for example in Bengali " +
+        // v2.7.13 (৪) — Professional: ফরমাল রিরাইটই মূল কাজ
+        // (শুরুতেই নির্দেশ — আগের প্রম্পট Refine-এর হুবহু কপি +
+        // শেষে এক লাইন 'formal' ছিল বলে মডেল প্রায় কিছুই বদলাত না)।
+        val prompt = "You are rewriting a voice-typing transcript in a " +
+            "professional, formal tone. This is the main task: no matter " +
+            "how casual or colloquial the speaker was, the output MUST be " +
+            "formal and polite written language — rewrite every sentence " +
+            "formally, even short casual ones; do not return the input " +
+            "unchanged. First clean the transcript: remove repeated words " +
+            "and phrases, drop filler words like 'um' and 'uh' and repeated " +
+            "self-corrections, reorder broken fragments into natural " +
+            "sentences, and fix words that were misheard using the context. " +
+            "Then write it in a professional, formal tone, keeping the " +
+            "meaning exactly and the same language (Bengali stays Bengali, " +
+            "English stays English). Add correct punctuation: end each " +
+            "sentence with a full stop ('।' for Bengali text, '.' for " +
+            "English text), and add commas, question marks and exclamation " +
+            "marks wherever they fit. A question (for example in Bengali " +
             "'কেমন আছেন', 'কি খবর', 'কবে আসবে', or in English a sentence " +
-            "starting with what/where/when/why/how), end it with a question " +
-            "mark '?', NOT with a full stop '।' or '.'. Only ordinary " +
-            "statements end with '।' (Bengali) or '.' (English). Fix words " +
-            "that were misheard, using the context to choose the right word. " +
-            "Keep the meaning exactly and keep the same language as the " +
-            "transcript (use Bengali punctuation for Bengali text). If the " +
-            "transcript is Bengali written in Latin (Roman) letters, rewrite those " +
-            "Bengali words in Bengali script — but genuine English words must " +
-            "stay in Latin letters (for example 'I love you' must stay " +
-            "'I love you', never 'আই লাভ ইউ'). Write every word in the script " +
-            "of the language it was spoken in: Bengali words in Bengali " +
-            "script, English words in Latin letters. Drop filler " +
-            "words like 'um', 'uh' and repeated self-corrections. Finally, " +
-            "you MUST rewrite the result in a professional, formal tone — " +
-            "do not return the input unchanged; even short casual sentences " +
-            "must become formal and polite — keeping the meaning and the " +
-            "language exactly the same. Return ONLY the " +
-            "rewritten text, with no explanation and no quotes around it.\n\n" +
+            "starting with what/where/when/why/how) ends with '?', NOT with " +
+            "a full stop. If the transcript is Bengali written in Latin " +
+            "(Roman) letters, rewrite those Bengali words in Bengali script " +
+            "— but genuine English words must stay in Latin letters (for " +
+            "example 'I love you' must stay 'I love you', never 'আই লাভ ইউ'). " +
+            "Write every word in the script of the language it was spoken " +
+            "in: Bengali words in Bengali script, English words in Latin " +
+            "letters. Return ONLY the rewritten text, with no explanation " +
+            "and no quotes around it.\n\n" +
             "Transcript:\n$raw"
         generateDetailed(prompt, apiKey, callback)
     }
@@ -294,10 +282,13 @@ object GeminiClient {
      *  পরিষ্কার করে শুধু লেখাটা ফেরত দেয়। */
     private fun postAudio(audioBytes: ByteArray, apiKey: String, verbatim: Boolean = false, professional: Boolean = false): GeminiResult {
         val prompt = if (verbatim) {
+            // v2.7.13 (৪) — Original: হুবহু শব্দ, শুধু দাঁড়ি-কমা বসবে।
             "Transcribe the speech in this audio exactly as spoken, " +
-                "word for word. Do not correct grammar, do not add " +
-                "punctuation that was not spoken, do not rewrite " +
-                "anything. Write every word in the script of the language " +
+                "word for word. Do not correct grammar, do not change, " +
+                "drop or reorder any word. ONLY add punctuation: end " +
+                "sentences with '।' (Bengali) or '.' (English), end " +
+                "questions with '?', and add commas where they fit " +
+                "naturally. Write every word in the script of the language " +
                 "it was spoken in: Bengali words in Bengali script, " +
                 "English words in Latin letters (for example 'I love you' " +
                 "stays 'I love you'). Roman-letter Bengali words should " +
@@ -305,33 +296,46 @@ object GeminiClient {
                 "transcription, with no explanation and no quotes " +
                 "around it."
         } else if (professional) {
-            "Transcribe the speech in this audio exactly, in the " +
-                "language spoken. Write every word in the script of the " +
-                "language it was spoken in: Bengali words in Bengali " +
-                "script, English words in Latin letters (for example " +
-                "'I love you' stays 'I love you'). Bengali words spoken " +
-                "in Roman letters should be written in Bengali script. " +
-                "Add proper punctuation: a question " +
-                "ends with '?', a statement ends with '।' (Bengali) or " +
-                "'.' (English), and add commas where they fit naturally. " +
-                "Then you MUST rewrite the transcription in a " +
-                "professional, formal tone — do not return the " +
-                "transcription unchanged; even short casual sentences " +
-                "must become formal and polite — keeping the meaning " +
-                "and the language exactly the same. Return ONLY the " +
+            // v2.7.13 (৪) — Professional: ফরমাল রিরাইটই মূল কাজ
+            // (শুরুতেই নির্দেশ — আগের 'Transcribe exactly' শুরু
+            // + শেষে এক লাইন 'formal' ছিল বলে মডেল বদলাত না)।
+            "Listen to the speech in this audio and rewrite it in a " +
+                "professional, formal tone — this is the main task: no " +
+                "matter how casual or colloquial the speaker was, the " +
+                "output MUST be formal and polite written language; do " +
+                "not return the transcription unchanged; even short casual " +
+                "sentences must become formal and polite. First clean up " +
+                "the speech: remove repeated words and phrases and filler " +
+                "words, fix broken word order into natural sentences. Keep " +
+                "the meaning and the language exactly the same (Bengali " +
+                "stays Bengali, English stays English). Write every word " +
+                "in the script of the language it was spoken in: Bengali " +
+                "words in Bengali script, English words in Latin letters " +
+                "(for example 'I love you' stays 'I love you'). Bengali " +
+                "words spoken in Roman letters should be written in Bengali " +
+                "script. Add proper punctuation: a question ends with '?', " +
+                "a statement ends with '।' (Bengali) or '.' (English), and " +
+                "add commas where they fit naturally. Return ONLY the " +
                 "rewritten text, with no explanation and no quotes " +
                 "around it."
         } else {
-            "Transcribe the speech in this audio exactly, in the " +
-                "language spoken. Write every word in the script of the " +
-                "language it was spoken in: Bengali words in Bengali " +
-                "script, English words in Latin letters (for example " +
-                "'I love you' stays 'I love you'). Bengali words spoken " +
-                "in Roman letters should be written in Bengali script. " +
-                "Add proper punctuation: a question " +
-                "ends with '?', a statement ends with '।' (Bengali) or " +
-                "'.' (English), and add commas where they fit naturally. " +
-                "Keep the sentences in the order spoken. Return ONLY the " +
+            // v2.7.13 (৪) — Refine: গুছিয়ে সুন্দর করবে, ভাষা/ঢঙ
+            // একই থাকবে (চলতি → চলতি, সাধু → সাধু); ফরমাল নয়।
+            "Transcribe the speech in this audio, then clean it up into " +
+                "clear, natural written text: remove repeated words and " +
+                "phrases and filler words, fix broken word order into " +
+                "natural sentences, fix words that were misheard using the " +
+                "context. Keep the speaker's own register — if they spoke " +
+                "in colloquial everyday language, keep it colloquial; if " +
+                "they spoke formally, keep it formal. Do NOT make the text " +
+                "formal. Keep the meaning exactly. Write every word in the " +
+                "script of the language it was spoken in: Bengali words in " +
+                "Bengali script, English words in Latin letters (for " +
+                "example 'I love you' stays 'I love you'). Bengali words " +
+                "spoken in Roman letters should be written in Bengali " +
+                "script. Add proper punctuation: a question ends with '?', " +
+                "a statement ends with '।' (Bengali) or '.' (English), and " +
+                "add commas where they fit naturally. Return ONLY the " +
                 "transcription, with no explanation and no quotes around it."
         }
         val audioBase64 = android.util.Base64.encodeToString(audioBytes, android.util.Base64.NO_WRAP)

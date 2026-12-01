@@ -416,6 +416,47 @@
                 android:textColor="#FFFFFF" />
         </LinearLayout>
 
+        <!-- 8. Suggestions learning — v2.7.13 (১): কীবোর্ড মুরাদের
+             লেখা থেকে শিখবে (ফ্রিকোয়েন্সি + পরের শব্দ) — সব
+             ফোনের ভেতরেই; বন্ধ করলে শেখাও বন্ধ, সাজেশনেও আসবে না। -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="8. Suggestions learning"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_section_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <Switch
+                android:id="@+id/switch_learn_suggestions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="Learn from my typing (Default: on)"
+                android:textColor="#FFFFFF" />
+
+            <Button
+                android:id="@+id/btn_clear_learned"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_dark_button"
+                android:padding="12dp"
+                android:text="Clear learned words"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
         <!-- 8. Dictionary — v2.7.10 (২)-এ টুলবারে নেওয়া হয়েছে (মুরাদের সংশোধন);
              সেটিংসের সেকশন তোলা; ডেটা (dictionary_entries) অক্ষত। -->
 
