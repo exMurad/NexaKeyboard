@@ -181,7 +181,9 @@ class NexaKeyboardService : InputMethodService() {
     // আলাদা ভিউ আর নেই (৬ নম্বর) — suggestionStripView তোলা।
     private var toolbarCenterView: LinearLayout? = null
     private var suggestionsContainerView: LinearLayout? = null
-    private var voiceStatusView: TextView? = null
+    // v2.7.9 (৩) — ভয়েস স্ট্যাটাসের কন্টেইনার (শব্দ + ডট) —
+    // আগে একটাই TextView ছিল, ডট বাড়লে শব্দটাও সরে যেত।
+    private var voiceStatusView: LinearLayout? = null
     private var voiceCancelButtonView: TextView? = null
     private var menuButtonView: ImageButton? = null
     private var voiceDotsHandler = Handler(Looper.getMainLooper())
@@ -193,6 +195,30 @@ class NexaKeyboardService : InputMethodService() {
     // মুরাদ ০৯:২৪-এ পরিষ্কার করেছেন)।
     private var voiceNoInputActive = false
     private var voiceNoInputRunnable: Runnable? = null
+    // v2.7.9 (৬) — "কোন ভয়েস ইনপুট পাওয়া যায়নি" শুধু
+    // মাইক চেপে নীরব থাকলেই আসবে — গেট ফ্ল্যাগ: মাইক চাপলেই
+    // সেট হয়, দেখানোর পর/ক্যান্সেলে/ফিল্ড বদলে মুছে যায়।
+    // (v2.7.8-এ গেট ছিল না বলে onFinishInputView থেকে থামার
+    // ফ্লো (commitVoiceBuffer, খালি বাফার) প্রতিবার ফিল্ড
+    // বদলে লেখাটা দেখাত — মাইক না চাপলেও।)
+    private var voiceNoInputAllowed = false
+    // v2.7.9 (৫) — ডিকশনারি: সেভ করা শর্টকাট → শব্দ।
+    private var dictionaryEntries: List<SettingsStore.DictionaryEntry> = emptyList()
+    private var dictionaryExpansion: String? = null
+    // v2.7.9 (৩) — ভয়েস স্ট্যাটাস: শব্দ আর ডট আলাদা ভিউ —
+    // শব্দ নিজের জায়গায় স্থির, শুধু ডট বাড়বে-কমবে।
+    private var voiceStatusWordView: TextView? = null
+    private var voiceStatusDotsView: TextView? = null
+    // v2.7.9 (২) — Shift চালু থাকলে তীরের ভেতরে ধূসর ফিল
+    // (আউটলাইন আইকনের পেছনের ভিউ)।
+    private var shiftFillView: ImageView? = null
+    // v2.7.9 (১) — টাচ চলছে কিনা: ডাউন থাকা pointer-দের id
+    // (খালি না থাকলে rebuild স্থগিত থাকে); ফাঁকায় পড়া
+    // টাচের pointerId → টার্গেট কি।
+    private val activeTouchPointers = mutableSetOf<Int>()
+    private val gapTouchTargets = mutableMapOf<Int, View>()
+    private var pendingRowRefresh = false
+    private var pendingKeyboardRefresh = false
     private var lastPastedClipboardText: String? = null
     // v2.7.0 — Gboard-style clipboard panel state: edit mode (shows
     // Pin/Delete on each card) and the last deleted item, so its
@@ -378,6 +404,11 @@ class NexaKeyboardService : InputMethodService() {
         capsLock = false
         autoShiftSuppressed = false
         pendingPreBase = null
+        // v2.7.9 (১) — ফিল্ড বদলে পুরনো টাচ-দাগ মুছে স্থগিত
+        // রিফ্রেশ চালাও (কীবোর্ড লুকানোর সময় টাচ শেষ হয়)।
+        activeTouchPointers.clear()
+        gapTouchTargets.clear()
+        runPendingRefreshes()
         updateSuggestions()
     }
 
@@ -397,6 +428,13 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.7 (১৪) — কীবোর্ড সত্যিই লুকালো: পরেরবার দেখা
         // দিলে হোম ভিউতে ফিরবে (onStartInputView দেখো)।
         inputViewWasFinished = true
+        // v2.7.9 (৬) — কীবোর্ড লুকানো/ফিল্ড বদল: "কোন ভয়েস
+        // ইনপুট পাওয়া যায়নি" কখনো আসবে না — গেট বন্ধ +
+        // চলমান মেসেজ সরাও, তারপর মাইক থামাও।
+        voiceNoInputAllowed = false
+        clearVoiceNoInput()
+        activeTouchPointers.clear()
+        gapTouchTargets.clear()
         // v2.5.7 — কীবোর্ড বন্ধ হলে মাইকও থামবে, চালু থাকবে না।
         stopVoiceTyping()
         super.onFinishInputView(finishingInput)
@@ -427,6 +465,8 @@ class NexaKeyboardService : InputMethodService() {
         autocorrectBangla = SettingsStore.autocorrectBangla(this)
         autocorrectEnglish = SettingsStore.autocorrectEnglish(this)
         toolbarOrder = SettingsStore.toolbarOrder(this)
+        // v2.7.9 (৫) — ডিকশনারি: সেভ করা শর্টকাট → শব্দ।
+        dictionaryEntries = SettingsStore.dictionaryEntries(this)
         showNumberRow = SettingsStore.showNumberRow(this)
         // v2.5 — key font size from Settings (Small/Medium/Large).
         // v2.5.18 — অক্ষর বড় বড়, চোখে বাজবে এমন (Gboard-এর মতো
@@ -550,6 +590,8 @@ class NexaKeyboardService : InputMethodService() {
         toolbarCenterView = null
         suggestionsContainerView = null
         voiceStatusView = null
+        voiceStatusWordView = null
+        voiceStatusDotsView = null
         voiceCancelButtonView = null
         menuButtonView = null
         toolbarPanelView = null
@@ -559,7 +601,16 @@ class NexaKeyboardService : InputMethodService() {
         lastShownShiftState = null
         lastLabelShiftState = null
         shiftIconView = null
+        shiftFillView = null
         lastShownCapsLock = null
+        // v2.7.9 (৬) — রিবিল্ডে পুরনো "কোন ভয়েস ইনপুট পাওয়া
+        // যায়নি" লেখার দাগ থাকবে না (শুধু দেখানোর অবস্থা —
+        // গেট নয়); পুরো রিবিল্ড হলে স্থগিত রিফ্রেশও বাতিল।
+        voiceNoInputActive = false
+        voiceNoInputRunnable?.let { voiceDotsHandler.removeCallbacks(it) }
+        voiceNoInputRunnable = null
+        pendingRowRefresh = false
+        pendingKeyboardRefresh = false
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor())
@@ -657,16 +708,36 @@ class NexaKeyboardService : InputMethodService() {
                 suggestionsBox,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
-            // ভয়েস স্ট্যাটাস: বোল্ড "শুনছি....." / "লিখছি....."
-            // (ডট অ্যানিমেশন updateStripState থেকে চলে)।
-            val voiceStatus = TextView(this).apply {
+            // v2.7.9 (৩) — ভয়েস স্ট্যাটাস: শব্দ ("শুনছি"/
+            // "লিখছি") আর ডট আলাদা TextView — শব্দ নিজের
+            // জায়গায় স্থির থাকবে, শুধু ডট বাড়বে-কমবে (আগে
+            // একটাই TextView সেন্টার হতো বলে ডট বাড়লে শব্দটাও
+            // সরে যেত)। ডটের ভিউয়ের চওড়া নির্দিষ্ট (৫টা ডটের
+            // চওড়া) — ডট বাড়লে-কমলে কন্টেইনারের চওড়া বদলায় না।
+            val voiceStatus = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
-                textSize = 16f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(textColor())
                 visibility = View.GONE
             }
             voiceStatusView = voiceStatus
+            val voiceWord = TextView(this).apply {
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textColor())
+            }
+            voiceStatusWordView = voiceWord
+            voiceStatus.addView(voiceWord)
+            val voiceDots = TextView(this).apply {
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textColor())
+                val dotsWidth = paint.measureText(".....").toInt().coerceAtLeast(dp(20))
+                layoutParams = LinearLayout.LayoutParams(
+                    dotsWidth, LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            voiceStatusDotsView = voiceDots
+            voiceStatus.addView(voiceDots)
             center.addView(
                 voiceStatus,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -957,14 +1028,43 @@ class NexaKeyboardService : InputMethodService() {
             }
         )
         if (holdRepeat != null) {
+            // v2.7.9 (১) — মাল্টি-টাচ: শুধু এই কি-তে নামা
+            // pointer-ই ট্র্যাক করো (actionMasked + pointerId)।
+            var holdPointerId = -1
             key.setOnTouchListener { _, event ->
-                when (event.action) {
+                when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        holdPointerId = event.getPointerId(0)
+                        noteTouchDown(holdPointerId)
                         startHoldRepeat(holdRepeat)
                         true
                     }
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        val idx = event.actionIndex
+                        if (holdPointerId == -1 &&
+                            event.getX(idx) in 0f..key.width.toFloat() &&
+                            event.getY(idx) in 0f..key.height.toFloat()
+                        ) {
+                            holdPointerId = event.getPointerId(idx)
+                            noteTouchDown(holdPointerId)
+                            startHoldRepeat(holdRepeat)
+                        }
+                        true
+                    }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (holdPointerId != -1) {
+                            noteTouchUp(holdPointerId)
+                            holdPointerId = -1
+                        }
                         stopHoldRepeat()
+                        true
+                    }
+                    MotionEvent.ACTION_POINTER_UP -> {
+                        if (event.getPointerId(event.actionIndex) == holdPointerId) {
+                            noteTouchUp(holdPointerId)
+                            holdPointerId = -1
+                            stopHoldRepeat()
+                        }
                         true
                     }
                     else -> true
@@ -984,69 +1084,127 @@ class NexaKeyboardService : InputMethodService() {
             // (দ্রুত টাইপিংয়ে আঙুল সরে গেলেও অক্ষর বসবে);
             // ট্যাপ বাতিল হয় শুধু আঙুল কি-র এলাকা থেকে অনেক
             // দূরে সরে গেলে (tapFarOutsideKey)।
+            // v2.7.9 (১) — মাল্টি-টাচ: এই কি-র টাচটা কোন
+            // pointer-এর, সেটা id দিয়ে ট্র্যাক করো (দ্বিতীয়
+            // আঙুলের ACTION_POINTER_DOWN/UP আলাদা করে ধরো —
+            // আগে সেগুলো else-এ পড়ে ট্যাপটাই হারিয়ে যেত);
+            // rawX/rawY pointer-০-এর হয় বলে এই pointer-এর
+            // স্থানাঙ্ক ভিউ-লোকাল x/y + স্ক্রিন-অবস্থান থেকে
+            // হিসাব করো (glidePointerRaw)।
             val longClick = onLongClick
             var glideLpFired = false
             var glideLpCancelled = false
             var glideDownX = 0f
             var glideDownY = 0f
+            var glidePointerId = -1
             val glideLpRunnable = Runnable {
                 if (!glideLpCancelled) {
                     glideLpFired = true
                     longClick(key)
                 }
             }
+            fun glidePointerRaw(event: MotionEvent, id: Int): Pair<Float, Float> {
+                val idx = event.findPointerIndex(id)
+                val loc = IntArray(2)
+                key.getLocationOnScreen(loc)
+                return if (idx >= 0) {
+                    (loc[0] + event.getX(idx)) to (loc[1] + event.getY(idx))
+                } else {
+                    event.rawX to event.rawY
+                }
+            }
+            fun glideStartDown(event: MotionEvent, id: Int) {
+                glideLpFired = false
+                glideLpCancelled = false
+                glidePointerId = id
+                val (rx, ry) = glidePointerRaw(event, id)
+                glideDownX = rx
+                glideDownY = ry
+                noteTouchDown(id)
+                key.postDelayed(
+                    glideLpRunnable,
+                    ViewConfiguration.getLongPressTimeout().toLong()
+                )
+            }
+            fun glideFinishUp(event: MotionEvent, id: Int) {
+                key.removeCallbacks(glideLpRunnable)
+                val (rx, ry) = glidePointerRaw(event, id)
+                if (glideLpFired) {
+                    // v2.7.6 — পপআপ দেখিয়ে তারপর বসানো:
+                    // একটাই alt থাকলে সেটাই বসে, একাধিক
+                    // থাকলে হাইলাইট করা alt বসে।
+                    if (altPopupAlts.size == 1) {
+                        val only = altPopupAlts[0]
+                        dismissAltPopup()
+                        commitAlt(only)
+                    } else {
+                        commitHighlightedAltPopup()
+                    }
+                } else if (!tapFarOutsideKey(key, rx, ry)) {
+                    onClick()
+                }
+                // v2.7.9 (১) — কমিটের পর তবে টাচ-দাগ মুছো:
+                // কমিটের সময় pointer এখনো ডাউন ধরা থাকে বলে
+                // rebuild স্থগিত থাকে (onCharKey-র সারি-বদল
+                // pointer উঠলে তবে চলে)।
+                noteTouchUp(id)
+                glideLpFired = false
+                glidePointerId = -1
+            }
             key.setOnTouchListener { _, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        glideLpFired = false
-                        glideLpCancelled = false
-                        glideDownX = event.rawX
-                        glideDownY = event.rawY
-                        key.postDelayed(
-                            glideLpRunnable,
-                            ViewConfiguration.getLongPressTimeout().toLong()
-                        )
+                        glideStartDown(event, event.getPointerId(0))
+                        true
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        val idx = event.actionIndex
+                        // শুধু এই কি-র উপরে নামা আঙুলই ধরো।
+                        if (glidePointerId == -1 &&
+                            event.getX(idx) in 0f..key.width.toFloat() &&
+                            event.getY(idx) in 0f..key.height.toFloat()
+                        ) {
+                            glideStartDown(event, event.getPointerId(idx))
+                        }
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        if (glideLpFired) {
-                            highlightAltPopupAt(event.rawX, event.rawY)
-                        } else if (!glideLpCancelled) {
-                            val slop = ViewConfiguration.get(this).scaledTouchSlop
-                            if (kotlin.math.abs(event.rawX - glideDownX) > slop ||
-                                kotlin.math.abs(event.rawY - glideDownY) > slop
-                            ) {
-                                // v2.7.6 — স্লপের বাইরে সরলে শুধু
-                                // long-press বাতিল হয়; ট্যাপ
-                                // বাতিল হয় না (দ্রুত টাইপিং)।
-                                glideLpCancelled = true
-                                key.removeCallbacks(glideLpRunnable)
+                        val id = glidePointerId
+                        if (id != -1) {
+                            val (rx, ry) = glidePointerRaw(event, id)
+                            if (glideLpFired) {
+                                highlightAltPopupAt(rx, ry)
+                            } else if (!glideLpCancelled) {
+                                val slop = ViewConfiguration.get(this).scaledTouchSlop
+                                if (kotlin.math.abs(rx - glideDownX) > slop ||
+                                    kotlin.math.abs(ry - glideDownY) > slop
+                                ) {
+                                    // v2.7.6 — স্লপের বাইরে সরলে শুধু
+                                    // long-press বাতিল হয়; ট্যাপ
+                                    // বাতিল হয় না (দ্রুত টাইপিং)।
+                                    glideLpCancelled = true
+                                    key.removeCallbacks(glideLpRunnable)
+                                }
                             }
                         }
                         true
                     }
                     MotionEvent.ACTION_UP -> {
-                        key.removeCallbacks(glideLpRunnable)
-                        if (glideLpFired) {
-                            // v2.7.6 — পপআপ দেখিয়ে তারপর বসানো:
-                            // একটাই alt থাকলে সেটাই বসে, একাধিক
-                            // থাকলে হাইলাইট করা alt বসে।
-                            if (altPopupAlts.size == 1) {
-                                val only = altPopupAlts[0]
-                                dismissAltPopup()
-                                commitAlt(only)
-                            } else {
-                                commitHighlightedAltPopup()
-                            }
-                        } else if (!tapFarOutsideKey(key, event.rawX, event.rawY)) {
-                            onClick()
-                        }
-                        glideLpFired = false
+                        if (glidePointerId != -1) glideFinishUp(event, glidePointerId)
+                        true
+                    }
+                    MotionEvent.ACTION_POINTER_UP -> {
+                        val id = event.getPointerId(event.actionIndex)
+                        if (id == glidePointerId) glideFinishUp(event, id)
                         true
                     }
                     MotionEvent.ACTION_CANCEL -> {
                         key.removeCallbacks(glideLpRunnable)
                         if (glideLpFired) dismissAltPopup()
+                        if (glidePointerId != -1) {
+                            noteTouchUp(glidePointerId)
+                            glidePointerId = -1
+                        }
                         glideLpFired = false
                         true
                     }
@@ -1054,9 +1212,194 @@ class NexaKeyboardService : InputMethodService() {
                 }
             }
         } else {
-            key.setOnClickListener { onClick() }
+            // v2.7.9 (১) — সাদা কি-তেও টাচ-লিসনার (OnClickListener
+            // নয়): দ্রুত টাইপিংয়ে আঙুল একটু সরে গেলেও ট্যাপ
+            // বসবে (tapFarOutsideKey-এর নিয়ম — অক্ষরের কি-র
+            // মতোই), আর মাল্টি-টাচে দ্বিতীয় আঙুলও ধরা হবে।
+            var plainPointerId = -1
+            fun plainPointerRaw(event: MotionEvent, id: Int): Pair<Float, Float> {
+                val idx = event.findPointerIndex(id)
+                val loc = IntArray(2)
+                key.getLocationOnScreen(loc)
+                return if (idx >= 0) {
+                    (loc[0] + event.getX(idx)) to (loc[1] + event.getY(idx))
+                } else {
+                    event.rawX to event.rawY
+                }
+            }
+            fun plainFinishUp(event: MotionEvent, id: Int) {
+                val (rx, ry) = plainPointerRaw(event, id)
+                noteTouchUp(id)
+                plainPointerId = -1
+                if (!tapFarOutsideKey(key, rx, ry)) {
+                    key.performClick()
+                    onClick()
+                }
+            }
+            key.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        plainPointerId = event.getPointerId(0)
+                        noteTouchDown(plainPointerId)
+                        true
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        val idx = event.actionIndex
+                        if (plainPointerId == -1 &&
+                            event.getX(idx) in 0f..key.width.toFloat() &&
+                            event.getY(idx) in 0f..key.height.toFloat()
+                        ) {
+                            plainPointerId = event.getPointerId(idx)
+                            noteTouchDown(plainPointerId)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (plainPointerId != -1) plainFinishUp(event, plainPointerId)
+                        true
+                    }
+                    MotionEvent.ACTION_POINTER_UP -> {
+                        val id = event.getPointerId(event.actionIndex)
+                        if (id == plainPointerId) plainFinishUp(event, id)
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        if (plainPointerId != -1) {
+                            noteTouchUp(plainPointerId)
+                            plainPointerId = -1
+                        }
+                        true
+                    }
+                    else -> true
+                }
+            }
         }
         return key
+    }
+
+    /** v2.7.9 (১) — টাচ-ট্র্যাকিং: pointer ডাউন হলে id
+     *  জমা হয়, উঠলে/বাতিল হলে মুছে যায়। কোনো pointer ডাউন
+     *  থাকা অবস্থায় rebuild (removeAllViews) চলবে না —
+     *  স্থগিত রিফ্রেশ সব pointer উঠলে তবে চলবে (dispatch-এর
+     *  মাঝখানে ভিউ নষ্ট হয় না — handler-এ post করে চালানো হয়)। */
+    private fun noteTouchDown(pointerId: Int) {
+        activeTouchPointers.add(pointerId)
+    }
+
+    private fun noteTouchUp(pointerId: Int) {
+        activeTouchPointers.remove(pointerId)
+        if (activeTouchPointers.isEmpty()) {
+            voiceDotsHandler.post { runPendingRefreshes() }
+        }
+    }
+
+    private fun runPendingRefreshes() {
+        if (activeTouchPointers.isNotEmpty()) return
+        if (pendingRowRefresh) {
+            pendingRowRefresh = false
+            refreshRowsInPlace()
+        }
+        if (pendingKeyboardRefresh) {
+            pendingKeyboardRefresh = false
+            refreshKeyboardNow()
+        }
+    }
+
+    /** v2.7.9 (১) — সারি নতুন করে বানানো স্থগিত করা যায়:
+     *  pointer ডাউন থাকলে পরে করো (নইলে চলমান টাচের ভিউ
+     *  নষ্ট হয়ে ট্যাপ হারায়); না থাকলে এখনই। */
+    private fun requestRowsRefresh() {
+        if (activeTouchPointers.isEmpty()) refreshRowsInPlace()
+        else pendingRowRefresh = true
+    }
+
+    /** v2.7.9 (১) — সারির ফাঁকায় (কি-র মার্জিনে) পড়া টাচ
+     *  সবচেয়ে কাছের কি-তে পাঠানো (Gboard-ধাঁচে — কোনো dead
+     *  zone নেই)। pointerId → টার্গেট কি-র ম্যাপ; আঙুল সরে
+     *  গেলে MOVE-এ টার্গেট বদলায় (পুরনোটায় CANCEL, নতুনটায়
+     *  DOWN); আঙুল তোলার সময় ম্যাপ করা কি-তেই UP যায়। */
+    private fun nearestKeyInRow(row: LinearLayout, x: Float, y: Float): View? {
+        var best: View? = null
+        var bestDist = Float.MAX_VALUE
+        for (i in 0 until row.childCount) {
+            val child = row.getChildAt(i)
+            val dx = when {
+                x < child.left -> (child.left - x).toFloat()
+                x > child.right -> (x - child.right).toFloat()
+                else -> 0f
+            }
+            val dy = when {
+                y < child.top -> (child.top - y).toFloat()
+                y > child.bottom -> (y - child.bottom).toFloat()
+                else -> 0f
+            }
+            val d = dx * dx + dy * dy
+            if (d < bestDist) {
+                bestDist = d
+                best = child
+            }
+        }
+        return best
+    }
+
+    private fun dispatchGapEventToKey(key: View, event: MotionEvent, pointerId: Int, action: Int) {
+        val idx = event.findPointerIndex(pointerId)
+        if (idx < 0) return
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = pointerId })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply {
+            x = event.getX(idx) - key.left
+            y = event.getY(idx) - key.top
+            pressure = event.getPressure(idx)
+            size = event.getSize(idx)
+        })
+        val ev = MotionEvent.obtain(
+            event.downTime, event.eventTime, action, 1, props, coords,
+            event.metaState, event.buttonState, event.xPrecision, event.yPrecision,
+            event.deviceId, event.edgeFlags, event.source, event.flags
+        )
+        key.dispatchTouchEvent(ev)
+        ev.recycle()
+    }
+
+    private fun onKeyRowTouch(row: LinearLayout, event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val idx = event.actionIndex
+                val id = event.getPointerId(idx)
+                val target = nearestKeyInRow(row, event.getX(idx), event.getY(idx)) ?: return true
+                gapTouchTargets[id] = target
+                noteTouchDown(id)
+                dispatchGapEventToKey(target, event, id, MotionEvent.ACTION_DOWN)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for ((id, oldTarget) in gapTouchTargets.toMap()) {
+                    val idx = event.findPointerIndex(id)
+                    if (idx < 0) continue
+                    val target = nearestKeyInRow(row, event.getX(idx), event.getY(idx)) ?: oldTarget
+                    if (target !== oldTarget) {
+                        dispatchGapEventToKey(oldTarget, event, id, MotionEvent.ACTION_CANCEL)
+                        gapTouchTargets[id] = target
+                        dispatchGapEventToKey(target, event, id, MotionEvent.ACTION_DOWN)
+                    } else {
+                        dispatchGapEventToKey(target, event, id, MotionEvent.ACTION_MOVE)
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                val idx = event.actionIndex
+                val id = event.getPointerId(idx)
+                val target = gapTouchTargets.remove(id)
+                if (target != null) {
+                    dispatchGapEventToKey(
+                        target, event, id,
+                        if (event.actionMasked == MotionEvent.ACTION_CANCEL) MotionEvent.ACTION_CANCEL
+                        else MotionEvent.ACTION_UP
+                    )
+                    noteTouchUp(id)
+                }
+            }
+        }
+        return true
     }
 
     /** v2.7.6 — ট্যাপ বাতিল হবে শুধু আঙুল কি-র এলাকা থেকে
@@ -1256,11 +1599,28 @@ class NexaKeyboardService : InputMethodService() {
                         shiftKeyView = keyView
                         shiftIconView =
                             (keyView as? android.view.ViewGroup)?.getChildAt(0) as? ImageView
+                        // v2.7.9 (২) — ধূসর ফিলের ভিউ: আউটলাইন
+                        // আইকনের পেছনে (index 0) বসে — চালু
+                        // থাকলে দেখাবে, বন্ধ থাকলে লুকাবে।
+                        // tint নেই, তাই fill #808080 ধূসরই থাকে।
+                        val fillView = ImageView(this).apply {
+                            setImageResource(R.drawable.ic_shift_fill)
+                            scaleType = ImageView.ScaleType.CENTER_INSIDE
+                            visibility = View.GONE
+                            layoutParams = FrameLayout.LayoutParams(
+                                dp(iconSizeDp), dp(iconSizeDp)
+                            ).apply { gravity = Gravity.CENTER }
+                        }
+                        (keyView as? android.view.ViewGroup)?.addView(fillView, 0)
+                        shiftFillView = fillView
                     }
                     row.addView(keyView)
                 }
             }
         }
+        // v2.7.9 (১) — ফাঁকায় টাচ সবচেয়ে কাছের কি-তে যায়
+        // (dead zone নেই) — onKeyRowTouch দেখো।
+        row.setOnTouchListener { _, event -> onKeyRowTouch(row, event) }
         root.addView(row)
     }
 
@@ -1289,7 +1649,6 @@ class NexaKeyboardService : InputMethodService() {
         "askai" to "Ask AI",
         "rewrite" to "Rewrite",
         "clipboard" to "Clipboard",
-        "phrases" to "Phrases",
         "paste" to "Paste",
         "undo" to "Undo",
         "redo" to "Redo",
@@ -1303,7 +1662,6 @@ class NexaKeyboardService : InputMethodService() {
         "askai" -> SpecialKey.ASKAI
         "rewrite" -> SpecialKey.REWRITE
         "clipboard" -> SpecialKey.CLIPBOARD
-        "phrases" -> SpecialKey.PHRASES
         "paste" -> SpecialKey.PASTE
         "undo" -> SpecialKey.UNDO
         "redo" -> SpecialKey.REDO
@@ -1315,7 +1673,6 @@ class NexaKeyboardService : InputMethodService() {
     private fun toolbarItemIconRes(item: String): Int? = when (item) {
         "tone" -> R.drawable.ic_tone
         "clipboard" -> R.drawable.ic_clipboard
-        "phrases" -> R.drawable.ic_chat
         "paste" -> R.drawable.ic_paste
         "settings" -> R.drawable.ic_settings
         // v2.7.4 — Rewrite/Undo/Redo আগে টেক্সট গ্লিফ (↻/↩/↪)
@@ -2662,11 +3019,14 @@ class NexaKeyboardService : InputMethodService() {
         lastShownShiftState = active
         lastShownCapsLock = locked
         shiftKeyView?.background = shiftKeyBackground(active)
+        // v2.7.9 (২) — চালু থাকলে আউটলাইন তীর + ভেতরে ধূসর
+        // ফিল (মুরাদের ছবির স্যাম্পল); v2.7.8-এর সলিড ভরা
+        // তীর (ic_shift) আর ব্যবহৃত হয় না। ক্যাপস লকে
+        // লক-আইকন, ফিল লুকানো।
         shiftIconView?.setImageResource(
-            if (locked) R.drawable.ic_shift_lock
-            else if (active) R.drawable.ic_shift
-            else R.drawable.ic_shift_outline
+            if (locked) R.drawable.ic_shift_lock else R.drawable.ic_shift_outline
         )
+        shiftFillView?.visibility = if (active && !locked) View.VISIBLE else View.GONE
     }
 
     /** v2.7.8 (৫) — কি-র লেবেলের হিসাব এক জায়গায়: addRow-এ
@@ -2762,7 +3122,7 @@ class NexaKeyboardService : InputMethodService() {
             // না): ইংরেজিতে লেবেল জায়গাতেই বদলাও (v2.7.6-এর
             // HH/HI ফিক্সের ধারাবাহিকতা); বাংলায় Shift-সারি
             // আলাদা বলে rebuild-ই লাগে।
-            if (mode == Mode.BANGLA) refreshRowsInPlace() else refreshLetterLabelsInPlace()
+            if (mode == Mode.BANGLA) requestRowsRefresh() else refreshLetterLabelsInPlace()
         }
         updateSuggestions()
     }
@@ -2917,7 +3277,16 @@ class NexaKeyboardService : InputMethodService() {
     private fun isBengaliConsonant(ch: Char): Boolean =
         (ch in '\u0995'..'\u09B9') || (ch in '\u09DC'..'\u09DF')
 
+    /** v2.7.9 (১) — rebuild স্থগিত করা যায়: কোনো pointer
+     *  ডাউন থাকলে ভিউ নতুন করে বানালে চলমান টাচের ভিউ
+     *  নষ্ট হয়ে ট্যাপ হারায় — তাই সব pointer উঠলে তবে
+     *  বানাবে (noteTouchUp থেকে চলে); না থাকলে এখনই। */
     private fun refreshKeyboard() {
+        if (activeTouchPointers.isEmpty()) refreshKeyboardNow()
+        else pendingKeyboardRefresh = true
+    }
+
+    private fun refreshKeyboardNow() {
         dismissAltPopup()
         stopHoldRepeat()
         setInputView(buildView())
@@ -3167,6 +3536,8 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.8 (৮) — ক্যান্সেল করলে "কোন ভয়েস ইনপুট
         // পাওয়া যায়নি" লেখাটাও সাথে সাথে সরে যাবে।
         clearVoiceNoInput()
+        // v2.7.9 (৬) — ক্যান্সেল: নীরব-শেষের মেসেজ আর আসবে না।
+        voiceNoInputAllowed = false
         if (!isVoiceListening && micAnimState == 0) return
         // চলতি Gemini উত্তরের লেখা যাতে আর না বসে।
         voiceCommitSession++
@@ -3359,6 +3730,9 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.8 (৮) — নতুন সেশন: আগের "কোন ভয়েস ইনপুট
         // পাওয়া যায়নি" লেখা থাকলে সরিয়ে ফেলো।
         clearVoiceNoInput()
+        // v2.7.9 (৬) — মাইক চাপা হয়েছে: এই সেশন নীরবে
+        // শেষ হলে "কোন ভয়েস ইনপুট পাওয়া যায়নি" দেখানো যাবে।
+        voiceNoInputAllowed = true
         val key = SettingsStore.geminiKey(this)
         if (key.isBlank()) {
             // কী নেই — Gemini-অডিও চলবে না; পুরনো ফ্লো-ই চলবে।
@@ -3389,6 +3763,8 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.8 (৮) — ফলব্যাক সেশন শুরু হলেও আগের "কোন
         // ভয়েস ইনপুট পাওয়া যায়নি" লেখা সরিয়ে ফেলো।
         clearVoiceNoInput()
+        // v2.7.9 (৬) — মাইক চাপা হয়েছে (ফলব্যাক সেশনও)।
+        voiceNoInputAllowed = true
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             toast("Voice typing is not available on this phone")
             return
@@ -3603,10 +3979,14 @@ class NexaKeyboardService : InputMethodService() {
                         // উপেক্ষা — শোনা চলতেই থাকবে।
                     }
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                        // v2.7.9 (৬) — পারমিশন/অডিও ব্যর্থতা নীরব-শেষ নয়।
+                        voiceNoInputAllowed = false
                         stopVoiceTyping()
                         toast("Allow microphone permission — allow it in Settings")
                     }
                     SpeechRecognizer.ERROR_AUDIO -> {
+                        // v2.7.9 (৬) — পারমিশন/অডিও ব্যর্থতা নীরব-শেষ নয়।
+                        voiceNoInputAllowed = false
                         stopVoiceTyping()
                         toast("Microphone not found — check the mic")
                     }
@@ -4135,13 +4515,24 @@ class NexaKeyboardService : InputMethodService() {
         val isBangla = mode == Mode.BANGLA
         val enabled = if (isBangla) autocorrectBangla else autocorrectEnglish
         val word = currentWord()
+        // v2.7.9 (৫) — ডিকশনারি: চলতি ওয়ার্ডটা সেভ করা
+        // শর্টকাটের সাথে হুবহু মিললে এক্সপ্যানশনটা অগ্রাধিকারের
+        // স্লটে (প্রথমে) দেখাবে — অটোকারেক্ট অন/অফ যাই হোক।
+        // ক্লিক করলে onSuggestionClicked শর্টকাটটা মুছে পুরো
+        // শব্দটা বসায় (আগের মতোই)।
+        val dictExpansion = dictionaryEntries.firstOrNull { it.shortcut == word }?.word
+        dictionaryExpansion = dictExpansion
         val list = if (enabled && word.length >= 1) {
             SuggestionEngine.suggest(word, isBangla)
         } else {
             emptyList()
         }
         for (i in suggestionViews.indices) {
-            suggestionViews[i].text = list.getOrNull(i) ?: ""
+            suggestionViews[i].text = if (i == 0 && dictExpansion != null) {
+                dictExpansion
+            } else {
+                list.getOrNull(i) ?: ""
+            }
         }
         updateClipboardChip()
         updateStripState()
@@ -4157,7 +4548,7 @@ class NexaKeyboardService : InputMethodService() {
         if (lastLabelShiftState == null) {
             lastLabelShiftState = labelShift
         } else if (lastLabelShiftState != labelShift) {
-            if (mode == Mode.BANGLA) refreshRowsInPlace() else refreshLetterLabelsInPlace()
+            if (mode == Mode.BANGLA) requestRowsRefresh() else refreshLetterLabelsInPlace()
         }
     }
 
@@ -4223,10 +4614,14 @@ class NexaKeyboardService : InputMethodService() {
         stopVoiceDotsAnimation()
         voiceDotsBase = base
         voiceDotsCount = 0
+        // v2.7.9 (৩) — শব্দটা একবার বসে স্থির থাকবে; শুধু
+        // ডটের ভিউ বদলাবে।
+        voiceStatusWordView?.text = base
+        voiceStatusDotsView?.text = ""
         val r = object : Runnable {
             override fun run() {
                 voiceDotsCount = if (voiceDotsCount >= 5) 1 else voiceDotsCount + 1
-                voiceStatusView?.text = voiceDotsBase + ".".repeat(voiceDotsCount)
+                voiceStatusDotsView?.text = ".".repeat(voiceDotsCount)
                 voiceDotsHandler.postDelayed(this, 350)
             }
         }
@@ -4257,11 +4652,18 @@ class NexaKeyboardService : InputMethodService() {
      *  যায়নি" দেখাও, তারপর টুলবারের মেনু ফিরে আসবে।
      *  টোস্ট নয় — মুরাদ ০৯:২৪-এ পরিষ্কার করেছেন। */
     private fun showVoiceNoInput() {
+        // v2.7.9 (৬) — গেট: মাইক না চাপলে কখনো নয় (ফিল্ড
+        // বদল/কীবোর্ড লুকানো/রিবিল্ড থেকে আসা থামার পথে
+        // commitVoiceBuffer খালি বাফারে এটা ডাকত — তাই মাইক
+        // না চাপলেও লেখাটা আসত)। একবার দেখালে গেট বন্ধ।
+        if (!voiceNoInputAllowed) return
+        voiceNoInputAllowed = false
         clearVoiceNoInput()
         stopMicAnimation()
         voiceNoInputActive = true
         updateStripState()
-        voiceStatusView?.text = "কোন ভয়েস ইনপুট পাওয়া যায়নি"
+        voiceStatusWordView?.text = "কোন ভয়েস ইনপুট পাওয়া যায়নি"
+        voiceStatusDotsView?.text = ""
         val r = Runnable {
             voiceNoInputActive = false
             voiceNoInputRunnable = null

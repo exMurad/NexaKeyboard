@@ -40,15 +40,19 @@ object SettingsStore {
     // Toolbar: the ordered list of VISIBLE toolbar items. Hidden items
     // are simply not in the list; Settings shows all items with a
     // show/hide checkbox so a hidden one can be brought back.
-    // Keys: grammar, tone, askai, rewrite, clipboard, phrases, paste,
+    // Keys: grammar, tone, askai, rewrite, clipboard, paste,
     // undo, redo, selectall, settings. (v2.5: "askai" = Ask AI via Gemini — short
     // question/answer only, not a full Ask AI panel; "rewrite" =
     // Rewrite/Paraphrase via Gemini. No Translator in this step.)
     // Mic is NOT a toolbar item: it always sits at the toolbar's
     // right end, like Gboard.
+    // v2.7.9 (৪) — Phrases টুলবার থেকে তোলা (মুরাদ ০৯:৫২):
+    // TOOLBAR_ITEMS-এ আর নেই বলে প্যানেলেও আসবে না, আর
+    // toolbarOrder()-এর known-ফিল্টারে সেভ করা তালিকা থেকেও
+    // বাদ পড়বে। quick_phrases ডেটা অক্ষত (শুধু টুলবার থেকে সরানো)।
     val TOOLBAR_ITEMS = listOf(
         "grammar", "tone", "askai", "rewrite", "clipboard",
-        "phrases", "paste", "undo", "redo", "selectall", "settings"
+        "paste", "undo", "redo", "selectall", "settings"
     )
     // v2.5 default visible order (6 shortcuts): Grammar, Tone,
     // Ask AI, Rewrite, Clipboard, Settings. The older items
@@ -191,7 +195,7 @@ object SettingsStore {
         // nothing disappears for existing users.
         val oldOnly = ordered.all { it in listOf("paste", "undo", "redo") }
         val withNew = if (oldOnly) {
-            listOf("grammar", "tone", "askai", "rewrite", "clipboard", "phrases") + ordered
+            listOf("grammar", "tone", "askai", "rewrite", "clipboard") + ordered
         } else {
             ordered
         }
@@ -296,6 +300,40 @@ object SettingsStore {
         val arr = JSONArray()
         phrases.forEach { arr.put(it) }
         prefs(context).edit().putString("quick_phrases", arr.toString()).apply()
+    }
+
+    /** v2.7.9 (৫) — ডিকশনারি: শর্টকাট → শব্দ (Gboard Personal
+     *  Dictionary-ধাঁচে)। JSON array of {"s": shortcut,
+     *  "w": word} under "dictionary_entries" (SharedPreferences —
+     *  survives restarts). */
+    data class DictionaryEntry(val shortcut: String, val word: String)
+
+    fun dictionaryEntries(context: Context): List<DictionaryEntry> {
+        val raw = prefs(context).getString("dictionary_entries", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = mutableListOf<DictionaryEntry>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val s = o.optString("s")
+                val w = o.optString("w")
+                if (s.isNotEmpty() && w.isNotEmpty()) out.add(DictionaryEntry(s, w))
+            }
+            out
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveDictionaryEntries(context: Context, entries: List<DictionaryEntry>) {
+        val arr = JSONArray()
+        entries.forEach { e ->
+            val o = org.json.JSONObject()
+            o.put("s", e.shortcut)
+            o.put("w", e.word)
+            arr.put(o)
+        }
+        prefs(context).edit().putString("dictionary_entries", arr.toString()).apply()
     }
 
     fun clipboardHistory(context: Context): List<String> {

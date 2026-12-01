@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- v2.7.9 (২) — Shift চালু থাকলে তীরের ভেতরে ধূসর ফিল:
+         মুরাদের ছবির স্যাম্পল (ফিজিক্যাল কীবোর্ডের Shift কি) —
+         আউটলাইন তীরের (ic_shift_outline) একই আকৃতি, শুধু
+         ভেতরটা ধূসর (#808080) ভরা। tint নেই, তাই ধূসরই থাকে;
+         আউটলাইন আইকনের পেছনে বসে (shiftFillView) — চালু
+         থাকলে দেখায়, বন্ধ থাকলে লুকায়। -->
+    <path
+        android:fillColor="#808080"
+        android:pathData="M12,3L20,11h-5v10h-6V11H4z" />
+</vector>
