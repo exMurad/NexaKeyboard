@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- v2.7.7 — Shift বন্ধ থাকলে খালি/আউটলাইন তীর (Gboard-ধাঁচে):
+         ভরা তীরের (ic_shift) আকৃতিই, শুধু stroke/আউটলাইন —
+         ভেতর খালি। fillColor স্বচ্ছ, stroke কালো; tint runtime-এ
+         বসে (ধূসর), ভরা তীরের মতোই। -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2"
+        android:pathData="M12,3L20,11h-5v10h-6V11H4z" />
+</vector>

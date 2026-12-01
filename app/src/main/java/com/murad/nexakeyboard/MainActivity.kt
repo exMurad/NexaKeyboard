@@ -299,12 +299,11 @@ class MainActivity : AppCompatActivity() {
         // saved phrases are unchanged — only the Settings management
         // section is gone.
 
-        // ---------- 7. Clipboard history (v2.5.15 — info text
-        // removed; only the Clear button) ----------
-        findViewById<Button>(R.id.btn_clear_clipboard).setOnClickListener {
-            SettingsStore.clearClipboardHistory(this)
-            Toast.makeText(this, "Clipboard history cleared", Toast.LENGTH_SHORT).show()
-        }
+        // ---------- 7. Clipboard history — v2.7.7-এ তুলে দেওয়া
+        // হয়েছে: 'Clear clipboard history' এখন কীবোর্ডের
+        // ভেতরের ক্লিপবোর্ড প্যানেলের হেডারেই থাকে (সেখানে
+        // পিন করা আইটেম রেখে শুধু হিস্ট্রি মোছে + Undo আছে);
+        // সেটিংসে এটা আর দরকার নেই। ----------
 
         // ---------- v2.5.15 — version line (at the very bottom):
         // the runtime PackageManager versionName is set, so no stale

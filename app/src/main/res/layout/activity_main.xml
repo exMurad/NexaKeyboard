@@ -424,32 +424,10 @@
                 android:padding="4dp" />
         </LinearLayout>
 
-        <!-- 6. Clipboard history -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="6. Clipboard history"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_section_card"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <Button
-                android:id="@+id/btn_clear_clipboard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_dark_button"
-                android:text="Clear clipboard history"
-                android:textColor="#FFFFFF" />
-        </LinearLayout>
+        <!-- 6. Clipboard history — v2.7.7-এ তুলে দেওয়া হয়েছে:
+             'Clear clipboard history' এখন কীবোর্ডের ভেতরের
+             ক্লিপবোর্ড প্যানেলের হেডারেই থাকে; সেটিংসে আর
+             দরকার নেই। -->
 
         <!-- Version line: at the very bottom, set at runtime from
              the real versionName (never hardcoded). -->

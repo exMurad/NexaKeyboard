@@ -410,4 +410,14 @@ object SettingsStore {
     fun clearClipboardHistory(context: Context) {
         prefs(context).edit().remove("clipboard_items").remove("clipboard_history").apply()
     }
+
+    /** v2.7.7 (১১) — শুধু আনপিন করা হিস্ট্রি মুছে ফেলো, পিন
+     *  করা আইটেম রেখে; মুছে ফেলা আইটেমগুলো (আগের index-সহ)
+     *  ফেরত দাও, যাতে Undo-তে ফেরানো যায়। */
+    fun clearUnpinnedClipboardHistory(context: Context): List<Pair<Int, ClipboardItem>> {
+        val items = clipboardItems(context)
+        val removed = items.mapIndexedNotNull { i, it -> if (!it.pinned) i to it else null }
+        saveClipboardItems(context, items.filter { it.pinned })
+        return removed
+    }
 }

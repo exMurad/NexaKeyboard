@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- v2.7.7 (৯) — মাইক বাটনের ভাইব্রেশন (Vibrator সার্ভিস)। -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:name=".NexaApplication"
@@ -28,7 +30,7 @@
         <activity
             android:name=".CrashActivity"
             android:exported="false"
-            android:label="NexaKeyboard — ক্র্যাশ রিপোর্ট" />
+            android:label="NexaKeyboard — Crash report" />
 
         <service
             android:name=".NexaKeyboardService"
