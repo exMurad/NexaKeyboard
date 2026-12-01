@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- v2.7.10 (২) — Dictionary টুলবার বাটনের বইয়ের আইকন:
+         খোলা বই (দুই পাতা + মাঝের ভাঁজ); fill #000000, tint
+         runtime-এ বসে (অন্য টুলবার আইকনের মতো ধূসর)। -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M12,6C10.5,4.5 8,4 5.5,4.5C3.5,4.9 2,6 2,6v12s1.5,-1.1 3.5,-1.5C8,16 10.5,16.5 12,18c1.5,-1.5 4,-2 6.5,-1.5C20.5,16.9 22,18 22,18V6s-1.5,-1.1 -3.5,-1.5C16,4 13.5,4.5 12,6zM12,6v12" />
+</vector>

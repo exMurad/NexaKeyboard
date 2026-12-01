@@ -96,9 +96,12 @@ object GeminiClient {
             "that were misheard, using the context to choose the right word. " +
             "Keep the meaning exactly and keep the same language as the " +
             "transcript (use Bengali punctuation for Bengali text). If the " +
-            "transcript is Bengali written in Latin (Roman) letters, rewrite it " +
-            "in Bengali script — Bengali must NEVER be output in Latin/Roman " +
-            "letters; if it is English, keep it in English. Drop filler " +
+            "transcript is Bengali written in Latin (Roman) letters, rewrite those " +
+            "Bengali words in Bengali script — but genuine English words must " +
+            "stay in Latin letters (for example 'I love you' must stay " +
+            "'I love you', never 'আই লাভ ইউ'). Write every word in the script " +
+            "of the language it was spoken in: Bengali words in Bengali " +
+            "script, English words in Latin letters. Drop filler " +
             "words like 'um', 'uh' and repeated self-corrections, and return ONLY " +
             "the refined text, with no explanation and no quotes around it.\n\n" +
             "Transcript:\n$raw"
@@ -126,9 +129,12 @@ object GeminiClient {
             "that were misheard, using the context to choose the right word. " +
             "Keep the meaning exactly and keep the same language as the " +
             "transcript (use Bengali punctuation for Bengali text). If the " +
-            "transcript is Bengali written in Latin (Roman) letters, rewrite it " +
-            "in Bengali script — Bengali must NEVER be output in Latin/Roman " +
-            "letters; if it is English, keep it in English. Drop filler " +
+            "transcript is Bengali written in Latin (Roman) letters, rewrite those " +
+            "Bengali words in Bengali script — but genuine English words must " +
+            "stay in Latin letters (for example 'I love you' must stay " +
+            "'I love you', never 'আই লাভ ইউ'). Write every word in the script " +
+            "of the language it was spoken in: Bengali words in Bengali " +
+            "script, English words in Latin letters. Drop filler " +
             "words like 'um', 'uh' and repeated self-corrections, and return ONLY " +
             "the refined text, with no explanation and no quotes around it.\n\n" +
             "Transcript:\n$raw"
@@ -160,9 +166,12 @@ object GeminiClient {
             "that were misheard, using the context to choose the right word. " +
             "Keep the meaning exactly and keep the same language as the " +
             "transcript (use Bengali punctuation for Bengali text). If the " +
-            "transcript is Bengali written in Latin (Roman) letters, rewrite it " +
-            "in Bengali script — Bengali must NEVER be output in Latin/Roman " +
-            "letters; if it is English, keep it in English. Drop filler " +
+            "transcript is Bengali written in Latin (Roman) letters, rewrite those " +
+            "Bengali words in Bengali script — but genuine English words must " +
+            "stay in Latin letters (for example 'I love you' must stay " +
+            "'I love you', never 'আই লাভ ইউ'). Write every word in the script " +
+            "of the language it was spoken in: Bengali words in Bengali " +
+            "script, English words in Latin letters. Drop filler " +
             "words like 'um', 'uh' and repeated self-corrections. Finally, " +
             "you MUST rewrite the result in a professional, formal tone — " +
             "do not return the input unchanged; even short casual sentences " +
@@ -215,6 +224,18 @@ object GeminiClient {
             "sentences, in the same language as the question. " +
             "Return only the answer, with no explanation.\n\nQuestion:\n$question"
         generate(prompt, apiKey, callback)
+    }
+
+    /** v2.7.10 (5) — Translate (toolbar button): detect the
+     *  language and translate into the other one (Bengali <->
+     *  English) — return only the translation, no explanation. */
+    fun translateText(text: String, apiKey: String, callback: (GeminiResult) -> Unit) {
+        val prompt = "Detect the language of the following text and translate " +
+            "it into the other language: if it is Bengali, translate it into " +
+            "English; if it is English, translate it into Bengali. Keep names " +
+            "and numbers as they are. Return ONLY the translation, with no " +
+            "explanation and no quotes around it.\n\nText:\n$text"
+        generateDetailed(prompt, apiKey, callback)
     }
 
     fun generate(prompt: String, apiKey: String, callback: (String?) -> Unit) {
@@ -276,16 +297,21 @@ object GeminiClient {
             "Transcribe the speech in this audio exactly as spoken, " +
                 "word for word. Do not correct grammar, do not add " +
                 "punctuation that was not spoken, do not rewrite " +
-                "anything. If Bengali, write in Bengali script — " +
-                "NEVER write Bengali in Latin/Roman letters. If " +
-                "English, write in English. Return ONLY the " +
+                "anything. Write every word in the script of the language " +
+                "it was spoken in: Bengali words in Bengali script, " +
+                "English words in Latin letters (for example 'I love you' " +
+                "stays 'I love you'). Roman-letter Bengali words should " +
+                "be written in Bengali script. Return ONLY the " +
                 "transcription, with no explanation and no quotes " +
                 "around it."
         } else if (professional) {
             "Transcribe the speech in this audio exactly, in the " +
-                "language spoken. If Bengali, write in Bengali script — " +
-                "NEVER write Bengali in Latin/Roman letters. If English, " +
-                "write in English. Add proper punctuation: a question " +
+                "language spoken. Write every word in the script of the " +
+                "language it was spoken in: Bengali words in Bengali " +
+                "script, English words in Latin letters (for example " +
+                "'I love you' stays 'I love you'). Bengali words spoken " +
+                "in Roman letters should be written in Bengali script. " +
+                "Add proper punctuation: a question " +
                 "ends with '?', a statement ends with '।' (Bengali) or " +
                 "'.' (English), and add commas where they fit naturally. " +
                 "Then you MUST rewrite the transcription in a " +
@@ -297,9 +323,12 @@ object GeminiClient {
                 "around it."
         } else {
             "Transcribe the speech in this audio exactly, in the " +
-                "language spoken. If Bengali, write in Bengali script — " +
-                "NEVER write Bengali in Latin/Roman letters. If English, " +
-                "write in English. Add proper punctuation: a question " +
+                "language spoken. Write every word in the script of the " +
+                "language it was spoken in: Bengali words in Bengali " +
+                "script, English words in Latin letters (for example " +
+                "'I love you' stays 'I love you'). Bengali words spoken " +
+                "in Roman letters should be written in Bengali script. " +
+                "Add proper punctuation: a question " +
                 "ends with '?', a statement ends with '।' (Bengali) or " +
                 "'.' (English), and add commas where they fit naturally. " +
                 "Keep the sentences in the order spoken. Return ONLY the " +

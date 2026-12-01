@@ -40,7 +40,7 @@ object SettingsStore {
     // Toolbar: the ordered list of VISIBLE toolbar items. Hidden items
     // are simply not in the list; Settings shows all items with a
     // show/hide checkbox so a hidden one can be brought back.
-    // Keys: grammar, tone, askai, rewrite, clipboard, paste,
+    // Keys: grammar, tone, askai, rewrite, translate, clipboard, paste,
     // undo, redo, selectall, settings. (v2.5: "askai" = Ask AI via Gemini — short
     // question/answer only, not a full Ask AI panel; "rewrite" =
     // Rewrite/Paraphrase via Gemini. No Translator in this step.)
@@ -51,15 +51,15 @@ object SettingsStore {
     // toolbarOrder()-এর known-ফিল্টারে সেভ করা তালিকা থেকেও
     // বাদ পড়বে। quick_phrases ডেটা অক্ষত (শুধু টুলবার থেকে সরানো)।
     val TOOLBAR_ITEMS = listOf(
-        "grammar", "tone", "askai", "rewrite", "clipboard",
-        "paste", "undo", "redo", "selectall", "settings"
+        "grammar", "tone", "askai", "rewrite", "translate", "clipboard",
+        "paste", "undo", "redo", "selectall", "dictionary", "settings"
     )
     // v2.5 default visible order (6 shortcuts): Grammar, Tone,
     // Ask AI, Rewrite, Clipboard, Settings. The older items
     // (phrases, paste, undo, redo) stay available in Settings —
     // they are hidden by default, not deleted.
     val DEFAULT_TOOLBAR_ORDER = listOf(
-        "grammar", "tone", "askai", "rewrite", "selectall", "clipboard", "settings"
+        "grammar", "tone", "askai", "rewrite", "translate", "selectall", "clipboard", "dictionary", "settings"
     )
     val DEFAULT_PHRASES = listOf("ছয়গাঁও ফার্মেসি", "ধন্যবাদ", "আসসালামু আলাইকুম")
     // v2.5.16 — শুধু ২টা টোন ছিল: Original আর Refine।
@@ -212,12 +212,26 @@ object SettingsStore {
             if (afterAskAi >= 0) result.add(afterAskAi + 1, "rewrite")
             else result.add("rewrite")
         }
+        // v2.7.10 (5) — Translate: আগের সেভ করা টুলবারেও
+        // যোগ করো (Rewrite-এর পরে), যাতে পুরনো ইউজারদের কাছেও আসে।
+        if ("translate" !in result) {
+            val afterRewrite = result.indexOf("rewrite")
+            if (afterRewrite >= 0) result.add(afterRewrite + 1, "translate")
+            else result.add("translate")
+        }
         // v2.7.5 — Select All: আগের সেভ করা টুলবারেও যোগ করো
         // (Rewrite-এর পরে), যাতে পুরনো ইউজারদের কাছেও আসে।
         if ("selectall" !in result) {
             val afterRewrite = result.indexOf("rewrite")
             if (afterRewrite >= 0) result.add(afterRewrite + 1, "selectall")
             else result.add("selectall")
+        }
+        // v2.7.10 (২) — Dictionary: আগের সেভ করা টুলবারেও
+        // যোগ করো (Clipboard-এর পরে), যাতে পুরনো ইউজারদের কাছেও আসে।
+        if ("dictionary" !in result) {
+            val afterClipboard = result.indexOf("clipboard")
+            if (afterClipboard >= 0) result.add(afterClipboard + 1, "dictionary")
+            else result.add("dictionary")
         }
         return result
     }

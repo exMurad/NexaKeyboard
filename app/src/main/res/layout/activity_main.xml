@@ -416,74 +416,8 @@
                 android:textColor="#FFFFFF" />
         </LinearLayout>
 
-        <!-- 8. Dictionary — v2.7.9 (৫): শর্টকাট → শব্দ।
-             "বিএন" লিখলে টুলবারে "বাংলাদেশ" আসবে, ক্লিক করলে বসবে। -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="8. Dictionary"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_section_card"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Save a word with a shortcut — type the shortcut and the word appears in the toolbar. Tap it to paste."
-                android:textColor="#CBD5E1"
-                android:textSize="14sp" />
-
-            <EditText
-                android:id="@+id/edit_dict_shortcut"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/bg_dark_button"
-                android:hint="Shortcut — e.g. BN"
-                android:padding="12dp"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#8A9BB0"
-                android:textSize="15sp" />
-
-            <EditText
-                android:id="@+id/edit_dict_word"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/bg_dark_button"
-                android:hint="Word — e.g. Bangladesh"
-                android:padding="12dp"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#8A9BB0"
-                android:textSize="15sp" />
-
-            <Button
-                android:id="@+id/btn_add_dict"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/bg_dark_button"
-                android:text="+ Add to dictionary"
-                android:textColor="#FFFFFF"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:id="@+id/layout_dictionary_entries"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:orientation="vertical" />
-        </LinearLayout>
+        <!-- 8. Dictionary — v2.7.10 (২)-এ টুলবারে নেওয়া হয়েছে (মুরাদের সংশোধন);
+             সেটিংসের সেকশন তোলা; ডেটা (dictionary_entries) অক্ষত। -->
 
         <!-- 6. Clipboard history — v2.7.7-এ তুলে দেওয়া হয়েছে:
              'Clear clipboard history' এখন কীবোর্ডের ভেতরের

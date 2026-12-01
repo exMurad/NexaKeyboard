@@ -289,25 +289,9 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.saveKeyFontSize(this, size)
         }
 
-        // ---------- 8. Dictionary — v2.7.9 (৫): শর্টকাট → শব্দ।
-        // "বিএন" লিখলে টুলবারে "বাংলাদেশ" আসবে, ক্লিক করলে বসবে।
-        refreshDictionaryList()
-        findViewById<Button>(R.id.btn_add_dict).setOnClickListener {
-            val shortcut = findViewById<EditText>(R.id.edit_dict_shortcut).text.toString().trim()
-            val word = findViewById<EditText>(R.id.edit_dict_word).text.toString().trim()
-            if (shortcut.isEmpty() || word.isEmpty()) {
-                Toast.makeText(this, "Enter both a shortcut and a word", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val entries = SettingsStore.dictionaryEntries(this).toMutableList()
-            entries.removeAll { it.shortcut == shortcut }
-            entries.add(SettingsStore.DictionaryEntry(shortcut, word))
-            SettingsStore.saveDictionaryEntries(this, entries)
-            findViewById<EditText>(R.id.edit_dict_shortcut).text.clear()
-            findViewById<EditText>(R.id.edit_dict_word).text.clear()
-            refreshDictionaryList()
-            Toast.makeText(this, "Saved: $shortcut → $word", Toast.LENGTH_SHORT).show()
-        }
+        // ---------- 8. Dictionary — v2.7.10 (২)-এ টুলবারে নেওয়া হয়েছে:
+        // সেটিংসের সেকশন তোলা (মুরাদের সংশোধন — ডিকশনারি টুলবারে
+        // চেয়েছিলেন, সেটিংসে নয়); ডেটা (dictionary_entries) অক্ষত।
 
         // ---------- Toolbar order — v2.7.3-এ ডিলিট: টুলবার
         // এখন কীবোর্ডের মেনুবার (ফিচার প্যানেল) থেকেই ড্র্যাগ করে
@@ -335,52 +319,11 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshMicStatus()
         refreshApiKeyList()
-        refreshDictionaryList()
     }
 
-    /** v2.7.9 (৫) — ডিকশনারি এন্ট্রিগুলো দেখাও ("shortcut → word"
-     *  + ডিলিট বাটন)। */
-    private fun refreshDictionaryList() {
-        val container = findViewById<LinearLayout>(R.id.layout_dictionary_entries)
-        container.removeAllViews()
-        val entries = SettingsStore.dictionaryEntries(this)
-        if (entries.isEmpty()) {
-            container.addView(TextView(this).apply {
-                text = "No shortcuts yet — add one above"
-                setTextColor(Color.parseColor("#8A9BB0"))
-                textSize = 15f
-            })
-            return
-        }
-        entries.forEach { entry ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, 8, 0, 8)
-            }
-            row.addView(TextView(this).apply {
-                text = "${entry.shortcut} → ${entry.word}"
-                textSize = 15f
-                setTextColor(Color.WHITE)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            row.addView(Button(this).apply {
-                text = "Delete"
-                setTextColor(Color.WHITE)
-                setBackgroundResource(R.drawable.bg_dark_button)
-                setOnClickListener {
-                    SettingsStore.saveDictionaryEntries(
-                        this@MainActivity,
-                        SettingsStore.dictionaryEntries(this@MainActivity)
-                            .filter { it.shortcut != entry.shortcut }
-                    )
-                    refreshDictionaryList()
-                    Toast.makeText(this@MainActivity, "Deleted", Toast.LENGTH_SHORT).show()
-                }
-            })
-            container.addView(row)
-        }
-    }
+    // refreshDictionaryList — v2.7.10 (২)-এ তোলা: ডিকশনারি এখন
+    // কীবোর্ডের ভেতরের টুলবার প্যানেলে (addDictionaryRows) দেখা/
+    // যোগ/মোছা যায়; SettingsStore.dictionaryEntries ডেটা অক্ষত।
 
     override fun onRequestPermissionsResult(
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray

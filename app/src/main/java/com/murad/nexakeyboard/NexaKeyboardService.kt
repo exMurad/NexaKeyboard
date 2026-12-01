@@ -30,8 +30,11 @@ import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -53,11 +56,11 @@ sealed class UiKey {
 
 enum class SpecialKey {
     SHIFT, DELETE, LANG, SYMBOLS, SYMBOLS_PAGE, ABC, EMOJI, SPACE, ENTER, DOT,
-    MIC, GRAMMAR, TONE, REWRITE, ASKAI, PASTE, UNDO, REDO, SELECT_ALL, CLIPBOARD, PHRASES, SETTINGS
+    MIC, GRAMMAR, TONE, REWRITE, ASKAI, PASTE, UNDO, REDO, SELECT_ALL, CLIPBOARD, PHRASES, SETTINGS, DICTIONARY, TRANSLATE
 }
 
 enum class Mode {
-    BANGLA, ENGLISH, SYMBOLS, EMOJI, CLIPBOARD, PHRASES
+    BANGLA, ENGLISH, SYMBOLS, EMOJI, CLIPBOARD, PHRASES, DICTIONARY
 }
 
 /**
@@ -204,6 +207,28 @@ class NexaKeyboardService : InputMethodService() {
     private var voiceNoInputAllowed = false
     // v2.7.9 (৫) — ডিকশনারি: সেভ করা শর্টকাট → শব্দ।
     private var dictionaryEntries: List<SettingsStore.DictionaryEntry> = emptyList()
+
+    // v2.7.10 (১) — প্রেডিক্টিভ কি-টার্গেট: কি-ভিউ → KeyDef
+    // (nearestKeyInRow-এ বুস্ট লাগাতে); চলতি ওয়ার্ডের জন্য
+    // হিসাব করা ফ্যাক্টর (অক্ষর → দূরত্ব-গুণক)।
+    private val keyViewDefs = mutableMapOf<View, KeyDef>()
+    private var predictiveFactors: Map<String, Float> = emptyMap()
+
+    // v2.7.10 (২) — ডিকশনারি প্যানেল (টুলবারে): Add মোড,
+    // Add-এর ভাষা, খসড়া লেখা, ফোকাস করা ফিল্ডের id
+    // (0 = shortcut, 1 = word), ধরে রাখা pre-base চিহ্ন
+    // (ি/ে/ৈ — ব্যঞ্জনবর্ণের আগে টাইপ করলে, commitBangla-ধাঁচে)
+    // আর তার ঘরে বসানো জায়গা (pos)।
+    private var dictAddMode = false
+    private var dictAddLang: Mode = Mode.ENGLISH
+    private var dictDraftShortcut = ""
+    private var dictDraftWord = ""
+    private var dictActiveFieldId = -1
+    private var dictShortcutField: EditText? = null
+    private var dictWordField: EditText? = null
+    private var dictPendingPreBase: String? = null
+    private var dictPendingPreBaseFieldId = -1
+    private var dictPendingPreBasePos = -1
     private var dictionaryExpansion: String? = null
     // v2.7.9 (৩) — ভয়েস স্ট্যাটাস: শব্দ আর ডট আলাদা ভিউ —
     // শব্দ নিজের জায়গায় স্থির, শুধু ডট বাড়বে-কমবে।
@@ -231,6 +256,12 @@ class NexaKeyboardService : InputMethodService() {
     // বারে ফেরানো যায়। (১৪) — কীবোর্ড সত্যিই লুকিয়ে আবার
     // দেখা দিলে হোম ভিউতে ফেরার ফ্ল্যাগ।
     private var clearedClipboardItems: List<Pair<Int, SettingsStore.ClipboardItem>>? = null
+    // v2.7.10 (7) — Clear/ম্যানুয়াল ডিলিটের পর সিস্টেম ক্লিপবোর্ডে
+    // থাকা লেখাটা প্যানেল বানানোর সময় আবার হিস্ট্রিতে ফিরে আসত
+    // (addClipboardRows-এর pick-up) — তাই মুছে ফেলা লেখাগুলো
+    // এখানে রেখে pick-up থেকে বাদ দেওয়া হয়; নতুন করে একই
+    // লেখা কপি করলে লিসনার সেটা এখান থেকে সরিয়ে দেয়।
+    private val clipboardReAddSuppressed = mutableSetOf<String>()
     private var inputViewWasFinished = false
     // v2.5.15 — নতুন কপি সাথে সাথে সাজেশন বারে: ক্লিপবোর্ডের বদল
     // নিজে থেকে শুনে চিপ refresh করা হয়। নতুন করে কপি মানেই নতুন
@@ -253,7 +284,12 @@ class NexaKeyboardService : InputMethodService() {
                 } catch (e: Exception) {
                     null
                 }
-                if (!text.isNullOrBlank()) SettingsStore.addClipboardItem(this, text)
+                if (!text.isNullOrBlank()) {
+                    // v2.7.10 (7) — নতুন করে কপি করা লেখা আবার
+                    // হিস্ট্রিতে আসবে (Clear/ডিলিটের suppression তুলে নাও)।
+                    clipboardReAddSuppressed.remove(text)
+                    SettingsStore.addClipboardItem(this, text)
+                }
             }
             // If the clipboard panel is open right now, rebuild it so
             // the new copy shows at once; otherwise just refresh the
@@ -320,6 +356,10 @@ class NexaKeyboardService : InputMethodService() {
     private val toolbarButtonViews = mutableMapOf<String, View>()
     private val voiceRestartHandler = Handler(Looper.getMainLooper())
     private var voiceRestartRunnable: Runnable? = null
+    // v2.7.10 (7) — "History cleared / Undo" বার ৫ সেকেন্ডে নিজে
+    // নিজে যাওয়ার টাইমার (আগে dismiss ছিল না বলে বার থেকে যেত)।
+    private val clipboardUndoHandler = Handler(Looper.getMainLooper())
+    private var clipboardUndoDismissRunnable: Runnable? = null
 
     override fun onCreate() {
         // v2.5.4-diag — সার্ভিসের ক্র্যাশও যাতে CrashActivity
@@ -362,6 +402,13 @@ class NexaKeyboardService : InputMethodService() {
                 symbolsPage = 0
                 clipboardEditMode = false
                 toolbarPanelOpen = false
+                // v2.7.10 (২) — অ্যাপ সুইচে ডিকশনারি Add-এর
+                // খসড়া/অবস্থাও পরিষ্কার।
+                dictAddMode = false
+                dictActiveFieldId = -1
+                dictPendingPreBase = null
+                dictPendingPreBaseFieldId = -1
+                dictPendingPreBasePos = -1
                 appSwitched = true
             }
         }
@@ -377,13 +424,20 @@ class NexaKeyboardService : InputMethodService() {
         if (inputViewWasFinished) {
             inputViewWasFinished = false
             if (toolbarPanelOpen || mode == Mode.CLIPBOARD || mode == Mode.EMOJI ||
-                mode == Mode.SYMBOLS || mode == Mode.PHRASES || symbolsPage != 0
+                mode == Mode.SYMBOLS || mode == Mode.PHRASES || mode == Mode.DICTIONARY || symbolsPage != 0
             ) {
                 toolbarPanelOpen = false
                 clipboardEditMode = false
                 symbolsPage = 0
+                // v2.7.10 (২) — হোমে ফেরার সাথে ডিকশনারি Add-এর
+                // খসড়া/অবস্থাও পরিষ্কার।
+                dictAddMode = false
+                dictActiveFieldId = -1
+                dictPendingPreBase = null
+                dictPendingPreBaseFieldId = -1
+                dictPendingPreBasePos = -1
                 if (mode == Mode.CLIPBOARD || mode == Mode.EMOJI ||
-                    mode == Mode.SYMBOLS || mode == Mode.PHRASES
+                    mode == Mode.SYMBOLS || mode == Mode.PHRASES || mode == Mode.DICTIONARY
                 ) {
                     mode = lastLangMode
                 }
@@ -587,6 +641,9 @@ class NexaKeyboardService : InputMethodService() {
         clipboardChipTextView = null
         clipboardFullText = null
         letterKeyViews.clear()
+        keyViewDefs.clear()
+        dictShortcutField = null
+        dictWordField = null
         toolbarCenterView = null
         suggestionsContainerView = null
         voiceStatusView = null
@@ -834,7 +891,9 @@ class NexaKeyboardService : InputMethodService() {
             // — ভয়েস টাইপিং এই কীবোর্ডের বিশেষ ফিচার বলে।
             // চেপে ধরলে (লং-প্রেস) ভয়েস ক্যান্সেল হয় (সাজেশন
             // বারের Cancel বাটন তুলে দেওয়া হয়েছে)।
-            val micButton = makeToolbarIconButton(R.drawable.ic_mic_big) { toggleVoiceTyping() }
+            // v2.7.10 (৩) — মাইক ছোট করা হয়নি (padding 0):
+            // v2.7.6-এ মুরাদের কথায় ইচ্ছা করে বড় + স্পেশাল করা।
+            val micButton = makeToolbarIconButton(R.drawable.ic_mic_big, 0) { toggleVoiceTyping() }
             micButton.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(16).toFloat()
@@ -890,6 +949,7 @@ class NexaKeyboardService : InputMethodService() {
             Mode.SYMBOLS -> addSymbolRows(rowsContainer)
             Mode.EMOJI -> addEmojiRows(rowsContainer)
             Mode.CLIPBOARD -> addClipboardRows(rowsContainer)
+            Mode.DICTIONARY -> addDictionaryRows(rowsContainer)
             Mode.PHRASES -> addPhraseRows(rowsContainer)
         }
         root.addView(rowsContainer)
@@ -932,13 +992,25 @@ class NexaKeyboardService : InputMethodService() {
 
     /** Flat toolbar icon button (v2.5.16): grey monochrome vector
      *  icon, tinted textColor() — no coloured emoji. */
-    private fun makeToolbarIconButton(iconRes: Int, onClick: () -> Unit): ImageButton =
+    /** v2.7.10 (৩) — টুলবার আইকন Ask AI-এর সমান সাইজে:
+     *  Ask AI-এর "✦" গ্লিফ 24sp-তে ~১৮dp উঁচু দেখায়; vector
+     *  আইকনগুলো 32dp সেলে intrinsic 24dp-তে বড় দেখাত।
+     *  padding (৭dp চারদিকে) দিয়ে কনটেন্ট ১৮dp করা হলো —
+     *  আকৃতি একই, টাচ-এরিয়া একই (32dp সেল অক্ষত; scaleX/
+     *  scaleY দিলে হিট-এরিয়া ছোট হয়ে মিসড-ট্যাপ হতো)।
+     *  মাইক বাদে — সেটা v2.7.6-এ ইচ্ছা করে বড় + স্পেশাল
+     *  করা, তার কলে iconPaddingDp = 0 পাস করা হয়। */
+    private fun makeToolbarIconButton(
+        iconRes: Int,
+        iconPaddingDp: Int = 7,
+        onClick: () -> Unit
+    ): ImageButton =
         ImageButton(this).apply {
             setImageResource(iconRes)
             setColorFilter(textColor())
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setBackgroundColor(Color.TRANSPARENT)
-            setPadding(0, 0, 0, 0)
+            setPadding(dp(iconPaddingDp), dp(iconPaddingDp), dp(iconPaddingDp), dp(iconPaddingDp))
             setOnClickListener { onClick() }
         }
 
@@ -1318,6 +1390,157 @@ class NexaKeyboardService : InputMethodService() {
      *  zone নেই)। pointerId → টার্গেট কি-র ম্যাপ; আঙুল সরে
      *  গেলে MOVE-এ টার্গেট বদলায় (পুরনোটায় CANCEL, নতুনটায়
      *  DOWN); আঙুল তোলার সময় ম্যাপ করা কি-তেই UP যায়। */
+    /** v2.7.10 (১) — প্রেডিক্টিভ কি-টার্গেট (Gboard/
+     *  SwiftKey-ধাঁচে, রক্ষণশীল): চলতি ওয়ার্ডের শেষ ১–২ অক্ষর
+     *  (prefix) দেখে পরের অক্ষরের সম্ভাবনা — ছোট bigram
+     *  টেবিল (ইংরেজি + বাংলা আলাদা)। বুস্ট শুধু স্পষ্ট
+     *  প্রেডিকশনে (সেরা প্রার্থী দ্বিতীয়জনের চেয়ে পরিষ্কারভাবে
+     *  এগিয়ে — top ≥ 1.5×second আর top ≥ 4); সম্ভাবনা অস্পষ্ট
+     *  হলে কোনো বুস্ট নয় — v2.7.9-এর জ্যামিতিক nearest-key
+     *  নিয়মই চলে। বুস্ট capped (factor 0.7 — দূরত্ব সর্বোচ্চ
+     *  ~১.৪ গুণ কমে), তাই পাশের কি-র মাঝখানে স্পষ্ট টাচ
+     *  পড়লে সেই কি-ই জেতে। কি চোখে বদলায় না — শুধু অদৃশ্য
+     *  টাচ-এরিয়া বাড়ে; শুধু চলতি ওয়ার্ডের ভেতরে প্রযোজ্য
+     *  (স্পেস/শব্দের সীমানায় currentWord() খালি → বুস্ট নেই)।
+     *  per-user টাইপিং-অভ্যাস শেখা এই ভার্সনে নেই (পরের ধাপ)। */
+    private val predictiveBoostFactor = 0.7f
+    private val bigramEn: Map<String, List<Pair<String, Int>>> = mapOf(
+        "q" to listOf("u" to 10),
+        "w" to listOf("h" to 8, "a" to 2, "e" to 2),
+        "t" to listOf("h" to 9, "o" to 3, "a" to 3),
+        "th" to listOf("h" to 9, "e" to 3, "a" to 3),
+        "st" to listOf("o" to 7, "a" to 3, "e" to 3, "r" to 2),
+        "an" to listOf("d" to 7, "t" to 3, "e" to 2),
+        "in" to listOf("g" to 8, "t" to 3, "e" to 2),
+        "ti" to listOf("o" to 7, "n" to 3, "e" to 3),
+        "io" to listOf("n" to 8, "u" to 2),
+        "al" to listOf("l" to 7, "s" to 2, "e" to 2),
+        "ou" to listOf("t" to 7, "r" to 3, "s" to 2),
+        "ow" to listOf("e" to 5, "n" to 2, "s" to 2),
+        "ar" to listOf("e" to 8, "t" to 3, "a" to 2),
+        "ch" to listOf("e" to 7, "a" to 3, "i" to 2),
+        "sh" to listOf("e" to 7, "a" to 3, "i" to 2),
+        "qu" to listOf("e" to 6, "i" to 3, "a" to 2),
+        "he" to listOf("r" to 7, "n" to 3, "a" to 2),
+        "ha" to listOf("v" to 7, "s" to 3, "t" to 2),
+        "wa" to listOf("s" to 7, "t" to 3, "n" to 2),
+        "wi" to listOf("t" to 7, "l" to 3, "n" to 2),
+        "se" to listOf("n" to 7, "e" to 3, "r" to 2),
+        "co" to listOf("m" to 7, "n" to 3, "u" to 2),
+        "pr" to listOf("o" to 7, "e" to 3, "i" to 2),
+        "tr" to listOf("y" to 6, "a" to 3, "e" to 2),
+        "cl" to listOf("o" to 6, "e" to 3, "a" to 2),
+        "br" to listOf("o" to 6, "e" to 3, "i" to 2),
+        "gr" to listOf("o" to 6, "e" to 3, "a" to 2),
+        "fr" to listOf("o" to 6, "e" to 3, "i" to 2),
+        "sp" to listOf("e" to 6, "a" to 3, "o" to 2),
+        "cr" to listOf("e" to 6, "o" to 3, "a" to 2),
+        "sm" to listOf("a" to 6, "i" to 3, "o" to 2),
+        "sw" to listOf("e" to 6, "i" to 3, "a" to 2),
+        "tw" to listOf("o" to 6, "e" to 3, "i" to 2),
+        "dr" to listOf("a" to 6, "e" to 3, "o" to 2),
+        "gl" to listOf("o" to 6, "a" to 3, "e" to 2),
+        "sn" to listOf("o" to 6, "a" to 3, "e" to 2),
+        "sk" to listOf("i" to 6, "y" to 2, "e" to 2),
+        "ng" to listOf("e" to 6, "s" to 2, "l" to 2),
+        "es" to listOf("t" to 7, "s" to 3, "e" to 2),
+        "is" to listOf("t" to 6, "h" to 2, "s" to 2),
+        "ll" to listOf("y" to 6, "e" to 3, "o" to 2),
+        "ss" to listOf("e" to 6, "i" to 2, "o" to 2),
+        "oo" to listOf("k" to 6, "d" to 3, "n" to 2),
+        "ai" to listOf("n" to 7, "r" to 3, "l" to 2),
+        "ie" to listOf("v" to 6, "n" to 3, "s" to 2),
+        "gh" to listOf("t" to 6, "e" to 2, "o" to 2),
+        "ph" to listOf("o" to 6, "e" to 3, "a" to 2),
+        "kn" to listOf("o" to 6, "e" to 3, "i" to 2),
+        "wr" to listOf("i" to 6, "o" to 3, "a" to 2),
+        "nt" to listOf("e" to 7, "o" to 3, "s" to 2),
+        "nd" to listOf("e" to 7, "s" to 3, "o" to 2),
+        "ve" to listOf("r" to 7, "d" to 3, "n" to 2),
+        "pe" to listOf("r" to 7, "o" to 3, "n" to 2),
+        "be" to listOf("t" to 7, "c" to 3, "n" to 2),
+        "le" to listOf("t" to 7, "s" to 3, "r" to 2),
+        "te" to listOf("r" to 7, "s" to 3, "n" to 2),
+        "ne" to listOf("x" to 6, "s" to 3, "w" to 2),
+        "we" to listOf("l" to 6, "r" to 3, "n" to 2),
+        "ce" to listOf("n" to 6, "r" to 3, "s" to 2),
+        "di" to listOf("f" to 6, "s" to 3, "n" to 2),
+        "si" to listOf("n" to 6, "d" to 3, "t" to 2),
+        "mi" to listOf("n" to 6, "s" to 3, "r" to 2),
+        "li" to listOf("n" to 6, "s" to 3, "k" to 2),
+        "ri" to listOf("n" to 6, "g" to 3, "s" to 2),
+        "fi" to listOf("n" to 6, "r" to 3, "s" to 2),
+        "pi" to listOf("n" to 6, "c" to 3, "e" to 2),
+        "gi" to listOf("v" to 6, "n" to 3, "r" to 2),
+        "ki" to listOf("n" to 6, "d" to 3, "s" to 2),
+        "hi" to listOf("s" to 7, "m" to 3, "n" to 2),
+        "ni" to listOf("n" to 6, "g" to 3, "t" to 2),
+        "vi" to listOf("e" to 6, "s" to 3, "o" to 2),
+        "on" to listOf("e" to 8, "t" to 3, "g" to 2),
+        "or" to listOf("e" to 7, "d" to 3, "o" to 2),
+        "at" to listOf("e" to 8, "t" to 3, "i" to 2),
+        "re" to listOf("a" to 7, "s" to 3, "t" to 2),
+        "en" to listOf("d" to 7, "t" to 3, "e" to 2)
+    )
+    private val bigramBn: Map<String, List<Pair<String, Int>>> = run {
+        val m = mutableMapOf<String, List<Pair<String, Int>>>()
+        // ব্যঞ্জনবর্ণের পর সবচেয়ে সম্ভাব্য আকার — 'া' (কা, বা, মা...)।
+        for (c in "কখগঘচছজঝটঠডঢতথদধনপফবভমযরলশষসহড়য়") {
+            m[c.toString()] = listOf("া" to 6, "ি" to 3, "ে" to 3, "ো" to 2)
+        }
+        m["া"] = listOf("ম" to 6, "ন" to 3, "র" to 3, "ল" to 3, "ক" to 2)
+        m["ি"] = listOf("ম" to 6, "ন" to 3, "র" to 2, "ল" to 2, "ত" to 2)
+        m["ে"] = listOf("ম" to 6, "ন" to 3, "র" to 2, "ল" to 2, "ত" to 2)
+        m["ো"] = listOf("ন" to 6, "ম" to 3, "র" to 2, "ল" to 2, "ক" to 2)
+        m["্"] = listOf("র" to 7, "ত" to 3, "ক" to 2, "য" to 2, "ল" to 2)
+        m["অ"] = listOf("ন" to 6, "ম" to 3, "ক" to 2, "ত" to 2, "ব" to 2)
+        m["আ"] = listOf("ম" to 7, "ক" to 3, "ন" to 3, "র" to 2, "ল" to 2, "প" to 2)
+        m["এ"] = listOf("ক" to 6, "ম" to 3, "ন" to 2, "ট" to 2, "স" to 2, "ল" to 2)
+        m["ও"] = listOf("ন" to 5, "ম" to 2, "র" to 2)
+        m
+    }
+
+    private fun predictiveFactorFor(key: View): Float {
+        val def = keyViewDefs[key] ?: return 1f
+        return predictiveFactors[def.output.lowercase()] ?: 1f
+    }
+
+    private fun dictCurrentWord(): String {
+        val field = dictActiveField() ?: return ""
+        val text = field.text?.toString() ?: return ""
+        val cursor = field.selectionStart.coerceAtLeast(0).coerceAtMost(text.length)
+        val before = text.substring(0, cursor).takeLast(40)
+        return before.split(' ', '\n', '\t', ',', '.', '।', '!', '?').lastOrNull() ?: ""
+    }
+
+    private fun refreshPredictiveFactors() {
+        // ডিকশনারি Add মোডে অ্যাপের ফিল্ড নয়, Add-এর ঘরের
+        // চলতি ওয়ার্ড দেখো (সেখানেই টাইপ হচ্ছে)।
+        val word = if (mode == Mode.DICTIONARY && dictAddMode) dictCurrentWord() else currentWord()
+        val lower = word.lowercase()
+        if (lower.isEmpty()) {
+            predictiveFactors = emptyMap()
+            return
+        }
+        val table = if (mode == Mode.BANGLA ||
+            (mode == Mode.DICTIONARY && dictAddLang == Mode.BANGLA)
+        ) bigramBn else bigramEn
+        // শেষ ২ অক্ষর আগে দেখো, না মিললে শেষ ১ অক্ষর।
+        val candidates = table[lower.takeLast(2)] ?: table[lower.takeLast(1)] ?: run {
+            predictiveFactors = emptyMap()
+            return
+        }
+        val sorted = candidates.sortedByDescending { it.second }
+        val top = sorted[0]
+        val second = sorted.getOrNull(1)?.second ?: 0
+        predictiveFactors =
+            if (top.second >= 4 && top.second * 2 >= second * 3) {
+                mapOf(top.first to predictiveBoostFactor)
+            } else {
+                emptyMap()
+            }
+    }
+
     private fun nearestKeyInRow(row: LinearLayout, x: Float, y: Float): View? {
         var best: View? = null
         var bestDist = Float.MAX_VALUE
@@ -1334,8 +1557,14 @@ class NexaKeyboardService : InputMethodService() {
                 else -> 0f
             }
             val d = dx * dx + dy * dy
-            if (d < bestDist) {
-                bestDist = d
+            // v2.7.10 (১) — প্রেডিক্টিভ বুস্ট: সম্ভাব্য পরের
+            // অক্ষরের কি-র effective দূরত্ব ছোট (factor < 1) —
+            // অদৃশ্য টাচ-এরিয়া বড়; কি-র ভেতরে স্পষ্ট টাচে d=0
+            // বলে প্রেডিকশন কখনো স্পষ্ট টাচ চুরি করে না।
+            val factor = predictiveFactorFor(child)
+            val effD = d * factor * factor
+            if (effD < bestDist) {
+                bestDist = effD
                 best = child
             }
         }
@@ -1366,6 +1595,10 @@ class NexaKeyboardService : InputMethodService() {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val idx = event.actionIndex
                 val id = event.getPointerId(idx)
+                // v2.7.10 (১) — নতুন টাচে চলতি ওয়ার্ড দেখে
+                // ফ্যাক্টর হিসাব করো (প্রতি কি-স্ট্রোকে একবার);
+                // MOVE-এ একই ফ্যাক্টরই ব্যবহার হয়।
+                refreshPredictiveFactors()
                 val target = nearestKeyInRow(row, event.getX(idx), event.getY(idx)) ?: return true
                 gapTouchTargets[id] = target
                 noteTouchDown(id)
@@ -1417,7 +1650,10 @@ class NexaKeyboardService : InputMethodService() {
 
     /** Current-language label for the spacebar, Gboard-style. */
     private fun spaceLabel(): String {
-        val langMode = if (mode == Mode.BANGLA || mode == Mode.ENGLISH) mode else lastLangMode
+        // v2.7.10 (২) — ডিকশনারি Add মোডে স্পেস-কি Add-এর
+        // ভাষা দেখায় (অ্যাপের ভাষা নয়)।
+        val langMode = if (mode == Mode.DICTIONARY && dictAddMode) dictAddLang
+            else if (mode == Mode.BANGLA || mode == Mode.ENGLISH) mode else lastLangMode
         return if (langMode == Mode.BANGLA) "Bangla" else "English"
     }
 
@@ -1510,6 +1746,7 @@ class NexaKeyboardService : InputMethodService() {
                     // যায় (makeKeyView-এর child 0-ই লেবেল TextView)।
                     val labelView = (keyView as? android.view.ViewGroup)?.getChildAt(0) as? TextView
                     if (labelView != null) letterKeyViews.add(labelView to def)
+                    keyViewDefs[keyView] = def
                     row.addView(keyView)
                 }
                 is UiKey.Special -> {
@@ -1653,6 +1890,8 @@ class NexaKeyboardService : InputMethodService() {
         "undo" to "Undo",
         "redo" to "Redo",
         "selectall" to "Select All",
+        "dictionary" to "Dictionary",
+        "translate" to "Translate",
         "settings" to "Settings"
     )
 
@@ -1666,6 +1905,8 @@ class NexaKeyboardService : InputMethodService() {
         "undo" -> SpecialKey.UNDO
         "redo" -> SpecialKey.REDO
         "selectall" -> SpecialKey.SELECT_ALL
+        "dictionary" -> SpecialKey.DICTIONARY
+        "translate" -> SpecialKey.TRANSLATE
         "settings" -> SpecialKey.SETTINGS
         else -> null
     }
@@ -1681,6 +1922,8 @@ class NexaKeyboardService : InputMethodService() {
         "undo" -> R.drawable.ic_undo
         "redo" -> R.drawable.ic_redo
         "selectall" -> R.drawable.ic_select_all
+        "dictionary" -> R.drawable.ic_dictionary
+        "translate" -> R.drawable.ic_translate
         else -> null
     }
 
@@ -2274,6 +2517,401 @@ class NexaKeyboardService : InputMethodService() {
      * (১২) — ব্যাক বাটন আর '←' টেক্সট নয়, আউটলাইন +
      * ভরা ব্যাক-অ্যারো ভেক্টর আইকন (ic_back_arrow_filled)।
      */
+    /** v2.7.10 (২) — ডিকশনারি প্যানেল (টুলবারে — v2.7.9-এ
+     *  সেটিংসে বসানো ভুল ছিল, মুরাদের সংশোধন): ক্লিপবোর্ড
+     *  প্যানেলের মতো নির্দিষ্ট উচ্চতায় (স্ট্রিপ ৩২dp + সারি)
+     *  কীবোর্ডের ভেতরেই খোলে — তালিকা অবস্থায় কীবোর্ডের
+     *  সাইজ বদলায় না। Add অবস্থায় উপরে দুটো ঘর (শর্টকাট +
+     *  শব্দ) + Save থাকে, নিচে অক্ষরের সারি — Add-এর এক সারি
+     *  জায়গা বলে কীবোর্ড সেই সময়টুকু সামান্য লম্বা হয়,
+     *  Save/Cancel-এ আগের সাইজে ফেরে। ডেটা আগের মতোই
+     *  SharedPreferences `dictionary_entries` (JSON) —
+     *  আগে সেভ করা এন্ট্রি হারায় না। */
+    private fun addDictionaryRows(root: LinearLayout) {
+        val rowsPx = (if (showNumberRow) 5 else 4) * (dp(keyHeightDp) + 2 * dp(3))
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = if (dictAddMode) {
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            } else {
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(32) + rowsPx
+                )
+            }
+        }
+        if (dictAddMode) addDictionaryAddRows(panel) else addDictionaryListRows(panel)
+        root.addView(panel)
+    }
+
+    private fun addDictionaryListRows(panel: LinearLayout) {
+        // ---- Header: back icon + title + Add ----
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(2), dp(8), dp(6))
+        }
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_back_arrow_filled)
+            setColorFilter(textColor())
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(8), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            setOnClickListener {
+                mode = lastLangMode
+                toolbarPanelOpen = false
+                refreshKeyboard()
+            }
+        })
+        header.addView(TextView(this).apply {
+            text = "Dictionary"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textColor())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        header.addView(TextView(this).apply {
+            text = "+ Add"
+            textSize = 15f
+            setTextColor(textColor())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener {
+                dictAddMode = true
+                dictDraftShortcut = ""
+                dictDraftWord = ""
+                dictActiveFieldId = 0
+                dictPendingPreBase = null
+                dictPendingPreBaseFieldId = -1
+                dictPendingPreBasePos = -1
+                refreshKeyboard()
+            }
+        })
+        panel.addView(header)
+
+        val entries = SettingsStore.dictionaryEntries(this)
+        if (entries.isEmpty()) {
+            panel.addView(TextView(this).apply {
+                text = "No shortcuts yet — tap + Add to save one"
+                textSize = 15f
+                setTextColor(textColor())
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(16), dp(8), dp(16))
+            })
+            return
+        }
+        // আইটেমের এরিয়া: বাকি জায়গা ভরা ScrollView (weight 1) —
+        // প্যানেলের মোট উচ্চতা নির্দিষ্ট বলে কীবোর্ড ছোট হয় না।
+        val listScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+        val listCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(2), dp(8), dp(8))
+        }
+        for (entry in entries) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+            }
+            row.addView(TextView(this).apply {
+                text = entry.shortcut + " → " + entry.word
+                textSize = 16f
+                setTextColor(textColor())
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(TextView(this).apply {
+                text = "Delete"
+                textSize = 14f
+                setTextColor(textColor())
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener {
+                    val current = SettingsStore.dictionaryEntries(this@NexaKeyboardService).toMutableList()
+                    current.removeAll { it.shortcut == entry.shortcut }
+                    SettingsStore.saveDictionaryEntries(this@NexaKeyboardService, current)
+                    dictionaryEntries = current
+                    refreshKeyboard()
+                }
+            })
+            listCol.addView(row)
+        }
+        listScroll.addView(listCol)
+        panel.addView(listScroll)
+    }
+
+    private fun addDictionaryAddRows(panel: LinearLayout) {
+        // ---- Header: back (→ তালিকা) + title + Cancel ----
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(2), dp(8), dp(6))
+        }
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_back_arrow_filled)
+            setColorFilter(textColor())
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(8), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            setOnClickListener {
+                dictAddMode = false
+                dictDraftShortcut = ""
+                dictDraftWord = ""
+                dictActiveFieldId = -1
+                dictFlushPendingPreBase()
+                refreshKeyboard()
+            }
+        })
+        header.addView(TextView(this).apply {
+            text = "Add shortcut"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textColor())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        header.addView(TextView(this).apply {
+            text = "Cancel"
+            textSize = 15f
+            setTextColor(textColor())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener {
+                dictAddMode = false
+                dictDraftShortcut = ""
+                dictDraftWord = ""
+                dictActiveFieldId = -1
+                dictFlushPendingPreBase()
+                refreshKeyboard()
+            }
+        })
+        panel.addView(header)
+
+        // ---- Fields: shortcut + word + Save (এক সারিতে) ----
+        val fieldsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(2), dp(8), dp(6))
+        }
+        dictShortcutField = makeDictField("Shortcut", dictDraftShortcut, 0, 1f)
+        dictWordField = makeDictField("Word", dictDraftWord, 1, 1.5f)
+        fieldsRow.addView(dictShortcutField)
+        fieldsRow.addView(dictWordField)
+        fieldsRow.addView(TextView(this).apply {
+            text = "Save"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textColor())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener { dictSaveEntry() }
+        })
+        panel.addView(fieldsRow)
+
+        // ---- Letter rows (Add-এর ভাষায়): mode সাময়িকভাবে
+        // Add-এর ভাষায় বদলে সারি বানাও, তারপর ফেরাও।
+        val savedMode = mode
+        val savedLangMode = lastLangMode
+        mode = dictAddLang
+        addLetterRows(panel)
+        mode = savedMode
+        lastLangMode = savedLangMode
+        // ফোকাস করা ঘরে কার্সর ফেরাও (রিবিল্ডে হারিয়ে যায়)।
+        val active = dictActiveField()
+        active?.post {
+            active.requestFocus()
+            val len = active.text?.length ?: 0
+            active.setSelection(len)
+        }
+    }
+
+    private fun makeDictField(hint: String, draft: String, fieldId: Int, weight: Float): EditText {
+        return EditText(this).apply {
+            this.hint = hint
+            setText(draft)
+            textSize = 16f
+            setTextColor(textColor())
+            setHintTextColor(Color.parseColor("#80868B"))
+            // কীবোর্ডের ভেতরের ঘর — ট্যাপে সিস্টেম কীবোর্ড
+            // দেখানোর চেষ্টা করবে না।
+            showSoftInputOnFocus = false
+            isSingleLine = true
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight).apply {
+                setMargins(dp(2), 0, dp(2), 0)
+            }
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    dictActiveFieldId = fieldId
+                    dictFlushPendingPreBase()
+                }
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    if (fieldId == 0) dictDraftShortcut = s?.toString() ?: ""
+                    else dictDraftWord = s?.toString() ?: ""
+                }
+            })
+        }
+    }
+
+    private fun dictActiveField(): EditText? = when (dictActiveFieldId) {
+        0 -> dictShortcutField
+        1 -> dictWordField
+        else -> null
+    }
+
+    private fun dictAppend(field: EditText, text: String) {
+        val start = field.selectionStart.coerceAtLeast(0)
+        val end = field.selectionEnd.coerceAtLeast(start)
+        field.text?.replace(start, end, text)
+        // খসড়া আপডেট করো (রিবিল্ডে যাতে না হারায়)।
+        if (field === dictShortcutField) dictDraftShortcut = field.text.toString()
+        else if (field === dictWordField) dictDraftWord = field.text.toString()
+    }
+
+    private fun dictCommitChar(def: KeyDef) {
+        val field = dictActiveField() ?: return
+        // Add মোডে অটো-শিফট নয় — শুধু হাতে চাপা Shift/ক্যাপস লক
+        // (অ্যাপের ফিল্ড বাক্যের শুরুতে থাকলেও প্রথম অক্ষর ছোট
+        // হাতেরই বসবে); নম্বর কি-তে Shift নয় (v2.7.7-এর নিয়ম)।
+        val effShift = (capsLock || shift) && !isDigitKey(def)
+        val out = if (effShift) def.shiftOutput ?: def.output else def.output
+        val outIsConsonant = if (effShift) def.shiftIsConsonant else def.isConsonant
+        val outIsPreBase = if (effShift) def.shiftIsPreBase else def.isPreBase
+        if (dictAddLang == Mode.BANGLA) {
+            dictCommitBangla(field, out, outIsConsonant, outIsPreBase)
+        } else {
+            dictFlushPendingPreBase()
+            dictAppend(field, out)
+        }
+        if (effShift && !capsLock) {
+            shift = false
+            if (dictAddLang == Mode.BANGLA) requestRowsRefresh() else refreshLetterLabelsInPlace()
+        }
+        updateSuggestions()
+    }
+
+    /** commitBangla-ধাঁচে, কিন্তু অ্যাপের ফিল্ডের বদলে Add-এর
+     *  ঘরে: pre-base চিহ্ন (ি/ে/ৈ) কার্সরের আগের অক্ষর ব্যঞ্জনবর্ণ
+     *  হলে তাতেই জুড়ে বসে; নইলে ধরে রাখা হয় (ঘরে দেখিয়ে) —
+     *  পরের ব্যঞ্জনবর্ণে জুড়ে বসে, অন্য অক্ষরে চিহ্নের পরেই বসে। */
+    private fun dictCommitBangla(field: EditText, out: String, isConsonant: Boolean, isPreBase: Boolean) {
+        if (isPreBase) {
+            dictFlushPendingPreBase()
+            val cursor = field.selectionStart.coerceAtLeast(0)
+            val before = field.text?.toString()?.getOrNull(cursor - 1)
+            if (before != null && isBengaliConsonant(before)) {
+                dictAppend(field, out)
+            } else {
+                dictPendingPreBase = out
+                dictPendingPreBaseFieldId = dictActiveFieldId
+                dictPendingPreBasePos = cursor
+                dictAppend(field, out)
+            }
+        } else if (dictPendingPreBase != null && dictPendingPreBaseFieldId == dictActiveFieldId) {
+            val pending = dictPendingPreBase!!
+            dictPendingPreBase = null
+            dictPendingPreBaseFieldId = -1
+            val pos = dictPendingPreBasePos
+            dictPendingPreBasePos = -1
+            val atPos = field.text?.toString()?.getOrNull(pos)
+            if (isConsonant && pos >= 0 && atPos?.toString() == pending) {
+                // ধরে রাখা চিহ্নটা মুছে ব্যঞ্জনবর্ণ+চিহ্ন বসাও।
+                field.text?.delete(pos, (pos + 1).coerceAtMost(field.text?.length ?: 0))
+                field.text?.insert(pos, out + pending)
+                field.setSelection((pos + out.length + pending.length).coerceAtMost(field.text?.length ?: 0))
+                if (field === dictShortcutField) dictDraftShortcut = field.text.toString()
+                else if (field === dictWordField) dictDraftWord = field.text.toString()
+            } else {
+                dictAppend(field, out)
+            }
+        } else {
+            dictAppend(field, out)
+        }
+    }
+
+    private fun dictCommitAlt(alt: String) {
+        val field = dictActiveField() ?: return
+        if (dictAddLang == Mode.BANGLA) {
+            val ch = alt.firstOrNull()
+            dictCommitBangla(
+                field, alt,
+                isConsonant = ch != null && isBengaliConsonant(ch),
+                isPreBase = alt == "ি" || alt == "ে" || alt == "ৈ"
+            )
+        } else {
+            dictFlushPendingPreBase()
+            dictAppend(field, alt)
+        }
+        updateSuggestions()
+    }
+
+    private fun dictCommitText(text: String) {
+        val field = dictActiveField() ?: return
+        dictFlushPendingPreBase()
+        dictAppend(field, text)
+        updateSuggestions()
+    }
+
+    private fun dictDeleteChar() {
+        val field = dictActiveField() ?: return
+        if (dictPendingPreBase != null && dictPendingPreBaseFieldId == dictActiveFieldId) {
+            // ধরে রাখা pre-base চিহ্নটাই মুছে ফেলো।
+            val pos = dictPendingPreBasePos
+            dictPendingPreBase = null
+            dictPendingPreBaseFieldId = -1
+            dictPendingPreBasePos = -1
+            if (pos >= 0) {
+                field.text?.delete(pos, (pos + 1).coerceAtMost(field.text?.length ?: 0))
+                field.setSelection(pos.coerceAtMost(field.text?.length ?: 0))
+                if (field === dictShortcutField) dictDraftShortcut = field.text.toString()
+                else if (field === dictWordField) dictDraftWord = field.text.toString()
+            }
+            return
+        }
+        val start = field.selectionStart.coerceAtLeast(0)
+        val end = field.selectionEnd.coerceAtLeast(start)
+        if (start != end) {
+            field.text?.delete(start, end)
+        } else if (start > 0) {
+            field.text?.delete(start - 1, start)
+        }
+        if (field === dictShortcutField) dictDraftShortcut = field.text.toString()
+        else if (field === dictWordField) dictDraftWord = field.text.toString()
+    }
+
+    private fun dictFlushPendingPreBase() {
+        // চিহ্নটা ঘরে আগেই বসানো আছে — শুধু ধরে রাখা অবস্থাটা
+        // ছাড়ো (commitBangla-র flush-এর সমতুল্য)।
+        dictPendingPreBase = null
+        dictPendingPreBaseFieldId = -1
+        dictPendingPreBasePos = -1
+    }
+
+    private fun dictSaveEntry() {
+        val shortcut = dictDraftShortcut.trim()
+        val word = dictDraftWord.trim()
+        if (shortcut.isEmpty() || word.isEmpty()) {
+            Toast.makeText(this, "Enter both a shortcut and a word", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val updated = SettingsStore.dictionaryEntries(this).toMutableList()
+        updated.removeAll { it.shortcut == shortcut }
+        updated.add(0, SettingsStore.DictionaryEntry(shortcut, word))
+        SettingsStore.saveDictionaryEntries(this, updated)
+        dictionaryEntries = updated
+        dictAddMode = false
+        dictDraftShortcut = ""
+        dictDraftWord = ""
+        dictActiveFieldId = -1
+        dictFlushPendingPreBase()
+        refreshKeyboard()
+    }
+
     private fun addClipboardRows(root: LinearLayout) {
         // Pick up whatever is on the system clipboard right now
         // (belt & braces — the listener already saves every copy,
@@ -2284,7 +2922,9 @@ class NexaKeyboardService : InputMethodService() {
         } catch (e: Exception) {
             null
         }
-        if (!current.isNullOrBlank() && SettingsStore.isClipboardEnabled(this)) {
+        if (!current.isNullOrBlank() && SettingsStore.isClipboardEnabled(this) &&
+            current !in clipboardReAddSuppressed
+        ) {
             SettingsStore.addClipboardItem(this, current)
         }
 
@@ -2456,9 +3096,27 @@ class NexaKeyboardService : InputMethodService() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(textColor())
             setPadding(dp(12), dp(6), dp(12), dp(6))
-            setOnClickListener { onUndo() }
+            setOnClickListener {
+                clipboardUndoDismissRunnable?.let { clipboardUndoHandler.removeCallbacks(it) }
+                clipboardUndoDismissRunnable = null
+                onUndo()
+            }
         })
         parent.addView(bar)
+        // v2.7.10 (7) — বার ৫ সেকেন্ড দেখিয়ে নিজে নিজে যাবে
+        // (আগে dismiss ছিল না বলে থেকে যেত); Undo চাপলে বা
+        // নতুন বার এলে পুরনো টাইমার বাতিল হয়।
+        clipboardUndoDismissRunnable?.let { clipboardUndoHandler.removeCallbacks(it) }
+        val dismiss = Runnable {
+            clipboardUndoDismissRunnable = null
+            if (clearedClipboardItems != null || deletedClipboardItem != null) {
+                clearedClipboardItems = null
+                deletedClipboardItem = null
+                refreshKeyboard()
+            }
+        }
+        clipboardUndoDismissRunnable = dismiss
+        clipboardUndoHandler.postDelayed(dismiss, 5000)
     }
 
     /** v2.7.7 (১১) — প্যানেল থেকেই হিস্ট্রি ক্লিয়ার: পিন
@@ -2473,6 +3131,9 @@ class NexaKeyboardService : InputMethodService() {
         clearedClipboardItems = removed
         deletedClipboardItem = null
         deletedClipboardIndex = -1
+        // v2.7.10 (7) — মুছে ফেলা লেখাগুলো প্যানেল বানানোর সময়
+        // সিস্টেম ক্লিপবোর্ড থেকে আবার হিস্ট্রিতে ফিরে আসবে না।
+        clipboardReAddSuppressed.addAll(removed.map { it.second.text })
         refreshKeyboard()
     }
 
@@ -2587,6 +3248,7 @@ class NexaKeyboardService : InputMethodService() {
                     deletedClipboardIndex = all.indexOfFirst { it.text == item.text }
                     deletedClipboardItem = item
                     clearedClipboardItems = null
+                    clipboardReAddSuppressed.add(item.text)
                     SettingsStore.deleteClipboardItem(this@NexaKeyboardService, item.text)
                     refreshKeyboard()
                 }
@@ -2721,6 +3383,12 @@ class NexaKeyboardService : InputMethodService() {
      *  direct layout has no Latin alternates). */
     private fun commitAlt(alt: String) {
         if (mode == Mode.BANGLA && alt.length == 1 && alt[0] in 'a'..'z') return
+        // v2.7.10 (২) — ডিকশনারি Add মোডে লং-প্রেস/ডট
+        // পপআপের চিহ্নও Add-এর ঘরে বসে (অ্যাপের ফিল্ডে নয়)।
+        if (mode == Mode.DICTIONARY && dictAddMode) {
+            dictCommitAlt(alt)
+            return
+        }
         pushUndoSnapshot()
         if (mode == Mode.BANGLA) {
             val ch = alt.firstOrNull()
@@ -3013,7 +3681,15 @@ class NexaKeyboardService : InputMethodService() {
      *  ডিলিটের পরেই চলে। v2.7.5 — ক্যাপস লক থাকলে তীর
      *  আইকনটাও বদলে লক-আইকন হয় (নিচে দাগসহ তীর)। */
     private fun updateShiftKeyVisual() {
-        val active = effectiveShift()
+        // v2.7.10 (৪) — v2.7.9-এর ভুল: ফিল দেখানোর শর্তে
+        // effectiveShift() ছিল — বাক্যের শুরুতে অটো-শিফট
+        // চালু থাকলে মুরাদ Shift না চাপলেও তীর ভরা দেখাত
+        // (খালি ফিল্ডে খুললেই ভরা তীর)। এখন শুধু হাতে চাপা
+        // Shift/ক্যাপস লকেই ভেতরে ফিল (মুরাদের কথা: "শিফট
+        // ধরা থাকলে ভিতরে ফিল হবে, না থাকলে খালি থাকবে")।
+        // অটো-শিফটে অক্ষর বড় হাতের দেখানো (labelForKey)
+        // অক্ষত — তীরে তার ছাপ পড়ে না।
+        val active = shift || capsLock
         val locked = capsLock
         if (lastShownShiftState == active && lastShownCapsLock == locked) return
         lastShownShiftState = active
@@ -3034,12 +3710,21 @@ class NexaKeyboardService : InputMethodService() {
      *  জায়গাতেই লেবেল বদলানোর সময় — দুটোতেই হুবহু একই
      *  লেবেল আসবে (নম্বর কি-তে Shift নয়, বাংলায় Shift-সারি,
      *  ইংরেজিতে শিফট থাকলে বড় হাতের, না থাকলে ছোট হাতের)। */
+    /** v2.7.10 (২) — ডিকশনারি Add মোডে অক্ষরের লেবেল
+     *  অ্যাপের ফিল্ডের অটো-শিফট নয়, শুধু হাতে চাপা Shift/
+     *  ক্যাপস লক দেখায় — Add-এর ঘরে প্রথম অক্ষর যাতে বড়
+     *  হাতের না হয়ে যায়; বাকি সব মোডে effectiveShift()।
+     *  (mode == dictAddLang শাখাটা Add-এর সারি বানানোর সময়
+     *  temp-switch-এর জন্য — তখনো অ্যাপের অটো-শিফট নয়।) */
+    private fun labelShiftActive(): Boolean =
+        if (dictAddMode && (mode == Mode.DICTIONARY || mode == dictAddLang)) (shift || capsLock) else effectiveShift()
+
     private fun labelForKey(def: KeyDef): String =
         if (isDigitKey(def)) {
             def.output
         } else if (mode == Mode.BANGLA) {
-            if (effectiveShift()) def.shiftOutput ?: def.output else def.output
-        } else if (effectiveShift() && def.shiftLabel != null) {
+            if (labelShiftActive()) def.shiftOutput ?: def.output else def.output
+        } else if (labelShiftActive() && def.shiftLabel != null) {
             def.shiftLabel
         } else if (def.output.length == 1 && def.output[0] in 'a'..'z') {
             def.label
@@ -3057,7 +3742,7 @@ class NexaKeyboardService : InputMethodService() {
         for ((labelView, def) in letterKeyViews) {
             labelView.text = labelForKey(def)
         }
-        lastLabelShiftState = effectiveShift()
+        lastLabelShiftState = labelShiftActive()
     }
 
     /** v2.7.6 — শুধু অক্ষরের সারিগুলো জায়গাতেই নতুন করে
@@ -3070,6 +3755,7 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.8 (৫) — পুরনো সারি মুছলে লেবেল-রেজিস্ট্রিও
         // মুছবে — নইলে নষ্ট ভিউয়ের text বদলাতে গিয়ে ভুল হবে।
         letterKeyViews.clear()
+        keyViewDefs.clear()
         // v2.7.7 (১৫) — সারি আবার বানালে Shift কি-ও নতুন ভিউ
         // হয়, তাই পুরনো "দেখানো হয়েছে" দাগ মুছে ফেলো — নইলে
         // শেষের updateShiftKeyVisual() নতুন কি-তে চেহারা
@@ -3082,16 +3768,24 @@ class NexaKeyboardService : InputMethodService() {
             Mode.SYMBOLS -> addSymbolRows(container)
             Mode.EMOJI -> addEmojiRows(container)
             Mode.CLIPBOARD -> addClipboardRows(container)
+            Mode.DICTIONARY -> addDictionaryRows(container)
             Mode.PHRASES -> addPhraseRows(container)
         }
         updateShiftKeyVisual()
         // v2.7.7 (১৫) — সারি এই শিফট-অবস্থায় বানানো হলো।
-        lastLabelShiftState = effectiveShift()
+        lastLabelShiftState = labelShiftActive()
     }
 
     private fun onCharKey(def: KeyDef) {
         closeToolbarPanel()
         dismissAltPopup()
+        // v2.7.10 (২) — ডিকশনারি Add মোডে অক্ষর অ্যাপের
+        // ফিল্ডে নয়, Add-এর ফোকাস করা ঘরে বসে (কীবোর্ডের
+        // ভেতরে) — অ্যাপের input connection লাগে না।
+        if (mode == Mode.DICTIONARY && dictAddMode) {
+            dictCommitChar(def)
+            return
+        }
         val ic = currentInputConnection ?: return
         pushUndoSnapshot()
         // v2.7.4 — অটো-ক্যাপিটাল: বাক্যের শুরুতে (শুধু ইংরেজি,
@@ -3131,6 +3825,46 @@ class NexaKeyboardService : InputMethodService() {
         closeToolbarPanel()
         dismissAltPopup()
         val ic = currentInputConnection
+        // v2.7.10 (২) — ডিকশনারি Add মোডে বিশেষ কি-গুলো
+        // অ্যাপের ফিল্ডে নয়, Add-এর ঘরে কাজ করে: LANG = Add-এর
+        // ভাষা বদলায়; SYMBOLS/EMOJI যাওয়া যাবে না (আগে Save/
+        // Cancel করতে হবে); ENTER = Save; SPACE/DOT = ঘরে বসে;
+        // DELETE = ঘরের লেখা মোছে। SHIFT/ABC এই শাখায় পড়ে না —
+        // SHIFT আগের মতোই টগল হয়, ABC লিস্ট অবস্থায় চলে।
+        if (mode == Mode.DICTIONARY && dictAddMode) {
+            when (type) {
+                SpecialKey.LANG -> {
+                    dictFlushPendingPreBase()
+                    dictAddLang = if (dictAddLang == Mode.BANGLA) Mode.ENGLISH else Mode.BANGLA
+                    shift = false
+                    capsLock = false
+                    autoShiftSuppressed = false
+                    requestRowsRefresh()
+                    return
+                }
+                SpecialKey.SYMBOLS, SpecialKey.EMOJI -> {
+                    Toast.makeText(this, "Save or cancel the dictionary entry first", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                SpecialKey.ENTER -> {
+                    dictSaveEntry()
+                    return
+                }
+                SpecialKey.SPACE -> {
+                    dictCommitText(" ")
+                    return
+                }
+                SpecialKey.DOT -> {
+                    dictCommitText(if (dictAddLang == Mode.BANGLA) "।" else ".")
+                    return
+                }
+                SpecialKey.DELETE -> {
+                    dictDeleteChar()
+                    return
+                }
+                else -> {}
+            }
+        }
         when (type) {
             SpecialKey.SHIFT -> {
                 // v2.7.5 — ক্যাপস লক (Gboard-ধাঁচে): ৩৫০ms-এর
@@ -3229,6 +3963,12 @@ class NexaKeyboardService : InputMethodService() {
                 toolbarPanelOpen = false
                 refreshKeyboard()
             }
+            SpecialKey.DICTIONARY -> {
+                flushPending()
+                mode = Mode.DICTIONARY
+                toolbarPanelOpen = false
+                refreshKeyboard()
+            }
             SpecialKey.PHRASES -> {
                 flushPending()
                 mode = Mode.PHRASES
@@ -3257,6 +3997,7 @@ class NexaKeyboardService : InputMethodService() {
             SpecialKey.TONE -> runToneChange()
             SpecialKey.REWRITE -> runRewrite()
             SpecialKey.ASKAI -> runAskAi()
+            SpecialKey.TRANSLATE -> runTranslate()
             SpecialKey.SETTINGS -> openSettings()
             SpecialKey.PASTE -> doPaste()
             SpecialKey.UNDO -> doUndo()
@@ -3629,6 +4370,7 @@ class NexaKeyboardService : InputMethodService() {
             SpecialKey.TONE -> "tone"
             SpecialKey.REWRITE -> "rewrite"
             SpecialKey.ASKAI -> "askai"
+            SpecialKey.TRANSLATE -> "translate"
             else -> return
         }
         val view = toolbarButtonViews[item] ?: return
@@ -3654,6 +4396,7 @@ class NexaKeyboardService : InputMethodService() {
                 SpecialKey.TONE -> "tone"
                 SpecialKey.REWRITE -> "rewrite"
                 SpecialKey.ASKAI -> "askai"
+                SpecialKey.TRANSLATE -> "translate"
                 else -> null
             }
             item?.let { toolbarButtonViews[it]?.apply { scaleX = 1f; scaleY = 1f } }
@@ -4496,6 +5239,59 @@ class NexaKeyboardService : InputMethodService() {
         }
     }
 
+    /** v2.7.10 (5) — Translate-এর লক্ষ্য লেখা: ফিল্ডে লেখা
+     *  সিলেক্ট করা থাকলে সিলেক্টেড অংশটুকু; না থাকলে ফিল্ডের
+     *  পুরো লেখা (aiTargetText নয় — সেটা বর্তমান বাক্য নেয়)।
+     *  ফেরত: (লেখা, সিলেকশন কি না, কার্সরের আগের দৈর্ঘ্য)। */
+    private fun translateTargetText(): Triple<String, Boolean, Int>? {
+        val ic = currentInputConnection ?: return null
+        val selected = ic.getSelectedText(0)?.toString()
+        if (!selected.isNullOrEmpty()) return Triple(selected, true, 0)
+        val before = ic.getTextBeforeCursor(10000, 0)?.toString() ?: ""
+        val after = ic.getTextAfterCursor(10000, 0)?.toString() ?: ""
+        val full = before + after
+        if (full.isBlank()) return null
+        return Triple(full, false, before.length)
+    }
+
+    /** Translate-এর ফলাফল বসানো: সিলেকশনে commitText-ই
+     *  সিলেকশন বদলে দেয়; পুরো ফিল্ডে আগে পুরো লেখাটা মুছে
+     *  তারপর বসাতে হয় (কার্সর যেখানেই থাকুক)। */
+    private fun replaceTranslateTarget(text: String, isSelection: Boolean, beforeLength: Int) {
+        val ic = currentInputConnection ?: return
+        pushUndoSnapshot()
+        if (!isSelection) {
+            val before = ic.getTextBeforeCursor(10000, 0)?.length ?: beforeLength
+            val after = ic.getTextAfterCursor(10000, 0)?.length ?: 0
+            ic.deleteSurroundingText(before, after)
+        }
+        ic.commitText(text, 1)
+        updateSuggestions()
+    }
+
+    /** v2.7.10 (5) — Translate: সেভ করা Gemini API কী দিয়ে
+     *  ভাষা চিনে অন্য ভাষায় (বাংলা<->ইংরেজি) অনুবাদ করে
+     *  ফলাফলটা অটোমেটিক জায়গায় বসিয়ে দেয় (আগের লেখা
+     *  ডিলিট হয়ে অনুবাদ বসে)। কী না থাকলে / Gemini ব্যর্থ
+     *  হলে আসল লেখা অক্ষত থাকে; কাজ করার সময় বাটন পালস করে। */
+    private fun runTranslate() {
+        val key = requireGeminiKey() ?: return
+        val (text, isSelection, length) = translateTargetText() ?: run {
+            toast("Type something first")
+            return
+        }
+        startAiBusy(SpecialKey.TRANSLATE)
+        GeminiClient.translateText(text, key) { result ->
+            stopAiBusy()
+            when (result) {
+                is GeminiClient.GeminiResult.Ok -> replaceTranslateTarget(result.text, isSelection, length)
+                is GeminiClient.GeminiResult.Fail -> {
+                    Toast.makeText(this, "Translate failed (${result.reason}) — text kept", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     // ---------- suggestions ----------
 
     private fun currentWord(): String {
@@ -4544,7 +5340,7 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.8 (৫) — সারি নতুন করে বানানো নয়: ইংরেজিতে
         // লেবেলের text জায়গাতেই বদলাও, নইলে দ্রুত দ্বিতীয়
         // ট্যাপ হারিয়ে যায়; বাংলায় rebuild-ই লাগে।
-        val labelShift = effectiveShift()
+        val labelShift = labelShiftActive()
         if (lastLabelShiftState == null) {
             lastLabelShiftState = labelShift
         } else if (lastLabelShiftState != labelShift) {

@@ -13,5 +13,5 @@
         android:fillColor="#00000000"
         android:strokeColor="#000000"
         android:strokeWidth="3.5"
-        android:pathData="M12,3L20,11h-5v10h-6V11H4z" />
+        android:pathData="M12,3L20,11h-4v10h-8V11H4z" />
 </vector>

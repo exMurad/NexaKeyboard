@@ -11,5 +11,5 @@
          থাকলে দেখায়, বন্ধ থাকলে লুকায়। -->
     <path
         android:fillColor="#808080"
-        android:pathData="M12,3L20,11h-5v10h-6V11H4z" />
+        android:pathData="M12,3L20,11h-4v10h-8V11H4z" />
 </vector>
