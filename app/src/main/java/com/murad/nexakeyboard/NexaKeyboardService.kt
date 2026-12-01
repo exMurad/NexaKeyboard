@@ -52,7 +52,10 @@ import java.util.Locale
 
 sealed class UiKey {
     data class Char(val def: KeyDef, val weight: Float = 1f) : UiKey()
-    data class Special(val type: SpecialKey, val label: String, val weight: Float = 1f) : UiKey()
+    // v2.7.14 (৪) — textSizeSp: শুধু চিহ্নের পেজের ABC/123-এর
+    // জন্য — null হলে আগের নিয়ম (SPACE ১৩f, DELETE অক্ষরের
+    // সমান, বাকি ১৭f)।
+    data class Special(val type: SpecialKey, val label: String, val weight: Float = 1f, val textSizeSp: Float? = null) : UiKey()
 }
 
 enum class SpecialKey {
@@ -250,7 +253,14 @@ class NexaKeyboardService : InputMethodService() {
     private val gapTouchTargets = mutableMapOf<Int, View>()
     private var pendingRowRefresh = false
     private var pendingKeyboardRefresh = false
+    // v2.7.14 (২) — পেস্টের দাগ persisted-ও রাখো: শুধু মেমরিতে
+    // থাকলে অ্যাপ বন্ধ করে খুললে চিপ আবার আসত। সেটার
+    // (setter) দিয়ে প্রতিটা অ্যাসাইনমেন্টই সেভ হয়।
     private var lastPastedClipboardText: String? = null
+        set(value) {
+            field = value
+            SettingsStore.setLastPastedClipboard(this, value)
+        }
     // v2.7.0 — Gboard-style clipboard panel state: edit mode (shows
     // Pin/Delete on each card) and the last deleted item, so its
     // "1 item deleted / Undo" bar can put it back.
@@ -1847,7 +1857,8 @@ class NexaKeyboardService : InputMethodService() {
                     // v2.7.3 — ব্যাকস্পেস (⌫) লেটার কি-র সমান:
                     // আগে 17f ছিল, অক্ষর keyFontSizeSp (26f) —
                     // তাই ব্যাকস্পেস ছোট দেখাত।
-                    val size = when (k.type) {
+                    // v2.7.14 (৪) — কি-তে দেওয়া সাইজ থাকলে সেটাই।
+                    val size = k.textSizeSp ?: when (k.type) {
                         SpecialKey.SPACE -> 13f
                         SpecialKey.DELETE -> keyFontSizeSp
                         else -> 17f
@@ -2207,7 +2218,7 @@ class NexaKeyboardService : InputMethodService() {
                 // টোস্ট দেখাবে; ভেতরে রিঅর্ডার (আগে থেকে থাকা
                 // আইটেম) বাধা পাবে না।
                 if (itemKey !in toolbarOrder && toolbarOrder.size >= SettingsStore.MAX_VISIBLE_TOOLBAR_ITEMS) {
-                    toast("টুলবারে সর্বোচ্চ ৫টা টুল রাখা যাবে")
+                    toast("Max 5 tools allowed")
                     return true
                 }
                 val newOrder = toolbarOrder.toMutableList()
@@ -2265,7 +2276,7 @@ class NexaKeyboardService : InputMethodService() {
                     // নতুন আইটেম যোগ হবে না, টোস্ট দেখাবে;
                     // ভেতরে রিঅর্ডার বাধা পাবে না।
                     if (itemKey !in toolbarOrder && toolbarOrder.size >= SettingsStore.MAX_VISIBLE_TOOLBAR_ITEMS) {
-                        toast("টুলবারে সর্বোচ্চ ৫টা টুল রাখা যাবে")
+                        toast("Max 5 tools allowed")
                         return true
                     }
                     val newOrder = toolbarOrder.toMutableList()
@@ -2478,10 +2489,16 @@ class NexaKeyboardService : InputMethodService() {
             addRow(
                 root,
                 listOf(
-                    UiKey.Special(SpecialKey.ABC, "ABC", 1.2f),
-                    UiKey.Special(SpecialKey.SYMBOLS_PAGE, if (isBangla) "১২৩" else "123", 1.0f),
+                    // v2.7.14 (৩/৪) — চিহ্নের পেজে ⌫ (স্পেস ৪f→৩f,
+                    // DELETE ১.০f — অক্ষরের কি-র সমান সাইজ, হোল্ডে
+                    // একটানা ডিলিট) আর ABC/123 লেখা অন্য চিহ্নের
+                    // সমান (২৬sp-এ "123" ১.০f সেলে ক্লিপ হয়, তাই
+                    // ২৪sp — প্যাডের মাল্টি-অক্ষর নিয়ম)।
+                    UiKey.Special(SpecialKey.ABC, "ABC", 1.2f, textSizeSp = keyFontSizeSp - 2f),
+                    UiKey.Special(SpecialKey.SYMBOLS_PAGE, if (isBangla) "১২৩" else "123", 1.0f, textSizeSp = keyFontSizeSp - 2f),
                     UiKey.Special(SpecialKey.LANG, if (isBangla) "EN" else "BN", 1.0f),
-                    UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
+                    UiKey.Special(SpecialKey.SPACE, spaceLabel(), 3f),
+                    UiKey.Special(SpecialKey.DELETE, "⌫", 1.0f),
                     UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
                 ),
                 tight = true
@@ -2587,7 +2604,10 @@ class NexaKeyboardService : InputMethodService() {
             // থাকে (v2.6.2-এর ফিক্স অক্ষত)।
             Triple("ABC", 0.7f, { onSpecialKey(SpecialKey.ABC) }),
             Triple(",", 0.6f, { onCharKey(KeyDef(",", ",")) }),
-            Triple("?123", 0.7f, { onSpecialKey(SpecialKey.SYMBOLS_PAGE) }),
+            // v2.7.14 (৫) — প্যাডের "?123" (০.৭f সেলে ক্লিপ হয়ে
+            // "?" দেখাত) বদলে ".:?" — দেখলেই বোঝা যাবে চিহ্নের
+            // লেআউট খোলে; শুধু প্যাডেই, হোমের ?123 অপরিবর্তিত।
+            Triple(".:?", 0.7f, { onSpecialKey(SpecialKey.SYMBOLS_PAGE) }),
             Triple(d[9], 1.2f, { onCharKey(KeyDef(d[9], d[9])) }),
             Triple("=", 0.7f, { onCharKey(KeyDef("=", "=")) }),
             Triple(".", 0.5f, { onCharKey(KeyDef(".", ".")) })
@@ -2598,7 +2618,7 @@ class NexaKeyboardService : InputMethodService() {
                 // টাইট (contentBorder — লেবেলকে জড়িয়ে ধরা),
                 // পুরো সেল জুড়ে বড় বক্স নয়।
                 makeKeyView(label, null, 1f, if (label.length > 1) padMultiSp else padSingleSp, action,
-                    contentBorder = if (label == "?123") padKeyBorderBackground() else null),
+                    contentBorder = if (label == ".:?") padKeyBorderBackground() else null),
                 LinearLayout.LayoutParams(0, dp(padH), w).apply {
                     setMargins(dp(2), dp(3), dp(2), dp(3))
                 }
@@ -5893,7 +5913,10 @@ class NexaKeyboardService : InputMethodService() {
             clipboardFullText = null
             return
         }
-        if (text == lastPastedClipboardText) {
+        // v2.7.14 (২) — persisted দাগও দেখো: রিস্টার্টের পর
+        // মেমরির var null থাকলেও সেভ করা মান থাকে।
+        val pasted = lastPastedClipboardText ?: SettingsStore.lastPastedClipboard(this)
+        if (text == pasted) {
             // ইতিমধ্যে পেস্ট করা হয়েছে — চিপে আর দেখাবে না।
             clipboardFullText = null
             return

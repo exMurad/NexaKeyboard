@@ -523,6 +523,18 @@ object SettingsStore {
         return removed
     }
 
+    /** v2.7.14 (২) — শেষ পেস্ট করা ক্লিপবোর্ড লেখা (persisted):
+     *  পেস্ট হয়ে গেলে চিপে আর দেখাবে না — অ্যাপ বন্ধ করে
+     *  কীবোর্ড নতুন করে খুললেও নয়; নতুন কপি হলে মুছে যায়। */
+    fun lastPastedClipboard(context: Context): String? =
+        prefs(context).getString("last_pasted_clipboard", null)
+
+    fun setLastPastedClipboard(context: Context, text: String?) {
+        val e = prefs(context).edit()
+        if (text == null) e.remove("last_pasted_clipboard") else e.putString("last_pasted_clipboard", text)
+        e.apply()
+    }
+
     /** v2.7.13 (১) — শেখা সাজেশন: কীবোর্ড মুরাদের লেখা থেকে
      *  শেখে — কোন শব্দ বেশি লেখেন (ফ্রিকোয়েন্সি) আর কোন
      *  শব্দের পর কোনটা লেখেন (bigram)। সব ফোনের ভেতরেই

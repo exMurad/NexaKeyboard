@@ -88,7 +88,13 @@ object GeminiClient {
     private fun refineVoicePrompt(raw: String): String =
         "You are cleaning up a voice-typing transcript into clear, " +
         "natural written text. First fix the transcript: remove repeated " +
-        "words and phrases, drop filler words like 'um' and 'uh' and " +
+        "words and phrases, but only accidental repeats — if the speaker " +
+        "said the same word twice by mistake (a stumble, for example " +
+        "'বাজারে বাজারে যেতে চাই'), keep it only once ('বাজারে যেতে " +
+        "চাই'). Never remove legitimate Bengali reduplication, which " +
+        "must stay exactly as spoken (for example 'বারবার', 'বার বার', " +
+        "'ধীরে ধীরে', 'আস্তে আস্তে', 'একটু একটু', 'অল্প অল্প'). Drop " +
+        "filler words like 'um' and 'uh' and " +
         "repeated self-corrections, and reorder broken fragments into " +
         "natural, well-ordered sentences. Fix words that were misheard, " +
         "using the context to choose the right word. Then add correct " +
@@ -146,8 +152,16 @@ object GeminiClient {
             "how casual or colloquial the speaker was, the output MUST be " +
             "formal and polite written language — rewrite every sentence " +
             "formally, even short casual ones; do not return the input " +
-            "unchanged. First clean the transcript: remove repeated words " +
-            "and phrases, drop filler words like 'um' and 'uh' and repeated " +
+            "unchanged. Even if a sentence already looks formal or correct, " +
+            "you MUST still rewrite it with different words and a different " +
+            "sentence structure — never return the input unchanged. First " +
+            "clean the transcript: remove repeated words and phrases, but " +
+            "only accidental repeats — if the speaker said the same word " +
+            "twice by mistake (a stumble, for example 'বাজারে বাজারে যেতে " +
+            "চাই'), keep it only once. Never remove legitimate Bengali " +
+            "reduplication, which must stay exactly as spoken (for example " +
+            "'বারবার', 'বার বার', 'ধীরে ধীরে', 'আস্তে আস্তে'). Drop " +
+            "filler words like 'um' and 'uh' and repeated " +
             "self-corrections, reorder broken fragments into natural " +
             "sentences, and fix words that were misheard using the context. " +
             "Then write it in a professional, formal tone, keeping the " +
@@ -304,8 +318,17 @@ object GeminiClient {
                 "matter how casual or colloquial the speaker was, the " +
                 "output MUST be formal and polite written language; do " +
                 "not return the transcription unchanged; even short casual " +
-                "sentences must become formal and polite. First clean up " +
-                "the speech: remove repeated words and phrases and filler " +
+                "sentences must become formal and polite. Even if a " +
+                "sentence already sounds formal or correct, rewrite it " +
+                "anyway with different words and a different sentence " +
+                "structure — never return the transcription unchanged. " +
+                "First clean up " +
+                "the speech: remove repeated words and phrases, but only " +
+                "accidental repeats — a word said twice by mistake (a " +
+                "stumble, for example 'বাজারে বাজারে যেতে চাই') stays " +
+                "only once; legitimate Bengali reduplication ('বারবার', " +
+                "'বার বার', 'ধীরে ধীরে', 'আস্তে আস্তে') must stay " +
+                "exactly as spoken. Remove filler " +
                 "words, fix broken word order into natural sentences. Keep " +
                 "the meaning and the language exactly the same (Bengali " +
                 "stays Bengali, English stays English). Write every word " +
@@ -323,7 +346,12 @@ object GeminiClient {
             // একই থাকবে (চলতি → চলতি, সাধু → সাধু); ফরমাল নয়।
             "Transcribe the speech in this audio, then clean it up into " +
                 "clear, natural written text: remove repeated words and " +
-                "phrases and filler words, fix broken word order into " +
+                "phrases, but only accidental repeats — a word said twice " +
+                "by mistake (a stumble, for example 'বাজারে বাজারে যেতে " +
+                "চাই') stays only once; legitimate Bengali reduplication " +
+                "('বারবার', 'বার বার', 'ধীরে ধীরে', 'আস্তে আস্তে', " +
+                "'একটু একটু', 'অল্প অল্প') must stay exactly as spoken. " +
+                "Remove filler words, fix broken word order into " +
                 "natural sentences, fix words that were misheard using the " +
                 "context. Keep the speaker's own register — if they spoke " +
                 "in colloquial everyday language, keep it colloquial; if " +
