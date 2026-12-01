@@ -201,17 +201,9 @@
                 android:text="Choose keyboard"
                 android:textColor="#FFFFFF" />
 
-            <EditText
-                android:id="@+id/edit_test"
-                android:layout_width="match_parent"
-                android:layout_height="120dp"
-                android:layout_marginTop="8dp"
-                android:background="#1E293B"
-                android:gravity="top"
-                android:hint="Type here to try…"
-                android:inputType="textMultiLine"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#8A9BB0" />
+            <!-- v2.7.8 (৩) — 'টাইপ করে ট্রাই করার ঘর' (edit_test)
+                 বাদ দেওয়া হয়েছে; Enable keyboard আর Choose
+                 keyboard বাটন আগের মতোই আছে। -->
         </LinearLayout>
 
         <!-- 3. Tone — segmented row: Original | Refine -->
@@ -241,12 +233,74 @@
                 android:padding="4dp" />
         </LinearLayout>
 
-        <!-- 4. Autocorrect per language -->
+        <!-- 4. Key font size -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="4. Typing › Auto-correction › By language"
+            android:text="4. Key font size"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_section_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <LinearLayout
+                android:id="@+id/segment_key_font_size"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_segment_track"
+                android:orientation="horizontal"
+                android:padding="4dp" />
+        </LinearLayout>
+
+        <!-- 5. Theme presets -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="5. Theme presets"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_section_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Choosing a preset changes the dark/light theme and key color together — you can still change them later in the theme editor (section 7) below."
+                android:textColor="#CBD5E1"
+                android:textSize="14sp" />
+
+            <LinearLayout
+                android:id="@+id/segment_theme_preset"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_segment_track"
+                android:orientation="horizontal"
+                android:padding="4dp" />
+        </LinearLayout>
+
+        <!-- 6. Autocorrect per language -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="6. Typing › Auto-correction › By language"
             android:textColor="#FFFFFF"
             android:textSize="17sp"
             android:textStyle="bold" />
@@ -275,12 +329,12 @@
                 android:textColor="#FFFFFF" />
         </LinearLayout>
 
-        <!-- 5. Theme editor -->
+        <!-- 7. Theme editor -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="5. Theme editor"
+            android:text="7. Theme editor"
             android:textColor="#FFFFFF"
             android:textSize="17sp"
             android:textStyle="bold" />
@@ -358,70 +412,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:checked="true"
-                android:text="Show number row (English only — Bangla has no number row, like Gboard)"
+                android:text="Number row"
                 android:textColor="#FFFFFF" />
-        </LinearLayout>
-
-        <!-- Theme presets -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="Theme presets"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_section_card"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Choosing a preset changes the dark/light theme and key color together — you can still change them later in the editor above."
-                android:textColor="#CBD5E1"
-                android:textSize="14sp" />
-
-            <LinearLayout
-                android:id="@+id/segment_theme_preset"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/bg_segment_track"
-                android:orientation="horizontal"
-                android:padding="4dp" />
-        </LinearLayout>
-
-        <!-- Key font size -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="Key font size"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_section_card"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <LinearLayout
-                android:id="@+id/segment_key_font_size"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_segment_track"
-                android:orientation="horizontal"
-                android:padding="4dp" />
         </LinearLayout>
 
         <!-- 6. Clipboard history — v2.7.7-এ তুলে দেওয়া হয়েছে:

@@ -195,7 +195,7 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.prefs(this).edit().putString("tone", tone).apply()
         }
 
-        // ---------- 4. Autocorrect per language ----------
+        // ---------- 6. Autocorrect per language ----------
         val swBn = findViewById<Switch>(R.id.switch_autocorrect_bangla)
         val swEn = findViewById<Switch>(R.id.switch_autocorrect_english)
         swBn.isChecked = SettingsStore.autocorrectBangla(this)
@@ -210,7 +210,7 @@ class MainActivity : AppCompatActivity() {
         // v2.5.15 — "Bangla layout" radio removed entirely: the Bijoy
         // layout was deleted, only the Gboard direct layout remains.
 
-        // ---------- 5. Theme editor ----------
+        // ---------- 7. Theme editor ----------
         val swTheme = findViewById<Switch>(R.id.switch_theme)
         swTheme.isChecked = SettingsStore.isDarkTheme(this)
         swTheme.setOnCheckedChangeListener { _, checked ->
@@ -257,7 +257,7 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.prefs(this).edit().putBoolean("number_row", checked).apply()
         }
 
-        // ---------- v2.5 — theme presets ----------
+        // ---------- 5. Theme presets ----------
         // Picking a preset applies its dark/light + key colour at
         // once, and keeps the editor controls above in sync.
         // v2.5.16 — theme presets only 2: White and Dark.
@@ -279,7 +279,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Theme preset: ${preset.name} ✓", Toast.LENGTH_SHORT).show()
         }
 
-        // ---------- v2.5 — key font size ----------
+        // ---------- 4. Key font size ----------
         // v2.7.0 — segmented row (Small | Medium | Large).
         setupSegmented(
             findViewById(R.id.segment_key_font_size),
@@ -289,17 +289,17 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.saveKeyFontSize(this, size)
         }
 
-        // ---------- 6. Toolbar order — v2.7.3-এ ডিলিট: টুলবার
+        // ---------- Toolbar order — v2.7.3-এ ডিলিট: টুলবার
         // এখন কীবোর্ডের মেনুবার (ফিচার প্যানেল) থেকেই ড্র্যাগ করে
         // রিঅ্যারেঞ্জ/হাইড করা যায় — সেটিংসে আলাদা সেকশন আর
         // দরকার নেই। (toolbarOrder ডেটা অক্ষত — মেনুবারই ব্যবহার করে।)
 
-        // v2.5.15 — "7. Quick Phrases" section removed entirely
+        // v2.5.15 — "Quick Phrases" section removed entirely
         // (at Murad's request). The keyboard's phrases mode and the
         // saved phrases are unchanged — only the Settings management
         // section is gone.
 
-        // ---------- 7. Clipboard history — v2.7.7-এ তুলে দেওয়া
+        // ---------- Clipboard history — v2.7.7-এ তুলে দেওয়া
         // হয়েছে: 'Clear clipboard history' এখন কীবোর্ডের
         // ভেতরের ক্লিপবোর্ড প্যানেলের হেডারেই থাকে (সেখানে
         // পিন করা আইটেম রেখে শুধু হিস্ট্রি মোছে + Undo আছে);

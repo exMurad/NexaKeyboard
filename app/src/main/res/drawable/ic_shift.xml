@@ -4,8 +4,10 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <!-- Gboard-style Shift key: big bold up arrow (v2.5.17).
-         fillColor is black; the tint is set at runtime (grey). -->
+         fillColor is black; the tint is set at runtime (grey).
+         v2.7.8 — তীরটা মোটা করা (শ্যাফট ৬→৮ চওড়া): শিফট
+         ধরা থাকলে আর না থাকলে — দুই অবস্থাতেই চোখে পড়ে। -->
     <path
         android:fillColor="#000000"
-        android:pathData="M12,3L20,11h-5v10h-6V11H4z" />
+        android:pathData="M12,3L20,11h-4v10h-8V11H4z" />
 </vector>

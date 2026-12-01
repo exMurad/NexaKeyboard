@@ -6,10 +6,12 @@
     <!-- v2.7.7 — Shift বন্ধ থাকলে খালি/আউটলাইন তীর (Gboard-ধাঁচে):
          ভরা তীরের (ic_shift) আকৃতিই, শুধু stroke/আউটলাইন —
          ভেতর খালি। fillColor স্বচ্ছ, stroke কালো; tint runtime-এ
-         বসে (ধূসর), ভরা তীরের মতোই। -->
+         বসে (ধূসর), ভরা তীরের মতোই।
+         v2.7.8 — আউটলাইনের দাগ মোটা করা (strokeWidth ২→৩.৫):
+         শিফট ধরা থাকলে আর না থাকলে — দুই অবস্থাতেই চোখে পড়ে। -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="2"
+        android:strokeWidth="3.5"
         android:pathData="M12,3L20,11h-5v10h-6V11H4z" />
 </vector>
