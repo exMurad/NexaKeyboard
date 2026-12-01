@@ -255,6 +255,26 @@ object SettingsStore {
         prefs(context).edit().putString("toolbar_order", order.joinToString(",")).apply()
     }
 
+    /** v2.7.12 (৪) — "More Features"-এর ক্রম: টুলবারে
+     *  দৃশ্যমান আইটেমের ক্রম `toolbar_order`-এ সেভ হয়;
+     *  লুকানো আইটেমের ক্রম এতদিন সেভ হতো না — প্যানেলে
+     *  সেগুলো TOOLBAR_ITEMS-এর ডিফল্ট ক্রমে দেখাত। এখন
+     *  লুকানো ক্রমও সেভ হয় (`toolbar_hidden_order`) —
+     *  প্যানেলে ড্র্যাগ করে সাজানো যাবে। সেভ করা তালিকায়
+     *  নেই এমন নতুন ফিচার শেষে যোগ হয় (আগের মতোই);
+     *  টুলবারে ওঠা আইটেম এখান থেকে বাদ থাকে। */
+    fun hiddenToolbarOrder(context: Context, visible: List<String>): List<String> {
+        val known = TOOLBAR_ITEMS.filter { it !in visible }
+        val raw = prefs(context).getString("toolbar_hidden_order", null)
+        val saved = raw?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+        val ordered = saved.filter { it in known }
+        return ordered + known.filter { it !in ordered }
+    }
+
+    fun saveHiddenToolbarOrder(context: Context, order: List<String>) {
+        prefs(context).edit().putString("toolbar_hidden_order", order.joinToString(",")).apply()
+    }
+
     fun autocorrectBangla(context: Context): Boolean =
         prefs(context).getBoolean("autocorrect_bangla", false)
 

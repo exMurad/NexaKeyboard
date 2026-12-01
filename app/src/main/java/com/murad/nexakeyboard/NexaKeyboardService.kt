@@ -27,6 +27,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -223,6 +224,9 @@ class NexaKeyboardService : InputMethodService() {
     // (ি/ে/ৈ — ব্যঞ্জনবর্ণের আগে টাইপ করলে, commitBangla-ধাঁচে)
     // আর তার ঘরে বসানো জায়গা (pos)।
     private var dictAddMode = false
+    // v2.7.12 (2) - Add mode-e ?123 chaple chinner keyboard khola
+    // thakle true (ABC chaple abar akkhore fera jay).
+    private var dictAddSymbols = false
     private var dictAddLang: Mode = Mode.ENGLISH
     private var dictDraftShortcut = ""
     private var dictDraftWord = ""
@@ -730,13 +734,26 @@ class NexaKeyboardService : InputMethodService() {
             // জায়গায় ক্রস (✕) দেখায়; ক্রসে ক্লিক করলে
             // প্যানেল বন্ধ হয়ে মেইন স্ক্রিনে ফেরে
             // (toggleToolbarPanel আগের মতোই টগল করে)।
+            // v2.7.12 (৩) — গ্রিড আইকনের জায়গায় তিন
+            // লাইনের (☰) আইকন (মুরাদ বেছে নিয়েছেন)।
+            // v2.7.12 (৩) — মেনু বাটন: তিন লাইনের (☰) আইকন
+            // + স্পেশাল লুক — একটু বড় (ওজন ১.২৫, মাইকের
+            // মতো) + হালকা রঙের গোল ব্যাকগ্রাউন্ড (মাইকের
+            // নীল থেকে আলাদা রঙ), যাতে বোঝা যায় এটা
+            // বাকি সব টুলবার মেনুর "মা"। প্যানেল খোলা
+            // থাকলে আগের মতোই ✕ দেখায়।
             val menuButton = makeToolbarIconButton(
-                if (toolbarPanelOpen) R.drawable.ic_close else R.drawable.ic_grid
+                if (toolbarPanelOpen) R.drawable.ic_close else R.drawable.ic_menu_hamburger, 4
             ) { toggleToolbarPanel() }
+            menuButton.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(16).toFloat()
+                setColor(menuButtonBg())
+            }
             menuButtonView = menuButton
             toolbar.addView(
                 menuButton,
-                LinearLayout.LayoutParams(0, dp(32), 1f)
+                LinearLayout.LayoutParams(0, dp(32), 1.25f)
             )
             for (item in toolbarOrder) {
                 val type = toolbarItemType(item) ?: continue
@@ -2010,14 +2027,17 @@ class NexaKeyboardService : InputMethodService() {
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         val visible = toolbarOrder
-        val hidden = SettingsStore.TOOLBAR_ITEMS.filter { it !in visible }
+        // v2.7.12 (৪) — লুকানো আইটেমের ক্রমও সেভ করা
+        // (hiddenToolbarOrder) — প্যানেলে ড্র্যাগ করে
+        // সাজানো যাবে, TOOLBAR_ITEMS-এর ডিফল্ট ক্রম নয়।
+        val hidden = SettingsStore.hiddenToolbarOrder(this, visible)
         panel.addView(sectionHeader("In toolbar"))
-        panel.addView(featureGrid(visible))
+        panel.addView(featureGrid(visible, "visible"))
         if (hidden.isNotEmpty()) {
             panel.addView(sectionHeader("More features"))
-            panel.addView(featureGrid(hidden))
+            panel.addView(featureGrid(hidden, "hidden"))
         }
-        panel.setOnDragListener { _, event -> onPanelDrag(event) }
+        panel.setOnDragListener { v, event -> onPanelDrag(v, event) }
         // v2.7.1 — প্যানেল কীবোর্ড এরিয়ার ভেতরেই খুলবে: নির্দিষ্ট
         // উচ্চতার ScrollView (অক্ষরের ৫ সারির সমান) — খুললে মোট
         // উচ্চতা বাড়ে না, তাই উইন্ডো উপরে (অ্যাপের কনটেন্টের
@@ -2039,10 +2059,14 @@ class NexaKeyboardService : InputMethodService() {
         setPadding(dp(8), dp(6), dp(8), dp(2))
     }
 
-    /** ৪ কলামের কার্ড-গ্রিড (সারি করে LinearLayout দিয়ে)। */
-    private fun featureGrid(items: List<String>): LinearLayout {
+    /** ৪ কলামের কার্ড-গ্রিড (সারি করে LinearLayout দিয়ে)।
+     *  v2.7.12 (৪) — ড্র্যাগ-রিঅর্ডারের জন্য grid-এ সেকশনের
+     *  ট্যাগ থাকে ("visible" = In toolbar, "hidden" =
+     *  More features) — ড্রপের সময় কোন ভাগে পড়ল বোঝা যায়। */
+    private fun featureGrid(items: List<String>, section: String): LinearLayout {
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            tag = section
         }
         for (chunk in items.chunked(4)) {
             val row = LinearLayout(this).apply {
@@ -2111,7 +2135,7 @@ class NexaKeyboardService : InputMethodService() {
         toolbarPanelView?.visibility = View.GONE
         rowsContainerView?.visibility = View.VISIBLE
         // v2.7.7 (১৩) — প্যানেল বন্ধ হলে মেনু বাটন আবার গ্রিড।
-        menuButtonView?.setImageResource(R.drawable.ic_grid)
+        menuButtonView?.setImageResource(R.drawable.ic_menu_hamburger)
         updateStripState()
     }
 
@@ -2182,27 +2206,105 @@ class NexaKeyboardService : InputMethodService() {
         }
     }
 
-    /** প্যানেলের উপরে ড্রপ: টুলবারের আইটেম টেনে এনে ছাড়লে
-     *  সেটা টুলবার থেকে সরে (লুকানো) যায়। */
-    private fun onPanelDrag(event: android.view.DragEvent): Boolean {
+    /** v2.7.12 (৪) — প্যানেলের উপরে ড্রপ: টুলবারের আইটেম
+     *  টেনে এনে ছাড়লে সেটা টুলবার থেকে সরে (লুকানো) যায়;
+     *  আর একই ভাগের ভেতরে ছাড়লে সেই ভাগের ক্রম বদলায় —
+     *  In Toolbar-এর ভেতরে রিঅর্ডার করলে টুলবারের বাম-ডান
+     *  ক্রম বদলায়, More Features-এর ভেতরে রিঅর্ডার করলে
+     *  প্যানেলের ক্রম বদলায় (সেভ হয়)। ড্রপের জায়গা থেকে
+     *  কোন ভাগ + কোন অবস্থান (panelDropTarget) বের করা হয়। */
+    private fun onPanelDrag(panelView: View, event: android.view.DragEvent): Boolean {
         when (event.action) {
             android.view.DragEvent.ACTION_DRAG_STARTED -> {
                 return event.clipDescription?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true
             }
             android.view.DragEvent.ACTION_DROP -> {
                 val itemKey = event.clipData?.getItemAt(0)?.text?.toString() ?: return true
-                if (itemKey in toolbarOrder) {
+                if (itemKey !in SettingsStore.TOOLBAR_ITEMS) return true
+                val target = panelDropTarget(panelView, event.x, event.y)
+                if (target == null) {
+                    // জায়গা বের করা না গেলে আগের আচরণ:
+                    // টুলবারের আইটেম হলে শুধু সরিয়ে দাও।
+                    if (itemKey in toolbarOrder) {
+                        val newOrder = toolbarOrder.toMutableList()
+                        newOrder.remove(itemKey)
+                        toolbarOrder = newOrder
+                        SettingsStore.saveToolbarOrder(this, newOrder)
+                        refreshKeyboard()
+                    }
+                    return true
+                }
+                val (section, index) = target
+                if (section == "visible") {
                     val newOrder = toolbarOrder.toMutableList()
                     newOrder.remove(itemKey)
+                    newOrder.add(index.coerceIn(0, newOrder.size), itemKey)
                     toolbarOrder = newOrder
                     SettingsStore.saveToolbarOrder(this, newOrder)
-                    // v2.7.6 — ড্রপের পর প্যানেল খোলাই থাকবে (১ নম্বর দেখো)।
-                    refreshKeyboard()
+                } else {
+                    val hidden = SettingsStore.hiddenToolbarOrder(this, toolbarOrder).toMutableList()
+                    hidden.remove(itemKey)
+                    hidden.add(index.coerceIn(0, hidden.size), itemKey)
+                    SettingsStore.saveHiddenToolbarOrder(this, hidden)
+                    if (itemKey in toolbarOrder) {
+                        val newOrder = toolbarOrder.toMutableList()
+                        newOrder.remove(itemKey)
+                        toolbarOrder = newOrder
+                        SettingsStore.saveToolbarOrder(this, newOrder)
+                    }
                 }
+                // v2.7.6 — ড্রপের পর প্যানেল খোলাই থাকবে (১ নম্বর দেখো)।
+                refreshKeyboard()
                 return true
             }
             else -> return false
         }
+    }
+
+    /** v2.7.12 (৪) — প্যানেলের ড্রপ-জায়গা থেকে কোন ভাগ
+     *  ("visible" = In toolbar, "hidden" = More features)
+     *  আর সেই ভাগের কোন অবস্থানে (index) বসবে বের করো।
+     *  grid-এর সারি/কলাম থেকে হিসাব (৪ কলামের গ্রিড) —
+     *  হেডার/খালি জায়গায় পড়লে সবচেয়ে কাছের ভাগের
+     *  শেষে বসে। */
+    private fun panelDropTarget(panelView: View, x: Float, y: Float): Pair<String, Int>? {
+        val panel = panelView as? ViewGroup ?: return null
+        var targetGrid: ViewGroup? = null
+        var targetSection = "visible"
+        for (i in 0 until panel.childCount) {
+            val child = panel.getChildAt(i)
+            val tag = child.tag as? String ?: continue
+            if (tag != "visible" && tag != "hidden") continue
+            if (y >= child.top && y <= child.bottom) {
+                targetGrid = child as ViewGroup
+                targetSection = tag
+                break
+            }
+            if (y > child.bottom) {
+                targetGrid = child as ViewGroup
+                targetSection = tag
+            }
+        }
+        val grid = targetGrid ?: return null
+        val size = if (targetSection == "visible") toolbarOrder.size
+            else SettingsStore.hiddenToolbarOrder(this, toolbarOrder).size
+        val gy = y - grid.top
+        val gx = x - grid.left
+        var rowIndex = -1
+        for (r in 0 until grid.childCount) {
+            val row = grid.getChildAt(r)
+            if (gy >= row.top && gy <= row.bottom) {
+                rowIndex = r
+                break
+            }
+        }
+        if (rowIndex < 0) {
+            // grid-এর নিচে পড়লে ভাগের শেষে।
+            return targetSection to size
+        }
+        val row = grid.getChildAt(rowIndex)
+        val col = if (row.width > 0) ((gx / row.width.toFloat()) * 4).toInt().coerceIn(0, 3) else 0
+        return targetSection to (rowIndex * 4 + col).coerceIn(0, size)
     }
 
     // ---------- v2.5.17 — নিচের ন্যাভিগেশন বার কীবোর্ডের রঙে ----------
@@ -2332,7 +2434,9 @@ class NexaKeyboardService : InputMethodService() {
      *  / ABC , !?# ০ = . Enter), পেজ ১ = বাকি চিহ্ন।
      *  ভাষা অনুযায়ী নম্বর: বাংলায় ১২৩, ইংরেজিতে 123। */
     private fun addSymbolRows(root: LinearLayout) {
-        val isBangla = lastLangMode == Mode.BANGLA
+        // v2.7.12 (২) — ডিকশনারি Add মোডে চিহ্নের কীবোর্ড
+        // Add-এর ভাষায় (dictAddLang) খুলবে, অ্যাপের ভাষায় নয়।
+        val isBangla = if (mode == Mode.DICTIONARY && dictAddMode) dictAddLang == Mode.BANGLA else lastLangMode == Mode.BANGLA
         if (symbolsPage == 1) {
             // চিহ্নের পেজ: বাকি চিহ্নগুলো, আগের সারিগুলোই।
             addRow(root, SymbolsLayout.row1.map { UiKey.Char(it) })
@@ -2629,6 +2733,7 @@ class NexaKeyboardService : InputMethodService() {
             setPadding(dp(10), dp(8), dp(10), dp(8))
             setOnClickListener {
                 dictAddMode = true
+                dictAddSymbols = false
                 dictDraftShortcut = ""
                 dictDraftWord = ""
                 dictActiveFieldId = 0
@@ -2758,14 +2863,22 @@ class NexaKeyboardService : InputMethodService() {
         })
         panel.addView(fieldsRow)
 
-        // ---- Letter rows (Add-এর ভাষায়): mode সাময়িকভাবে
-        // Add-এর ভাষায় বদলে সারি বানাও, তারপর ফেরাও।
-        val savedMode = mode
-        val savedLangMode = lastLangMode
-        mode = dictAddLang
-        addLetterRows(panel)
-        mode = savedMode
-        lastLangMode = savedLangMode
+        // ---- Letter rows (Add-এর ভাষায়) / symbol rows (?123):
+        // v2.7.12 (২) — Add মোডে ?123 চাপলে চিহ্নের কীবোর্ড
+        // (addSymbolRows — নম্বর প্যাড / বাকি চিহ্ন) খুলবে;
+        // চিহ্নের কি-গুলো dictCommitChar পথে Add-এর ঘরেই বসে।
+        // mode সাময়িকভাবে Add-এর ভাষায় বদলে অক্ষরের সারি
+        // বানাও, তারপর ফেরাও।
+        if (dictAddSymbols) {
+            addSymbolRows(panel)
+        } else {
+            val savedMode = mode
+            val savedLangMode = lastLangMode
+            mode = dictAddLang
+            addLetterRows(panel)
+            mode = savedMode
+            lastLangMode = savedLangMode
+        }
         // ফোকাস করা ঘরে কার্সর ফেরাও (রিবিল্ডে হারিয়ে যায়)।
         val active = dictActiveField()
         active?.post {
@@ -3899,10 +4012,11 @@ class NexaKeyboardService : InputMethodService() {
         val ic = currentInputConnection
         // v2.7.10 (২) — ডিকশনারি Add মোডে বিশেষ কি-গুলো
         // অ্যাপের ফিল্ডে নয়, Add-এর ঘরে কাজ করে: LANG = Add-এর
-        // ভাষা বদলায়; SYMBOLS/EMOJI যাওয়া যাবে না (আগে Save/
-        // Cancel করতে হবে); ENTER = Save; SPACE/DOT = ঘরে বসে;
-        // DELETE = ঘরের লেখা মোছে। SHIFT/ABC এই শাখায় পড়ে না —
-        // SHIFT আগের মতোই টগল হয়, ABC লিস্ট অবস্থায় চলে।
+        // ভাষা বদলায়; SYMBOLS = চিহ্নের কীবোর্ড খোলে (v2.7.12);
+        // EMOJI যাওয়া যাবে না (আগে Save/Cancel করতে হবে);
+        // ENTER = Save; SPACE/DOT = ঘরে বসে;
+        // DELETE = ঘরের লেখা মোছে। SHIFT এই শাখায় পড়ে না —
+        // আগের মতোই টগল হয়; ABC = চিহ্নের কীবোর্ড থেকে অক্ষরে ফেরে।
         if (mode == Mode.DICTIONARY && dictAddMode) {
             when (type) {
                 SpecialKey.LANG -> {
@@ -3914,9 +4028,39 @@ class NexaKeyboardService : InputMethodService() {
                     requestRowsRefresh()
                     return
                 }
-                SpecialKey.SYMBOLS, SpecialKey.EMOJI -> {
+                SpecialKey.SYMBOLS -> {
+                    // v2.7.12 (২) — Add মোডেও ?123 চাপলে
+                    // চিহ্নের কীবোর্ড (সিম্বল পেজ / নম্বর প্যাড)
+                    // খুলবে — চিহ্নের কি-গুলো Add-এর সক্রিয়
+                    // ঘরেই বসবে (dictCommitChar পথে); ABC-তে
+                    // অক্ষরে ফেরা যায়।
+                    dictAddSymbols = true
+                    symbolsPage = 0
+                    requestRowsRefresh()
+                    return
+                }
+                SpecialKey.EMOJI -> {
                     Toast.makeText(this, "Save or cancel the dictionary entry first", Toast.LENGTH_SHORT).show()
                     return
+                }
+                SpecialKey.ABC -> {
+                    // v2.7.12 (২) — চিহ্নের কীবোর্ড খোলা
+                    // থাকলে ABC চাপলে অক্ষরে ফেরা যায়
+                    // (ডিকশনারি থেকে বের হয় না)।
+                    if (dictAddSymbols) {
+                        dictAddSymbols = false
+                        requestRowsRefresh()
+                        return
+                    }
+                }
+                SpecialKey.SYMBOLS_PAGE -> {
+                    // v2.7.12 (২) — চিহ্নের দুই পেজের মধ্যে
+                    // টগল (নম্বর প্যাড ↔ বাকি চিহ্ন)।
+                    if (dictAddSymbols) {
+                        symbolsPage = 1 - symbolsPage
+                        requestRowsRefresh()
+                        return
+                    }
                 }
                 SpecialKey.ENTER -> {
                     dictSaveEntry()
@@ -4329,6 +4473,13 @@ class NexaKeyboardService : InputMethodService() {
      *  অ্যাকসেন্ট নীল (দুটো থিমেই চোখে পড়ে, চোখে লাগে না)। */
     private fun micButtonBg() =
         if (darkTheme) Color.parseColor("#2E4A6B") else Color.parseColor("#D3E3FD")
+
+    /** v2.7.12 (৩) — মেনু বাটনের স্পেশাল ব্যাকগ্রাউন্ড:
+     *  হালকা স্লেট ধূসর গোল ব্যাকগ্রাউন্ড — মাইকের নীল
+     *  থেকে আলাদা রঙ, যাতে দুটো স্পেশাল বাটন একরকম
+     *  না দেখায়। */
+    private fun menuButtonBg() =
+        if (darkTheme) Color.parseColor("#454F63") else Color.parseColor("#DDE3EA")
 
     /** টুলবারের মাইক আইকন: শুনতে থাকলে লাল tint, না শুনলে
      *  নরমাল ধূসর tint (v2.5.16 — WhatsApp-ধাঁচের vector
@@ -5388,7 +5539,10 @@ class NexaKeyboardService : InputMethodService() {
         // স্লটে (প্রথমে) দেখাবে — অটোকারেক্ট অন/অফ যাই হোক।
         // ক্লিক করলে onSuggestionClicked শর্টকাটটা মুছে পুরো
         // শব্দটা বসায় (আগের মতোই)।
-        val dictExpansion = dictionaryEntries.firstOrNull { it.shortcut == word }?.word
+        // v2.7.12 (১) — শর্টকাট ম্যাচিং case-insensitive:
+        // ক্যাপিটালে সেভ করা শর্টকাট স্মলে লিখলেও মিলবে
+        // (সেভ করা শর্টকাটের কেস বদলায় না)।
+        val dictExpansion = dictionaryEntries.firstOrNull { it.shortcut.equals(word, ignoreCase = true) }?.word
         dictionaryExpansion = dictExpansion
         val list = if (enabled && word.length >= 1) {
             SuggestionEngine.suggest(word, isBangla)
