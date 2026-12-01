@@ -1129,7 +1129,10 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.11 (১) — প্যাডের Enter/?123-এর ছোট বর্ডার:
         // বর্ডার লেবেল/আইকনকে জড়িয়ে ধরবে (ছোট/টাইট বক্স),
         // পুরো কি-সেল জুড়ে বড় বক্স নয়।
-        contentBorder: GradientDrawable? = null
+        contentBorder: GradientDrawable? = null,
+        // v2.7.15 (৪) — প্যাডের ".:?"-এর অক্ষরগুলোর মাঝে
+        // ফাঁক (glyphSpacing, em এককে) — চাপানো দেখাত।
+        glyphSpacing: Float = 0f
     ): View {
         // v2.5.17 — Gboard-এর মতো overlap লেআউট: ছোট বিকল্প চিহ্ন
         // (৯sp, আগের সাইজই) কি-র উপরের ডান কোণে, আর মূল অক্ষর
@@ -1158,6 +1161,7 @@ class NexaKeyboardService : InputMethodService() {
             TextView(this).apply {
                 text = label
                 textSize = textSizeSp
+                if (glyphSpacing != 0f) setLetterSpacing(glyphSpacing)
                 setTextColor(textColorOverride ?: textColor())
                 gravity = Gravity.CENTER
                 // v2.5.19 — লেবেল কখনো দুই লাইনে ভাঙবে না (নম্বর
@@ -1175,7 +1179,11 @@ class NexaKeyboardService : InputMethodService() {
             if (iconRes != null) {
                 mainView.setPadding(dp(8), dp(8), dp(8), dp(8))
             } else {
-                mainView.setPadding(dp(3), dp(6), dp(3), dp(6))
+                // v2.7.15 (৪) — লেখার বর্ডারে Enter-এর মতো
+                // ৮dp ফাঁকা (আগে ৩/৬dp — ".:?" চাপানো দেখাত);
+                // লেখার contentBorder শুধু প্যাডের ".:?"-ই
+                // ব্যবহার করে, তাই আর কিছু বদলায় না।
+                mainView.setPadding(dp(8), dp(8), dp(8), dp(8))
             }
         }
         key.addView(
@@ -1252,9 +1260,10 @@ class NexaKeyboardService : InputMethodService() {
             // তুললে = ট্যাপ (মূল কি টাইপ হয়)। টাইমার ফুটলে alt
             // পপআপ খোলে; আঙুল না তুলে উপরে/পাশে সরালে (MOVE)
             // যেই alt-এর উপরে আঙুল থাকে সেটা হাইলাইট হয়; আঙুল
-            // তুললে (UP) হাইলাইট করা alt টাইপ হয়, কোনো alt-এর
-            // উপরে আঙুল না থাকলে কিছু টাইপ হয় না — পপআপ শুধু
-            // বন্ধ হয়। v2.7.6 — টাইমার ফোটার আগে আঙুল স্লপের
+            // তুললে (UP) হাইলাইট করা alt টাইপ হয় — v2.7.15
+            // থেকে আঙুল কোনো alt-এর উপরে না থাকলেও নিকটতম
+            // alt-ই হাইলাইট থাকে, তাই তুললেই সেটা বসে।
+            // v2.7.6 — টাইমার ফোটার আগে আঙুল স্লপের
             // বাইরে সরলে শুধু long-press বাতিল হয়, ট্যাপ নয়
             // (দ্রুত টাইপিংয়ে আঙুল সরে গেলেও অক্ষর বসবে);
             // ট্যাপ বাতিল হয় শুধু আঙুল কি-র এলাকা থেকে অনেক
@@ -2485,20 +2494,25 @@ class NexaKeyboardService : InputMethodService() {
             addRow(root, SymbolsLayout.row1.map { UiKey.Char(it) })
             addRow(root, SymbolsLayout.row2.map { UiKey.Char(it) })
             addRow(root, SymbolsLayout.row3.map { UiKey.Char(it) })
-            addRow(root, SymbolsLayout.row4.map { UiKey.Char(it) })
+            // v2.7.15 (১) — row ৪-এর শেষ সেলে ⌫ (Layouts.kt-র
+            // row4-এ এখন ৯টা চিহ্ন; € তোলা) — UiKey.Special
+            // DELETE বলে addRow-ই একে অক্ষরের ব্যাকস্পেসের
+            // মতো বানায় (keyFontSizeSp সাইজ, হোল্ডে একটানা
+            // ডিলিট, সিলেকশন একবারে মোছে); সেল অন্য চিহ্নের
+            // সমান ১/১০ চওড়া।
+            addRow(root, SymbolsLayout.row4.map { UiKey.Char(it) } +
+                UiKey.Special(SpecialKey.DELETE, "⌫", 1.0f))
             addRow(
                 root,
                 listOf(
-                    // v2.7.14 (৩/৪) — চিহ্নের পেজে ⌫ (স্পেস ৪f→৩f,
-                    // DELETE ১.০f — অক্ষরের কি-র সমান সাইজ, হোল্ডে
-                    // একটানা ডিলিট) আর ABC/123 লেখা অন্য চিহ্নের
-                    // সমান (২৬sp-এ "123" ১.০f সেলে ক্লিপ হয়, তাই
-                    // ২৪sp — প্যাডের মাল্টি-অক্ষর নিয়ম)।
-                    UiKey.Special(SpecialKey.ABC, "ABC", 1.2f, textSizeSp = keyFontSizeSp - 2f),
+                    // v2.7.15 (২/৩) — ABC ২০sp (keyFontSizeSp -
+                    // ৬f), ১২৩ ২৪sp-ই থাকে — একই sp-তে লাতিন
+                    // 'ABC' বাংলা '১২৩'-এর চেয়ে বড় দেখায়;
+                    // গ্লোব (LANG) তোলা — হোমের গ্লোব একই কাজ
+                    // করে; স্পেস ৩f → ৫f, মোট ৮.৫f-ই থাকে।
+                    UiKey.Special(SpecialKey.ABC, "ABC", 1.2f, textSizeSp = keyFontSizeSp - 6f),
                     UiKey.Special(SpecialKey.SYMBOLS_PAGE, if (isBangla) "১২৩" else "123", 1.0f, textSizeSp = keyFontSizeSp - 2f),
-                    UiKey.Special(SpecialKey.LANG, if (isBangla) "EN" else "BN", 1.0f),
-                    UiKey.Special(SpecialKey.SPACE, spaceLabel(), 3f),
-                    UiKey.Special(SpecialKey.DELETE, "⌫", 1.0f),
+                    UiKey.Special(SpecialKey.SPACE, spaceLabel(), 5f),
                     UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
                 ),
                 tight = true
@@ -2618,7 +2632,11 @@ class NexaKeyboardService : InputMethodService() {
                 // টাইট (contentBorder — লেবেলকে জড়িয়ে ধরা),
                 // পুরো সেল জুড়ে বড় বক্স নয়।
                 makeKeyView(label, null, 1f, if (label.length > 1) padMultiSp else padSingleSp, action,
-                    contentBorder = if (label == ".:?") padKeyBorderBackground() else null),
+                    contentBorder = if (label == ".:?") padKeyBorderBackground() else null,
+                    // v2.7.15 (৪) — ".:?"-এর অক্ষরগুলোর মাঝে
+                    // একটু ফাঁক (0.1em) — চাপানো দেখাত; সেল
+                    // ০.৭f, লেবেল আর বর্ডার আগের মতোই।
+                    glyphSpacing = if (label == ".:?") 0.1f else 0f),
                 LinearLayout.LayoutParams(0, dp(padH), w).apply {
                     setMargins(dp(2), dp(3), dp(2), dp(3))
                 }
@@ -3668,7 +3686,12 @@ class NexaKeyboardService : InputMethodService() {
             row.addView(tv)
             itemViews.add(tv)
         }
-        showAltPopupWindow(anchor, row, itemViews, alts)
+        // v2.7.15 (৭) — প্রথম আইটেমটাই anchor কি-র উপরে
+        // বসবে (centerItemIndex = ০) আর খুললেই সিলেক্ট
+        // থাকবে — ডট পপআপের ","-এর মতো; আঙুল নড়লে
+        // highlightAltPopupAt নিকটতম আইটেমে নিয়ে যায়।
+        showAltPopupWindow(anchor, row, itemViews, alts, centerItemIndex = 0)
+        setAltPopupHighlight(0)
     }
 
     /** v2.7.7 (৭) — ডট (.) কি লং-প্রেস: গোল বাবল পপআপে
@@ -3700,12 +3723,16 @@ class NexaKeyboardService : InputMethodService() {
                 orientation = LinearLayout.HORIZONTAL
             }
             for (sym in rowSymbols) {
+                // v2.7.15 (৫) — চিহ্ন ছোট (২৮sp → ২০sp,
+                // প্যাডিং ১৬/১০dp → ৮/৬dp): ৮টা চিহ্নের সারি
+                // ≈৪১৬dp হয়ে @ আর ? কাটা যেত; এখন ১৬টা
+                // চিহ্নই পপআপের ভেতরে আঁটে।
                 val tv = TextView(this).apply {
                     text = sym
-                    textSize = 28f
+                    textSize = 20f
                     setTextColor(keyTextColor())
                     gravity = Gravity.CENTER
-                    setPadding(dp(16), dp(10), dp(16), dp(10))
+                    setPadding(dp(8), dp(6), dp(8), dp(6))
                 }
                 tv.setOnClickListener {
                     commitAlt(sym)
@@ -3716,7 +3743,11 @@ class NexaKeyboardService : InputMethodService() {
             }
             grid.addView(row)
         }
-        showAltPopupWindow(anchor, grid, itemViews, all)
+        // v2.7.15 (৬) — ","-এর আইটেমটাই anchor (ডট কি)-র
+        // ঠিক উপরে বসবে (centerItemIndex) — তাই চাপ ধরলেই
+        // কমা সিলেক্ট থাকে, আর আঙুলের নড়াচড়া (row/column
+        // ম্যাপিং, highlightAltPopupAt) "," থেকেই শুরু হয়।
+        showAltPopupWindow(anchor, grid, itemViews, all, centerItemIndex = all.indexOf(","))
         // ইন্ডিকেটর প্রথমে কমার (,) উপরে।
         setAltPopupHighlight(all.indexOf(","))
     }
@@ -3725,7 +3756,7 @@ class NexaKeyboardService : InputMethodService() {
      *  পপআপ — দুটোতেই একই): কি-র উপরে মাঝখানে, non-focusable
      *  (v2.7.0): পপআপ ফোকাস নেয় না, তাই কি-র টাচ স্ট্রিম
      *  ভাঙে না; বাইরের টাচ কীবোর্ডে যায়। */
-    private fun showAltPopupWindow(anchor: View, content: View, itemViews: List<TextView>, alts: List<String>) {
+    private fun showAltPopupWindow(anchor: View, content: View, itemViews: List<TextView>, alts: List<String>, centerItemIndex: Int = -1) {
         val popup = PopupWindow(
             content,
             LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -3752,7 +3783,39 @@ class NexaKeyboardService : InputMethodService() {
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         )
-        val xOff = (anchor.width - content.measuredWidth) / 2
+        // v2.7.15 (৫/৬/৭) — পপআপের অবস্থান: centerItemIndex
+        // দেওয়া থাকলে ওই আইটেমের কেন্দ্র anchor কি-র কেন্দ্রের
+        // ঠিক উপরে বসবে (ডট পপআপে "," — চাপ ধরলেই কমা
+        // সিলেক্ট থাকে; একক-alt পপআপে প্রথম আইটেম) — না
+        // থাকলে আগের মতো পপআপটা anchor-এর মাঝখানে বসবে।
+        // যেভাবেই বসুক, পপআপ স্ক্রিনের ভেতরেই থাকবে (আগে
+        // চওড়া পপআপ ডানদিকে কাটা যেত — @ আর ? দেখা যেত না)।
+        val anchorLoc = IntArray(2)
+        anchor.getLocationOnScreen(anchorLoc)
+        val anchorCenterX = anchorLoc[0] + anchor.width / 2
+        val margin = dp(4)
+        val screenW = resources.displayMetrics.widthPixels
+        val desiredLeft = if (centerItemIndex in itemViews.indices) {
+            // আইটেমটার পপআপের ভেতরে বাম থেকে দূরত্ব: ওই সারিতে
+            // তার আগের ভাইদের measuredWidth-এর যোগফল (measure-র
+            // পর left এখনো ০, তাই হাতে হিসাব) + নিজের অর্ধেক।
+            val item = itemViews[centerItemIndex]
+            val row = item.parent as? android.view.ViewGroup
+            var offsetX = 0
+            if (row != null) {
+                for (i in 0 until row.childCount) {
+                    val child = row.getChildAt(i)
+                    if (child === item) break
+                    offsetX += child.measuredWidth
+                }
+            }
+            anchorCenterX - (offsetX + item.measuredWidth / 2)
+        } else {
+            anchorCenterX - content.measuredWidth / 2
+        }
+        val maxLeft = (screenW - content.measuredWidth - margin).coerceAtLeast(margin)
+        val popupLeft = desiredLeft.coerceIn(margin, maxLeft)
+        val xOff = popupLeft - anchorLoc[0]
         val yOff = -(anchor.height + content.measuredHeight + dp(8))
         popup.showAsDropDown(anchor, xOff, yOff)
     }
@@ -3788,25 +3851,44 @@ class NexaKeyboardService : InputMethodService() {
 
     /** v2.7.0 — glide-select: আঙুলের স্ক্রিন পজিশন থেকে পপআপের
      *  যেই item-এর উপরে আঙুল আছে সেটা হাইলাইট করো (একটাই)।
-     *  হাইলাইট করা item-এর index ফেরত দেয়, কোনো item-এর উপরে
-     *  আঙুল না থাকলে -1। */
+     *  v2.7.15 (৬/৭) — আঙুল কোনো item-এর উপরে না থাকলেও
+     *  হাইলাইট আর মুছে যায় না: নিকটতম item-ই হাইলাইট হয়
+     *  (row/column ম্যাপিং — সারি আঙুলের y অনুযায়ী, কলাম
+     *  ওই সারিতে x-এর সবচেয়ে কাছের item)। তাই ডট চেপে
+     *  ধরে হাত ডানে/বামে/উপরে নিলে সিলেকশন সেদিকেই যায়,
+     *  আর কি-র উপরে থাকা আঙুলেও শুরুর সিলেকশন (ডটে ",",
+     *  অন্য কিতে প্রথম item) টিকে থাকে। হাইলাইট করা item-এর
+     *  index ফেরত দেয়; পপআপ না থাকলে -1। */
     private fun highlightAltPopupAt(rawX: Float, rawY: Float): Int {
         val popup = altPopup ?: return -1
         if (!popup.isShowing) return -1
+        if (altPopupItemViews.isEmpty()) return -1
         val loc = IntArray(2)
         val pad = dp(6)
-        var found = -1
         for ((i, tv) in altPopupItemViews.withIndex()) {
             tv.getLocationOnScreen(loc)
             if (rawX >= loc[0] - pad && rawX <= loc[0] + tv.width + pad &&
                 rawY >= loc[1] - pad && rawY <= loc[1] + tv.height + pad
             ) {
-                found = i
-                break
+                if (i != altPopupHighlighted) setAltPopupHighlight(i)
+                return i
             }
         }
-        if (found != altPopupHighlighted) setAltPopupHighlight(found)
-        return found
+        // আঙুল পপআপের বাইরে (যেমন ডট কি-র উপরে): সারি
+        // আঙুলের y দিয়ে ঠিক করো — পপআপের মাঝামাঝি y-র
+        // উপরে থাকলে উপরের সারি, নিচে থাকলে নিচের সারি
+        // (এক সারির পপআপে সব item-ই ওই এক সারি); কলাম ওই
+        // সারিতে x-এর সবচেয়ে কাছের item-এর কেন্দ্র।
+        val positions = altPopupItemViews.mapIndexed { i, tv ->
+            tv.getLocationOnScreen(loc)
+            Triple(i, loc[0] + tv.width / 2f, loc[1] + tv.height / 2f)
+        }
+        val midY = (positions.minOf { it.third } + positions.maxOf { it.third }) / 2f
+        val rowItems = positions.filter { if (rawY < midY) it.third < midY else it.third >= midY }
+            .ifEmpty { positions }
+        val nearest = rowItems.minByOrNull { kotlin.math.abs(it.second - rawX) } ?: return altPopupHighlighted
+        if (nearest.first != altPopupHighlighted) setAltPopupHighlight(nearest.first)
+        return nearest.first
     }
 
     /** v2.7.0 — glide-select: আঙুল তুললে হাইলাইট করা alt থাকলে

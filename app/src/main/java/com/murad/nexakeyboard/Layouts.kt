@@ -171,7 +171,7 @@ object SymbolsLayout {
     val row1 = "1234567890".map { sym(it.toString()) }
     val row2 = "@#$%&*-+()".map { sym(it.toString()) }
     val row3 = "!\"':;/?,.".map { sym(it.toString()) }
-    val row4 = listOf("=", "_", "<", ">", "[", "]", "{", "}", "৳", "€").map { sym(it) }
+    val row4 = listOf("=", "_", "<", ">", "[", "]", "{", "}", "৳").map { sym(it) }
 }
 
 object EmojiList {
