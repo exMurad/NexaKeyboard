@@ -621,6 +621,19 @@ class NexaKeyboardService : InputMethodService() {
         activeTouchPointers.clear()
         gapTouchTargets.clear()
         runPendingRefreshes()
+        // v2.7.27 (S1) — সেশন-সীমানায় স্ট্রিপ রিসেট: নতুন
+        // কীবোর্ড-সেশন সবসময় টুলবার (MENUS) দিয়ে শুরু হবে —
+        // আগের সেশনের stale "m"/"w" যেন Gboard থেকে ফিরলে আর
+        // না আসে। latch আর্ম করো, স্লট/ভিউ পরিষ্কার করো;
+        // তারপর updateSuggestions()-এর L4 early-return MENUS
+        // রাখবে। সাজেশন শুধু এই সেশনে নতুন টাইপ করা অক্ষরে
+        // আসবে (onCharKey latch খুলে দেয়)।
+        stripLatchedToMenus = true
+        stripTypingActive = false
+        suggestionSlots = emptyList()
+        for (v in suggestionViews) v.text = ""
+        dictCenterSlot = null
+        dictCenterView?.text = ""
         updateSuggestions()
     }
 
@@ -692,6 +705,14 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.7 (১৪) — কীবোর্ড সত্যিই লুকালো: পরেরবার দেখা
         // দিলে হোম ভিউতে ফিরবে (onStartInputView দেখো)।
         inputViewWasFinished = true
+        // v2.7.27 (S2) — কীবোর্ড লুকানোর সময় স্ট্রিপ পরিষ্কার
+        // করো — stale "m"/"w" নিয়ে যেন না লুকায়; Gboard
+        // থেকে ফিরলে onStartInputView-এও latch আর্ম হয়।
+        stripTypingActive = false
+        suggestionSlots = emptyList()
+        for (v in suggestionViews) v.text = ""
+        dictCenterSlot = null
+        dictCenterView?.text = ""
         // v2.7.9 (৬) — কীবোর্ড লুকানো/ফিল্ড বদল: "কোন ভয়েস
         // ইনপুট পাওয়া যায়নি" কখনো আসবে না — গেট বন্ধ +
         // চলমান মেসেজ সরাও, তারপর মাইক থামাও।

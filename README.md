@@ -1,4 +1,4 @@
-# NexaKeyboard — সংস্করণ v2.7.26
+# NexaKeyboard — সংস্করণ v2.7.27
 
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
@@ -6,6 +6,14 @@
 
 NexaKeyboard v2.7.1 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.7.27 — WhatsApp সার্চে 'm'/'w' ফিরে আসা: সেশন-সীমানায় স্ট্রিপ রিসেট (৬ষ্ঠ চেষ্টা, পার্মানেন্ট ঠিক)
+
+মুরাদ ০০:৩৬-এ জানালেন: v2.7.26-এ ট্যাপ করলে টুলবার ফেরে, কাজ নরমাল হয়; কিন্তু কীবোর্ড সুইচ করে (Gboard থেকে Nexa-তে) ফিরলে 'm' আর 'w' আবার আসে, আবার ট্যাপ করে টুলবার দেখতে হয় — পার্মানেন্ট সমাধান চেয়েছেন, ভাসমান সমাধান নয় (Gboard/CleverType-এ এটা হয় না, শুধু Nexa-তে হয়)। ০০:৩৭-এ জানতে চেয়েছেন কেন 'm' আর 'w' — উত্তর: এগুলো তাঁর নিজের টাইপ করা অক্ষর (সার্চ বক্সে প্রথম 'm', পরে 'w' লিখেছিলেন — ডিকশনারি হলে পুরো শব্দ আসতো, morning/money-র মতো); WhatsApp সার্চ ফিল্ড লেখা ফেরত দেয় না বলে স্ট্রিপের স্বাভাবিক মোছা কাজ করে না, অক্ষরগুলো জমে থাকে। latch (v2.7.26) সেশনের ভেতরে দোলা থামিয়েছিল, কিন্তু সেশন-সীমানায় আর্ম করা হয়নি — তাই কীবোর্ড সুইচ করে ফিরলে আগের সেশনের stale স্ট্রিপ আবার দেখা দিত। এবার আসল ঠিক সেশন-সীমানায়:
+
+- **(S1) `onStartInputView`-এ রিসেট:** শেষের `updateSuggestions()` ডাকার আগেই `stripLatchedToMenus = true` আর্ম + `stripTypingActive = false` + `suggestionSlots = emptyList()` + সব suggestionView-এর text `""` + `dictCenterSlot = null` + dictCenterView-এর text `""` — তারপর `updateSuggestions()`-এর L4 early-return MENUS রাখে। নীতি: নতুন কীবোর্ড-সেশন সবসময় টুলবার (MENUS) দিয়ে শুরু হবে; সাজেশন শুধু এই সেশনে নতুন টাইপ করা অক্ষরে আসবে (`onCharKey` latch খুলে দেয় — আগের মতোই)।
+- **(S2) `onFinishInputView`-এ পরিষ্কার:** কীবোর্ড লুকানোর সময়ও একই পরিষ্কার (stripTypingActive=false, স্লট খালি, সব ভিউ-টেক্সট "", dictCenterSlot=null) — কীবোর্ড যেন stale স্ট্রিপ নিয়ে না লুকায়।
+- **যাচাই (kotlinc, ২৬/২৬ পাস):** স্ট্রিপে ["m","w"] + typing=true সাজিয়ে onStart-রিসেট ডাকলে MENUS আসে (৫ বার updateSuggestions ডাকলেও MENUS, স্লট খালি থাকে); তারপর 'm' টাইপ করলে সাজেশন ফেরে [m, morning, money]; 'exm'-এ ডিকশনারি এক্সপ্যানশন (পুরো ইমেইল, dictCenter) আর 'ar'-এ Learned এন্ট্রি টাইপের পর কাজ করে; onFinish-রিসেটে ভিউ/স্লট/typing পরিষ্কার হয়; ভয়েস চলাকালীন VOICE, শেষে MENUS; ক্লিপবোর্ড চিপ latch-এর বাইরে; ডিলিটের tick-গুলোতেও MENUS থাকে। (একটা টেস্ট-প্রত্যাশা প্রথমে ভুল ছিল — "mu"-তে শেখা "munshiga" স্লটে আসে না, কারণ ইঞ্জিনের [much, music, must] আগে এসে take(3)-এ কেটে যায়; "muns"-এ ঠিক আসে — কোড ঠিক, টেস্ট শুধরে ২৬/২৬ করা হয়েছে।)
 
 ## v2.7.26 — স্ট্রিপের দোলা (ব্লিংক) latch দিয়ে বন্ধ + আপডেটের নোটিশ (৫ম চেষ্টা)
 
