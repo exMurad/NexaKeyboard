@@ -332,6 +332,11 @@ class NexaKeyboardService : InputMethodService() {
     // সাজেশন অবস্থায় থাকে; টুলবার ফেরে শুধু স্পেসবার
     // চাপলে ("."-র পরও মেনু নিজে থেকে ফেরে না)।
     private var stripTypingActive = false
+    // v2.7.26 (L1) — latch: একবার জোর করে মেনুতে ফিরলে
+    // (ট্যাপ/অপঠনযোগ্য ফিল্ড) নতুন অক্ষর না টাইপ করা
+    // পর্যন্ত updateSuggestions আর সাজেশন ফিরিয়ে আনতে
+    // পারবে না — MENUS↔SUGGESTIONS দোলা (ব্লিংক) অসম্ভব হবে।
+    private var stripLatchedToMenus = false
     // v2.5.15 — নতুন কপি সাথে সাথে সাজেশন বারে: ক্লিপবোর্ডের বদল
     // নিজে থেকে শুনে চিপ refresh করা হয়। নতুন করে কপি মানেই নতুন
     // জিনিস — তাই আগের পেস্টের দাগ (lastPastedClipboardText) মুছে
@@ -478,6 +483,8 @@ class NexaKeyboardService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         loadSettings()
+        // v2.7.26 (N2) — ভার্সন বদলে থাকলে একবার নোটিশ দেখাও।
+        maybeShowUpdateNotice()
         // v2.7.18 (৫) — নতুন ফিল্ডে কার-রো/বাতিল-ফ্ল্যাগ আর
         // স্ট্রিপ-টাইপিং অবস্থা সাফ।
         karRowConsonant = null
@@ -4460,7 +4467,12 @@ class NexaKeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         // v2.7.18 — স্ট্রিপ নিয়ম: অক্ষর টাইপ শুরু হলেই
         // স্ট্রিপ সাজেশন অবস্থায় যায় (টুলবার ফেরে শুধু স্পেসে)।
-        if (mode == Mode.BANGLA || mode == Mode.ENGLISH) stripTypingActive = true
+        // v2.7.26 (L5) — নতুন অক্ষর টাইপ করলেই latch খোলে:
+        // সাজেশন আবার চালু হয় (আগের মতোই)।
+        if (mode == Mode.BANGLA || mode == Mode.ENGLISH) {
+            stripTypingActive = true
+            stripLatchedToMenus = false
+        }
         pushUndoSnapshot()
         // v2.7.4 — অটো-ক্যাপিটাল: বাক্যের শুরুতে (শুধু ইংরেজি,
         // শুধু অক্ষরের কি) Shift যেন চালু — নম্বর/চিহ্নের কি-তে
@@ -6336,7 +6348,12 @@ class NexaKeyboardService : InputMethodService() {
         // সাজেশন অবস্থায় আটকে রাখত ("m" আটকে থাকা)। পড়া
         // না গেলে টাইপিং-অবস্থা সাফ করো — টুলবার দৃশ্যমান
         // থাকে, স্ট্রিপ আটকায় না।
-        if (word.isEmpty() && !isFieldTextReadable()) stripTypingActive = false
+        if (word.isEmpty() && !isFieldTextReadable()) {
+            stripTypingActive = false
+            // v2.7.26 (L3) — অপঠনযোগ্য ফিল্ডে মেনুতে ফিরলেও
+            // latch বসাও (ডিলিট/ব্যাক-হোল্ডের tick-এও ফিরবে না)।
+            stripLatchedToMenus = true
+        }
         // v2.7.25 (F3) — শব্দ খালি + ফিল্ড অপঠনযোগ্য হলে
         // শুরুতেই স্পষ্টভাবে সব সাজেশন-ভিউ মুছে দাও
         // (স্লট-লুপের ওপর ভরসা নয় — stale "m" যেন আর
@@ -6345,6 +6362,24 @@ class NexaKeyboardService : InputMethodService() {
             for (v in suggestionViews) v.text = ""
             dictCenterView?.text = ""
             dictCenterSlot = null
+        }
+        // v2.7.26 (L4) — latch: একবার মেনুতে আটকালে নতুন
+        // অক্ষর না টাইপ করা পর্যন্ত সাজেশন গণনাই করো না —
+        // ভিউ মুছে, স্লট খালি করে, মেনুতে ফিরে যাও। ডিলিট/
+        // ব্যাক-হোল্ডের tick, ফিল্ড-রিফ্রেশ — কোনো পথেই
+        // সাজেশন ফিরে আসতে পারবে না (দোলা/ব্লিংক বন্ধ)।
+        // ক্লিপবোর্ড চিপ (শব্দ খালি থাকলে) ল্যাচের বাইরে —
+        // কপি করা লেখার চিপ দেখাতে নরমাল ফ্লো চলবে (শব্দ
+        // খালি হলে সাজেশন আসে না, তাই দোলা ফেরে না)।
+        if (stripLatchedToMenus && !stripTypingActive &&
+            !(clipboardFullText != null && word.isEmpty())
+        ) {
+            for (v in suggestionViews) v.text = ""
+            dictCenterView?.text = ""
+            dictCenterSlot = null
+            suggestionSlots = emptyList()
+            updateStripState()
+            return
         }
         // v2.7.9 (৫) — ডিকশনারি: চলতি ওয়ার্ডটা সেভ করা
         // শর্টকাটের সাথে হুবহু মিললে এক্সপ্যানশনটা অগ্রাধিকারের
@@ -6494,11 +6529,31 @@ class NexaKeyboardService : InputMethodService() {
      *  সময় সাজেশন থাকলে সেটাই জেতে (চিপ নয়) — Gboard-ধাঁচে। */
     private enum class StripState { MENUS, SUGGESTIONS, VOICE, CHIP }
 
+    /** v2.7.26 (N1) — আপডেটের নোটিশ: ভার্সন বদলালে কীবোর্ড
+     *  প্রথমবার খুললেই একবার Toast দেখাও ("NexaKeyboard vX —
+     *  নতুন ভার্সন ইনস্টল হয়েছে"), যাতে Settings না খুলেই
+     *  বোঝা যায় নতুন ভার্সন এসেছে। প্রতি ভার্সনে একবারই —
+     *  দেখানো ভার্সন lastShownVersion-এ রাখা হয়। */
+    private fun maybeShowUpdateNotice() {
+        val version = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: return
+        } catch (e: Exception) {
+            return
+        }
+        val prefs = SettingsStore.prefs(this)
+        if (prefs.getString("lastShownVersion", null) == version) return
+        prefs.edit().putString("lastShownVersion", version).apply()
+        toast("NexaKeyboard v$version — নতুন ভার্সন ইনস্টল হয়েছে")
+    }
+
     /** v2.7.25 (F0) — জোর-করে মেনুতে ফেরা (forced return):
      *  ট্যাপ/অপঠনযোগ্য ফিল্ডে স্ট্রিপের সব দৃশ্যমান লেখা মুছে
      *  টুলবার ফেরাও — স্লট-ডেটা ছোঁয়া হয় না (কমিটের জন্য
      *  লাগতে পারে), শুধু ভিউ আর অবস্থা পরিষ্কার হয়। */
     private fun forceStripToMenus() {
+        // v2.7.26 (L2) — মেনুতে ফেরার সাথে latch বসাও:
+        // নতুন অক্ষর না টাইপ করা পর্যন্ত সাজেশন ফিরবে না।
+        stripLatchedToMenus = true
         stripTypingActive = false
         dictCenterSlot = null
         for (v in suggestionViews) v.text = ""
