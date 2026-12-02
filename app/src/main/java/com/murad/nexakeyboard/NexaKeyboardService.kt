@@ -79,8 +79,8 @@ enum class Mode {
  * clearer Gemini key UX).
  *
  * The keyboard is now FLAT like Gboard: letter keys have no grey
- * boxes at all — just the letter on the dark (#202124) or light
- * (#F1F3F4) background. Only the spacebar (dark grey pill) and the
+ * boxes at all — just the letter on the dark (#000000, v2.7.28 —
+ * real black) or light (#FFFFFF) background. Only the spacebar (dark grey pill) and the
  * Enter key (blue pill) have a background. Each key also shows a
  * small secondary symbol in its top corner, like Gboard's long-press
  * alternates (tap = main letter, long-press = secondary symbol).
@@ -173,6 +173,11 @@ class NexaKeyboardService : InputMethodService() {
     private var altPopupItemViews: List<TextView> = emptyList()
     private var altPopupAlts: List<String> = emptyList()
     private var altPopupHighlighted: Int = -1
+    // v2.7.28 (৪) — slide-off-to-cancel: পপআপ খুলে আঙুল
+    // কোনো আইটেমের উপরে উঠেছিল কি না — উঠে বাইরে গেলে
+    // হাইলাইট মুছে যাবে (ক্যানসেল); না উঠলে শুরুর
+    // সিলেকশন (ডটে ",") টিকে থাকে (হোল্ড-ছাড়া = ",")।
+    private var altPopupGlideWasInside: Boolean = false
     private var toolbarView: LinearLayout? = null
     // v2.5.17 — নম্বর মোডের পেজ: 0 = নম্বর প্যাড, 1 = চিহ্নের পেজ।
     private var symbolsPage = 0
@@ -713,6 +718,8 @@ class NexaKeyboardService : InputMethodService() {
         for (v in suggestionViews) v.text = ""
         dictCenterSlot = null
         dictCenterView?.text = ""
+        // v2.7.28 (৭) — চাপের preview বাবল থাকলে সরাও।
+        hideKeyPreviewPopup()
         // v2.7.9 (৬) — কীবোর্ড লুকানো/ফিল্ড বদল: "কোন ভয়েস
         // ইনপুট পাওয়া যায়নি" কখনো আসবে না — গেট বন্ধ +
         // চলমান মেসেজ সরাও, তারপর মাইক থামাও।
@@ -824,8 +831,13 @@ class NexaKeyboardService : InputMethodService() {
 
     // ---------- colours / theme (Gboard-like, v2.1) ----------
 
+    // v2.7.28 (৩) — রিয়েল ব্ল্যাক: ডার্কে পিওর ব্ল্যাক
+    // #000000 (আগে #202124 ধূসর — পিক্সেল জ্বলত); লাইটে
+    // ব্রাইট সাদা #FFFFFF (আগে #F1F3F4)। কি-গুলো
+    // (#3C4043/#5F6368) কালো ব্যাকগ্রাউন্ড থেকে আলাদা
+    // বোঝা যায় — কি-র রং বদলানো হয়নি।
     private fun bgColor() =
-        if (darkTheme) Color.parseColor("#202124") else Color.parseColor("#F1F3F4")
+        if (darkTheme) Color.parseColor("#000000") else Color.parseColor("#FFFFFF")
 
     // v2.5.16 — শুধু ২টা রং: "white" (সাদা কি, দুই থিমেই)
     // আর "dark" (ডার্ক ধূসর কি)। আগের রং থাকলে dark ধরা হয়।
@@ -1070,7 +1082,7 @@ class NexaKeyboardService : InputMethodService() {
                     // may hold a newline (two-line display), so
                     // the real value comes from suggestionSlots,
                     // not from the text.
-                    setOnClickListener { onSuggestionSlotClicked(i) }
+                    setOnClickListener { onSuggestionSlotClicked(i, it) }
                 }
                 suggestionViews.add(tv)
                 suggestionsBox.addView(
@@ -1113,7 +1125,7 @@ class NexaKeyboardService : InputMethodService() {
                     }
                     // v2.7.25 (F5) — ডিকশনারি স্লট না থাকলে
                     // নীরবে ফিরো না — জোর করে মেনুতে ফেরাও।
-                    if (idx >= 0) onSuggestionSlotClicked(idx) else forceStripToMenus()
+                    if (idx >= 0) onSuggestionSlotClicked(idx, it) else forceStripToMenus()
                 }
             }
             dictCenterView = dictTextView
@@ -1246,7 +1258,9 @@ class NexaKeyboardService : InputMethodService() {
             // ১৭:৪০): মাইক আইকন (৩০dp) এমনিতেই বড় বলে স্পষ্ট
             // দেখা যায় — পেছনের নীল গোল রঙ আর নেই, বাটন
             // ট্রান্সপারেন্ট (makeToolbarIconButton-এর মতোই)।
-            val micButton = makeToolbarIconButton(R.drawable.ic_mic_big, 0) { toggleVoiceTyping() }
+            // v2.7.28 (৬) — মাইক স্পেশাল: ripple বাদ — যেমন
+            // আছে তেমনই থাকবে (নিজের পালস + ভাইব্রেশন আছে)।
+            val micButton = makeToolbarIconButton(R.drawable.ic_mic_big, 0, ripple = false) { toggleVoiceTyping() }
             micButton.setOnLongClickListener {
                 cancelVoiceTyping()
                 true
@@ -1327,14 +1341,30 @@ class NexaKeyboardService : InputMethodService() {
      *  v2.7.3 — গ্লিফ বাটন (Grammar/Ask AI/Rewrite/Undo/Redo) আগে
      *  15f ছিল — 24dp ভেক্টর আইকনের (যেমন ক্লিপবোর্ড) চেয়ে অনেক
      *  ছোটো দেখাত; এখন 24f — আইকন বাটনগুলোর সমান বড়ো। */
-    private fun makeToolbarButton(label: String, onClick: () -> Unit): Button =
+    // v2.7.28 (৬) — টুলবার আইকনের ট্যাপ-ফিডব্যাক: চাপলে
+    // আইকনের পেছনে সংক্ষিপ্ত ধূসর গোল ripple (Gboard-ধাঁচে)।
+    // মাইক বাদ — মাইক স্পেশাল, ripple=false দিয়ে বানানো হয়।
+    private fun toolbarRippleBg(oval: Boolean): android.graphics.drawable.RippleDrawable {
+        val color = if (darkTheme) Color.argb(0x66, 0x9A, 0xA0, 0xA6)
+            else Color.argb(0x55, 0x5F, 0x63, 0x68)
+        val mask = GradientDrawable().apply {
+            shape = if (oval) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
+            if (!oval) cornerRadius = dp(10).toFloat()
+            setColor(Color.WHITE)
+        }
+        return android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(color), null, mask
+        )
+    }
+
+    private fun makeToolbarButton(label: String, ripple: Boolean = true, onClick: () -> Unit): Button =
         Button(this).apply {
             text = label
             textSize = 24f
             isAllCaps = false
             minimumHeight = 0
             setTextColor(textColor())
-            setBackgroundColor(Color.TRANSPARENT)
+            background = if (ripple) toolbarRippleBg(oval = false) else null
             setPadding(0, 0, 0, 0)
             setOnClickListener { onClick() }
         }
@@ -1352,13 +1382,14 @@ class NexaKeyboardService : InputMethodService() {
     private fun makeToolbarIconButton(
         iconRes: Int,
         iconPaddingDp: Int = 7,
+        ripple: Boolean = true,
         onClick: () -> Unit
     ): ImageButton =
         ImageButton(this).apply {
             setImageResource(iconRes)
             setColorFilter(textColor())
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setBackgroundColor(Color.TRANSPARENT)
+            background = if (ripple) toolbarRippleBg(oval = true) else null
             setPadding(dp(iconPaddingDp), dp(iconPaddingDp), dp(iconPaddingDp), dp(iconPaddingDp))
             setOnClickListener { onClick() }
         }
@@ -1378,6 +1409,117 @@ class NexaKeyboardService : InputMethodService() {
      * startHoldRepeat), lifting the finger stops it — so a quick
      * tap still deletes exactly one character.
      */
+    // v2.7.28 (৭) — কি-প্রেস preview বাবল: একটাই PopupWindow,
+    // বারবার বানানো নয় (দ্রুত টাইপিংয়ে ভারী হতো); টেক্সট/
+    // আইকন কন্টেন্ট চাপের কি অনুযায়ী বদলায়।
+    private var keyPreviewPopup: PopupWindow? = null
+    private var keyPreviewTextView: TextView? = null
+    private var keyPreviewIconView: ImageView? = null
+    // v2.7.28 (৭) — Shift চেপে ধরে অন্য কি টাইপ করলে
+    // updateShiftKeyVisual() শিফটের ব্যাকগ্রাউন্ড রিসেট করে
+    // — চেপে থাকা Shift-এর pressed shade মুছে যেত। এই
+    // ফ্ল্যাগ থাকলে রিসেটটা চাপের সময় হয় না।
+    private var shiftKeyPressedVisual: Boolean = false
+
+    // v2.7.28 (৭) — চাপা কি-র রং: স্বাভাবিক রং থেকে স্পষ্ট
+    // আলাদা হতে হবে — স্পেস পিল (#5F6368) হলে আরও হালকা
+    // (#80868B), স্বচ্ছ কি হলে #5F6368 (কালো ব্যাকগ্রাউন্ডে
+    // চোখে পড়ে), সাদা কি হলে #E8EAED/#DADCE0।
+    private fun keyPressedColor(hasPillBg: Boolean): Int = when {
+        keyColour == "white" -> if (darkTheme) Color.parseColor("#E8EAED") else Color.parseColor("#DADCE0")
+        hasPillBg -> if (darkTheme) Color.parseColor("#80868B") else Color.parseColor("#BDC1C6")
+        darkTheme -> Color.parseColor("#5F6368")
+        else -> Color.parseColor("#D0D0D0")
+    }
+
+    private fun keyPreviewBubbleBg(): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(12).toFloat()
+        setColor(keyBg())
+    }
+
+    private fun showKeyPreviewPopup(anchor: View, label: String, iconRes: Int?) {
+        try {
+            if (keyPreviewPopup == null) {
+                val bubble = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    background = keyPreviewBubbleBg()
+                    setPadding(dp(14), dp(8), dp(14), dp(8))
+                }
+                val tv = TextView(this).apply {
+                    textSize = 40f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                }
+                val iv = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    visibility = View.GONE
+                }
+                bubble.addView(
+                    tv,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                )
+                bubble.addView(iv, LinearLayout.LayoutParams(dp(44), dp(44)))
+                val popup = PopupWindow(
+                    bubble,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    false
+                )
+                popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                popup.elevation = dp(8).toFloat()
+                keyPreviewPopup = popup
+                keyPreviewTextView = tv
+                keyPreviewIconView = iv
+            }
+            val popup = keyPreviewPopup ?: return
+            // থিম বদলে বাবলের রং পুরনো হতে পারে — প্রতিবার তাজা করো।
+            popup.contentView.background = keyPreviewBubbleBg()
+            if (iconRes != null) {
+                keyPreviewTextView?.visibility = View.GONE
+                keyPreviewIconView?.apply {
+                    visibility = View.VISIBLE
+                    setImageResource(iconRes)
+                    setColorFilter(keyTextColor())
+                }
+            } else {
+                keyPreviewIconView?.visibility = View.GONE
+                keyPreviewTextView?.apply {
+                    visibility = View.VISIBLE
+                    text = label
+                    setTextColor(keyTextColor())
+                }
+            }
+            val content = popup.contentView
+            content.measure(
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val loc = IntArray(2)
+            anchor.getLocationOnScreen(loc)
+            val w = content.measuredWidth
+            val h = content.measuredHeight
+            val screenW = resources.displayMetrics.widthPixels
+            val x = (loc[0] + anchor.width / 2 - w / 2).coerceIn(0, (screenW - w).coerceAtLeast(0))
+            val y = loc[1] - h - dp(6)
+            if (popup.isShowing) popup.update(x, y, w, h)
+            else popup.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y)
+        } catch (_: Exception) {
+            // preview শুধু চোখের ফিডব্যাক — না উঠলেও টাইপিং চলবে।
+        }
+    }
+
+    private fun hideKeyPreviewPopup() {
+        try {
+            keyPreviewPopup?.dismiss()
+        } catch (_: Exception) {
+        }
+    }
+
     private fun makeKeyView(
         label: String,
         alt: String?,
@@ -1403,7 +1545,11 @@ class NexaKeyboardService : InputMethodService() {
         // কোনো কি-তেই আর বর্ডার নেই।
         // v2.7.15 (৪) — প্যাডের ".:?"-এর অক্ষরগুলোর মাঝে
         // ফাঁক (glyphSpacing, em এককে) — চাপানো দেখাত।
-        glyphSpacing: Float = 0f
+        glyphSpacing: Float = 0f,
+        // v2.7.28 (৭) — স্পেসবারে preview বাবল নয়: লেবেল
+        // পুরো ভাষার নাম ("বাংলা (বাংলাদেশ)") — বাবলে
+        // বিশাল লেখা উঠত; shade-টা স্পেসবারেও থাকবে।
+        showKeyPreview: Boolean = true
     ): View {
         // v2.5.17 — Gboard-এর মতো overlap লেআউট: ছোট বিকল্প চিহ্ন
         // (৯sp, আগের সাইজই) কি-র উপরের ডান কোণে, আর মূল অক্ষর
@@ -1417,6 +1563,31 @@ class NexaKeyboardService : InputMethodService() {
             }
             isClickable = true
             isFocusable = false
+        }
+        // v2.7.28 (৭) — চাপা কি-র shade + preview: DOWN-এ
+        // কি-র রং বদলায় আর উপরে বড় অক্ষরের বাবল ওঠে; UP/
+        // CANCEL-এ দুটোই সরে যায়। তিনটে টাচ-পথেই (hold-repeat,
+        // glide, plain) একই হুক — কোনো কি বাদ যায় না।
+        // long-press ফুটলে (alt পপআপ খুললে) shade/preview
+        // সরে যায় — পপআপের হাইলাইটই তখন ফিডব্যাক।
+        val keyNormalBg: android.graphics.drawable.Drawable? = bg
+        val keyHasPillBg = bg != null && keyColour != "white"
+        val keyPressedBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = keyCornerRadius()
+            setColor(keyPressedColor(keyHasPillBg))
+        }
+        fun setKeyPressedVisual(pressed: Boolean) {
+            if (pressed) {
+                key.background = keyPressedBg
+                if (iconRes == R.drawable.ic_shift_outline) shiftKeyPressedVisual = true
+                if (showKeyPreview) showKeyPreviewPopup(key, label, iconRes)
+            } else {
+                if (keyNormalBg != null) key.background = keyNormalBg
+                else key.setBackgroundColor(Color.TRANSPARENT)
+                if (iconRes == R.drawable.ic_shift_outline) shiftKeyPressedVisual = false
+                hideKeyPreviewPopup()
+            }
         }
         // v2.5.18 — alt চিহ্ন হাইড: কি-তে অক্ষর ছাড়া আর কিছু
         // থাকে না (Gboard-এর মতো নিট অ্যান্ড ক্লিন)। `alt`
@@ -1486,6 +1657,7 @@ class NexaKeyboardService : InputMethodService() {
                         holdPointerId = event.getPointerId(0)
                         noteTouchDown(holdPointerId)
                         startHoldRepeat(holdRepeat)
+                        setKeyPressedVisual(true)
                         true
                     }
                     MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1497,6 +1669,7 @@ class NexaKeyboardService : InputMethodService() {
                             holdPointerId = event.getPointerId(idx)
                             noteTouchDown(holdPointerId)
                             startHoldRepeat(holdRepeat)
+                            setKeyPressedVisual(true)
                         }
                         true
                     }
@@ -1506,6 +1679,7 @@ class NexaKeyboardService : InputMethodService() {
                             holdPointerId = -1
                         }
                         stopHoldRepeat()
+                        setKeyPressedVisual(false)
                         true
                     }
                     MotionEvent.ACTION_POINTER_UP -> {
@@ -1513,6 +1687,7 @@ class NexaKeyboardService : InputMethodService() {
                             noteTouchUp(holdPointerId)
                             holdPointerId = -1
                             stopHoldRepeat()
+                            setKeyPressedVisual(false)
                         }
                         true
                     }
@@ -1550,6 +1725,9 @@ class NexaKeyboardService : InputMethodService() {
             val glideLpRunnable = Runnable {
                 if (!glideLpCancelled) {
                     glideLpFired = true
+                    // v2.7.28 (৭) — long-press ফুটলে shade/preview
+                    // সরে যাও — alt পপআপই এখন ফিডব্যাক।
+                    setKeyPressedVisual(false)
                     longClick(key)
                 }
             }
@@ -1571,6 +1749,7 @@ class NexaKeyboardService : InputMethodService() {
                 glideDownX = rx
                 glideDownY = ry
                 noteTouchDown(id)
+                setKeyPressedVisual(true)
                 key.postDelayed(
                     glideLpRunnable,
                     ViewConfiguration.getLongPressTimeout().toLong()
@@ -1578,6 +1757,7 @@ class NexaKeyboardService : InputMethodService() {
             }
             fun glideFinishUp(event: MotionEvent, id: Int) {
                 key.removeCallbacks(glideLpRunnable)
+                setKeyPressedVisual(false)
                 val (rx, ry) = glidePointerRaw(event, id)
                 if (glideLpFired) {
                     // v2.7.6 — পপআপ দেখিয়ে তারপর বসানো:
@@ -1585,8 +1765,13 @@ class NexaKeyboardService : InputMethodService() {
                     // থাকলে হাইলাইট করা alt বসে।
                     if (altPopupAlts.size == 1) {
                         val only = altPopupAlts[0]
+                        // v2.7.28 (৪) — একটাই alt হলেও slide-off
+                        // ক্যানসেল: হাইলাইট -1 হলে কিছু বসবে না
+                        // (highlight পড়ো dismiss-এর আগে — dismiss
+                        // সেটা -1 করে দেয়)।
+                        val hl = altPopupHighlighted
                         dismissAltPopup()
-                        commitAlt(only)
+                        if (hl == 0) commitAlt(only)
                     } else {
                         commitHighlightedAltPopup()
                     }
@@ -1650,6 +1835,7 @@ class NexaKeyboardService : InputMethodService() {
                     }
                     MotionEvent.ACTION_CANCEL -> {
                         key.removeCallbacks(glideLpRunnable)
+                        setKeyPressedVisual(false)
                         if (glideLpFired) dismissAltPopup()
                         if (glidePointerId != -1) {
                             noteTouchUp(glidePointerId)
@@ -1678,6 +1864,7 @@ class NexaKeyboardService : InputMethodService() {
                 }
             }
             fun plainFinishUp(event: MotionEvent, id: Int) {
+                setKeyPressedVisual(false)
                 val (rx, ry) = plainPointerRaw(event, id)
                 noteTouchUp(id)
                 plainPointerId = -1
@@ -1691,6 +1878,7 @@ class NexaKeyboardService : InputMethodService() {
                     MotionEvent.ACTION_DOWN -> {
                         plainPointerId = event.getPointerId(0)
                         noteTouchDown(plainPointerId)
+                        setKeyPressedVisual(true)
                         true
                     }
                     MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1701,6 +1889,7 @@ class NexaKeyboardService : InputMethodService() {
                         ) {
                             plainPointerId = event.getPointerId(idx)
                             noteTouchDown(plainPointerId)
+                            setKeyPressedVisual(true)
                         }
                         true
                     }
@@ -1714,6 +1903,7 @@ class NexaKeyboardService : InputMethodService() {
                         true
                     }
                     MotionEvent.ACTION_CANCEL -> {
+                        setKeyPressedVisual(false)
                         if (plainPointerId != -1) {
                             noteTouchUp(plainPointerId)
                             plainPointerId = -1
@@ -2216,7 +2406,8 @@ class NexaKeyboardService : InputMethodService() {
                             pillBg, textOverride, holdRepeat,
                             iconRes, rowKeyHeight, iconSizeDp,
                             sideMarginDp = if (tight && k.type != SpecialKey.SPACE) 1 else 2,
-                            rowHeightPx = rowHeightPx
+                            rowHeightPx = rowHeightPx,
+                            showKeyPreview = k.type != SpecialKey.SPACE
                         )
                     if (k.type == SpecialKey.SHIFT) {
                         shiftKeyView = keyView
@@ -4154,6 +4345,7 @@ class NexaKeyboardService : InputMethodService() {
         altPopupItemViews = itemViews
         altPopupAlts = alts
         altPopupHighlighted = -1
+        altPopupGlideWasInside = false
         // কি-র উপরে মাঝখানে বসানো: মাপ নিয়ে শো করানো।
         content.measure(
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
@@ -4218,6 +4410,7 @@ class NexaKeyboardService : InputMethodService() {
         altPopupItemViews = emptyList()
         altPopupAlts = emptyList()
         altPopupHighlighted = -1
+        altPopupGlideWasInside = false
     }
 
     /** v2.7.0 — glide-select: হাইলাইট করা alt-এর ব্যাকগ্রাউন্ড
@@ -4233,8 +4426,12 @@ class NexaKeyboardService : InputMethodService() {
      *  ওই সারিতে x-এর সবচেয়ে কাছের item)। তাই ডট চেপে
      *  ধরে হাত ডানে/বামে/উপরে নিলে সিলেকশন সেদিকেই যায়,
      *  আর কি-র উপরে থাকা আঙুলেও শুরুর সিলেকশন (ডটে ",",
-     *  অন্য কিতে প্রথম item) টিকে থাকে। হাইলাইট করা item-এর
-     *  index ফেরত দেয়; পপআপ না থাকলে -1। */
+     *  অন্য কিতে প্রথম item) টিকে থাকে।
+     *  v2.7.28 (৪) — slide-off-to-cancel: পপআপে ঢুকে
+     *  বেরিয়ে এলে, বা পপআপে না ঢুকেই ৪৮dp-র বাইরে গেলে,
+     *  হাইলাইট মুছে যায় (-1) — ছাড়লে কিছু বসে না।
+     *  হাইলাইট করা item-এর index ফেরত দেয়; পপআপ না
+     *  থাকলে -1। */
     private fun highlightAltPopupAt(rawX: Float, rawY: Float): Int {
         val popup = altPopup ?: return -1
         if (!popup.isShowing) return -1
@@ -4246,19 +4443,52 @@ class NexaKeyboardService : InputMethodService() {
             if (rawX >= loc[0] - pad && rawX <= loc[0] + tv.width + pad &&
                 rawY >= loc[1] - pad && rawY <= loc[1] + tv.height + pad
             ) {
+                altPopupGlideWasInside = true
                 if (i != altPopupHighlighted) setAltPopupHighlight(i)
                 return i
             }
         }
-        // আঙুল পপআপের বাইরে (যেমন ডট কি-র উপরে): সারি
-        // আঙুলের y দিয়ে ঠিক করো — পপআপের মাঝামাঝি y-র
-        // উপরে থাকলে উপরের সারি, নিচে থাকলে নিচের সারি
-        // (এক সারির পপআপে সব item-ই ওই এক সারি); কলাম ওই
-        // সারিতে x-এর সবচেয়ে কাছের item-এর কেন্দ্র।
+        // v2.7.28 (৪) — slide-off-to-cancel: আঙুল পপআপের
+        // বাইরে গেলে আর নিকটতম চিহ্নে snap নয় —
+        // (ক) পপআপে ঢুকে বেরিয়ে এলে হাইলাইট মুছে যাও
+        // (ছাড়লে কিছু বসবে না — commitHighlightedAltPopup
+        // -1-এ কিছু টাইপ করে না); (খ) পপআপে না ঢুকেই অনেক
+        // দূরে সরে গেলেও (পপআপের চারদিকে ৪৮dp-র বাইরে)
+        // মুছে যাও। কি-র উপরে থাকা আঙুল (পপআপের
+        // কাছাকাছি) আগের মতোই শুরুর সিলেকশন ধরে রাখে —
+        // হোল্ড করে না নড়ে ছাড়লে ডটে "," বসে (আগের
+        // আচরণ অক্ষত)।
+        if (altPopupGlideWasInside) {
+            if (altPopupHighlighted != -1) setAltPopupHighlight(-1)
+            return -1
+        }
         val positions = altPopupItemViews.mapIndexed { i, tv ->
             tv.getLocationOnScreen(loc)
             Triple(i, loc[0] + tv.width / 2f, loc[1] + tv.height / 2f)
         }
+        // পপআপের চারদিকে ৪৮dp-র বাইরে আঙুল গেলে মুছে যাও
+        // (পপআপে না ঢুকেই দূরে সরে যাওয়া — ক্যানসেল)।
+        var pLeft = Int.MAX_VALUE
+        var pRight = Int.MIN_VALUE
+        var pTop = Int.MAX_VALUE
+        var pBottom = Int.MIN_VALUE
+        for (tv in altPopupItemViews) {
+            tv.getLocationOnScreen(loc)
+            if (loc[0] < pLeft) pLeft = loc[0]
+            if (loc[0] + tv.width > pRight) pRight = loc[0] + tv.width
+            if (loc[1] < pTop) pTop = loc[1]
+            if (loc[1] + tv.height > pBottom) pBottom = loc[1] + tv.height
+        }
+        val far = dp(48)
+        if (rawX < pLeft - far || rawX > pRight + far ||
+            rawY < pTop - far || rawY > pBottom + far
+        ) {
+            if (altPopupHighlighted != -1) setAltPopupHighlight(-1)
+            return -1
+        }
+        // কাছাকাছি থাকলে আগের মতোই নিকটতম item-ই
+        // হাইলাইট হয় (সারি আঙুলের y অনুযায়ী, কলাম ওই
+        // সারিতে x-এর সবচেয়ে কাছের item-এর কেন্দ্র)।
         val midY = (positions.minOf { it.third } + positions.maxOf { it.third }) / 2f
         val rowItems = positions.filter { if (rawY < midY) it.third < midY else it.third >= midY }
             .ifEmpty { positions }
@@ -4382,7 +4612,9 @@ class NexaKeyboardService : InputMethodService() {
         if (lastShownShiftState == active && lastShownCapsLock == locked) return
         lastShownShiftState = active
         lastShownCapsLock = locked
-        shiftKeyView?.background = shiftKeyBackground(active)
+        // v2.7.28 (৭) — Shift চেপে ধরে থাকলে ব্যাকগ্রাউন্ড
+        // রিসেট করো না — চাপের shade মুছে যেত।
+        if (!shiftKeyPressedVisual) shiftKeyView?.background = shiftKeyBackground(active)
         // v2.7.11 (২) — আলাদা ফিলের ভিউ (shiftFillView /
         // ic_shift_fill) আর নেই: চালু অবস্থায় একটাই drawable
         // (ic_shift_filled — একই পাথের ধূসর ফিল + চিকন
@@ -6363,6 +6595,13 @@ class NexaKeyboardService : InputMethodService() {
         val isBangla = mode == Mode.BANGLA
         val enabled = if (isBangla) autocorrectBangla else autocorrectEnglish
         val word = currentWord()
+        // v2.7.28 (১) — L4 bootstrap ঠিক: latch-এর
+        // early-return-এর আগেই ক্লিপবোর্ড পড়ো — নইলে
+        // latch আর্ম থাকলে (fresh open / WhatsApp সার্চ)
+        // clipboardFullText কখনোই সেট হয় না, চিপ আসে না
+        // (v2.7.27-এর S1-এ ভাঙা)। পেস্ট-করা লেখা ফেরে না —
+        // updateClipboardChip() নিজেই pasted-দাগ দেখে।
+        updateClipboardChip()
         // v2.7.24 (৩) — ফিল্ডের লেখা পড়া না গেলে (WhatsApp
         // সার্চ: getTextBeforeCursor null) সাজেশন কখনোই
         // আসতে পারে না — তবু stripTypingActive=true স্ট্রিপকে
@@ -6592,7 +6831,12 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.25 (F4) — শব্দ খালি + ফিল্ড অপঠনযোগ্য হলে
         // stale ভিউ-টেক্সট দেখে SUGGESTIONS-এ যেও না —
         // সরাসরি MENUS (voice-চেকগুলো আগেই হয়ে গেছে)।
-        if (currentWord().isEmpty() && !isFieldTextReadable()) return StripState.MENUS
+        // v2.7.28 (১) — F4-তে চিপের ছাড়: কপি করা লেখা
+        // থাকলে MENUS নয়, CHIP (নইলে WhatsApp সার্চে নতুন
+        // কপির চিপ কখনোই আসত না — L4-ঠিকের পরও)। শব্দ
+        // খালি বলে স্লট/সাজেশন-ভিউ খালি থাকে, তাই "m"-
+        // আটকা ফেরে না — শুধু চিপ দেখায়।
+        if (currentWord().isEmpty() && !isFieldTextReadable() && clipboardFullText == null) return StripState.MENUS
         // v2.7.18 — টাইপ শুরু হলে স্ট্রিপ সাজেশন অবস্থায়
         // থাকে ("." -র পরও মেনু নিজে থেকে ফেরে না) — টুলবার
         // ফেরে শুধু স্পেসবার চাপলে (stripTypingActive দেখো)।
@@ -6802,8 +7046,46 @@ class NexaKeyboardService : InputMethodService() {
         // updateStripState() স্ট্রিপের অবস্থা দেখে বসায়।
     }
 
+    // v2.7.28 (৫) — সাজেশন/ডিকশনারি/চিপ ট্যাপের ফ্ল্যাশ:
+    // ট্যাপ করা আইটেমের জায়গায় ধূসর রেকট্যাঙ্গেল (Gboard-
+    // ধাঁচে) ~১২০ms দেখিয়ে তারপর কমিট — স্ট্রিপ রিফ্রেশ
+    // সাথে সাথে মুছে গেলে ফ্ল্যাশ চোখে পড়ত না। একসাথে
+    // একটাই pending ফ্ল্যাশ (দ্রুত দুই ট্যাপে আগেরটা বাতিল
+    // — শেষ ট্যাপটাই জেতে, দুইবার কমিট হয় না)।
+    private var stripFlashRunnable: Runnable? = null
+    private var stripFlashView: View? = null
+    private fun stripFlashColor(): Int =
+        if (darkTheme) Color.parseColor("#3C4043") else Color.parseColor("#DADCE0")
+    private fun runAfterStripFlash(view: View, block: () -> Unit) {
+        stripFlashRunnable?.let { stripFlashView?.removeCallbacks(it) }
+        stripFlashView?.let { it.background = null }
+        stripFlashRunnable = null
+        stripFlashView = null
+        view.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(4).toFloat()
+            setColor(stripFlashColor())
+        }
+        val r = Runnable {
+            stripFlashRunnable = null
+            stripFlashView = null
+            view.background = null
+            block()
+        }
+        stripFlashRunnable = r
+        stripFlashView = view
+        view.postDelayed(r, 120)
+    }
+
     /** Tapping the clipboard chip pastes the FULL copied text. */
     private fun onClipboardChipClicked() {
+        // v2.7.28 (৫) — চিপেও ধূসর ফ্ল্যাশ দেখিয়ে তারপর পেস্ট।
+        val chip = clipboardChipView
+        if (chip != null) runAfterStripFlash(chip) { pasteClipboardChip() }
+        else pasteClipboardChip()
+    }
+
+    private fun pasteClipboardChip() {
         val text = clipboardFullText ?: return
         pushUndoSnapshot()
         currentInputConnection?.commitText(text, 1)
@@ -6982,7 +7264,14 @@ class NexaKeyboardService : InputMethodService() {
      *  to the Learned Dictionary (nothing is committed); a
      *  Learned entry replaces the current token with the whole
      *  entry; a normal slot commits as before. */
-    private fun onSuggestionSlotClicked(index: Int) {
+    private fun onSuggestionSlotClicked(index: Int, tappedView: View? = null) {
+        // v2.7.28 (৫) — ট্যাপ করা ভিউ থাকলে ধূসর ফ্ল্যাশ
+        // দেখিয়ে তারপর কমিট; ফ্ল্যাশ ছাড়া ডাকলে আগের
+        // মতোই সরাসরি।
+        if (tappedView != null) {
+            runAfterStripFlash(tappedView) { onSuggestionSlotClicked(index, null) }
+            return
+        }
         // v2.7.25 (F1) — ট্যাপ করলেই জোর করে স্ট্রিপ পরিষ্কার
         // (stale ভিউ-টেক্সট মুছে দাও); তারপর স্লট থাকলে
         // স্বাভাবিক কমিট — স্লট না থাকলে মেনুতেই ফেরো।
