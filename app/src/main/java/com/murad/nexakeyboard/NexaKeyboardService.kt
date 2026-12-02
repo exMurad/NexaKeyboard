@@ -272,7 +272,7 @@ class NexaKeyboardService : InputMethodService() {
     // slots' real values + kinds (what a tap does).
     private var learnedDictionaryEntries: List<String> = emptyList()
     private var dictTab = 0 // 0 = Dictionary (manual), 1 = Learned Dictionary
-    private enum class SuggestionSlotKind { NORMAL, SAVE_CANDIDATE, LEARNED }
+    private enum class SuggestionSlotKind { NORMAL, SAVE_CANDIDATE, LEARNED, DICT }
     private data class SuggestionSlot(val display: String, val value: String, val kind: SuggestionSlotKind)
     private var suggestionSlots: List<SuggestionSlot> = emptyList()
     // v2.7.21 (4) — ভয়েস স্ট্যাটাসের শব্দ ("শুনছি"/"লিখছি"):
@@ -281,6 +281,13 @@ class NexaKeyboardService : InputMethodService() {
     // v2.7.23 (১) — Cancel ইউনিটের ✕: no-input মেসেজের সময়
     // লুকানো থাকে (শুধু লেখা দেখায়)।
     private var voiceCrossView: TextView? = null
+    // v2.7.24 (১) — no-input মেসেজের সেন্টার-ভিউ (center-এ):
+    // এক লাইনে, মাঝখানে, 16sp — ভয়েস ইউনিটে নয়।
+    private var voiceNoInputView: TextView? = null
+    // v2.7.24 (২) — ডিকশনারি এন্ট্রির সেন্টার-ভিউ (center-এ)
+    // + এখন যে ডিকশনারি স্লটটা দেখাচ্ছে (না থাকলে null)।
+    private var dictCenterView: TextView? = null
+    private var dictCenterSlot: SuggestionSlot? = null
     // v2.7.9 (১) — টাচ চলছে কিনা: ডাউন থাকা pointer-দের id
     // (খালি না থাকলে rebuild স্থগিত থাকে); ফাঁকায় পড়া
     // টাচের pointerId → টার্গেট কি।
@@ -896,6 +903,8 @@ class NexaKeyboardService : InputMethodService() {
         voiceStatusView = null
         voiceStatusWordView = null
         voiceCrossView = null
+        voiceNoInputView = null
+        dictCenterView = null
         menuButtonView = null
         toolbarPanelView = null
         rowsContainerView = null
@@ -1043,6 +1052,43 @@ class NexaKeyboardService : InputMethodService() {
             }
             center.addView(
                 suggestionsBox,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            // v2.7.24 (১) — no-input মেসেজের সেন্টার-ভিউ: এক
+            // লাইনে, মাঝখানে, 16sp (শুনছি/লিখছির সমান); না
+            // ধরলে showVoiceNoInput-এ 14sp-তে ছোট হয়।
+            // শুধু no-input অবস্থায় দৃশ্যমান (updateStripState)।
+            val noInputTextView = TextView(this).apply {
+                gravity = Gravity.CENTER
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textColor())
+                visibility = View.GONE
+            }
+            voiceNoInputView = noInputTextView
+            center.addView(
+                noInputTextView,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            // v2.7.24 (২) — ডিকশনারি এন্ট্রির সেন্টার-ভিউ:
+            // সেন্টারের পুরো চওড়া জুড়ে একা দেখায় (৩-স্লট
+            // বক্স তখন লুকানো)। ট্যাপে ওই স্লটের কমিট চলে।
+            val dictTextView = TextView(this).apply {
+                gravity = Gravity.CENTER
+                textSize = 16f
+                setTextColor(suggestionColor())
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                visibility = View.GONE
+                setOnClickListener {
+                    val idx = suggestionSlots.indexOfFirst {
+                        it.kind == SuggestionSlotKind.DICT || it.kind == SuggestionSlotKind.LEARNED
+                    }
+                    if (idx >= 0) onSuggestionSlotClicked(idx)
+                }
+            }
+            dictCenterView = dictTextView
+            center.addView(
+                dictTextView,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
             // v2.7.21 (4) — ভয়েস Cancel ইউনিট ("শুনছি/লিখছি + ✕")
@@ -6282,6 +6328,13 @@ class NexaKeyboardService : InputMethodService() {
         val isBangla = mode == Mode.BANGLA
         val enabled = if (isBangla) autocorrectBangla else autocorrectEnglish
         val word = currentWord()
+        // v2.7.24 (৩) — ফিল্ডের লেখা পড়া না গেলে (WhatsApp
+        // সার্চ: getTextBeforeCursor null) সাজেশন কখনোই
+        // আসতে পারে না — তবু stripTypingActive=true স্ট্রিপকে
+        // সাজেশন অবস্থায় আটকে রাখত ("m" আটকে থাকা)। পড়া
+        // না গেলে টাইপিং-অবস্থা সাফ করো — টুলবার দৃশ্যমান
+        // থাকে, স্ট্রিপ আটকায় না।
+        if (word.isEmpty() && !isFieldTextReadable()) stripTypingActive = false
         // v2.7.9 (৫) — ডিকশনারি: চলতি ওয়ার্ডটা সেভ করা
         // শর্টকাটের সাথে হুবহু মিললে এক্সপ্যানশনটা অগ্রাধিকারের
         // স্লটে (প্রথমে) দেখাবে — অটোকারেক্ট অন/অফ যাই হোক।
@@ -6335,13 +6388,23 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.21 (2) — the display text is the raw token now;
         // learnedDisplay adds the " marks on both sides.
         if (saveCandidate != null) slotList.add(SuggestionSlot(saveCandidate, saveCandidate, SuggestionSlotKind.SAVE_CANDIDATE))
-        if (dictExpansion != null) slotList.add(SuggestionSlot(dictExpansion, dictExpansion, SuggestionSlotKind.NORMAL))
+        if (dictExpansion != null) slotList.add(SuggestionSlot(dictExpansion, dictExpansion, SuggestionSlotKind.DICT))
         if (learnedEntry != null) slotList.add(SuggestionSlot(learnedEntry, learnedEntry, SuggestionSlotKind.LEARNED))
         if (word.isNotEmpty()) slotList.add(SuggestionSlot(word, word, SuggestionSlotKind.NORMAL))
         for (s in merged) slotList.add(SuggestionSlot(s, s, SuggestionSlotKind.NORMAL))
         val seenSlotValues = mutableSetOf<String>()
         val slots = slotList.filter { seenSlotValues.add(it.value.lowercase()) }.take(3)
         suggestionSlots = slots
+        // v2.7.24 (২) — ডিকশনারি স্লট (ম্যানুয়াল এক্সপ্যানশন
+        // বা Learned এন্ট্রি) থাকলে সেটাই সেন্টারে পুরো
+        // জায়গা জুড়ে একা দেখাবে — বাকি দুটো স্লট লুকানো
+        // থাকে (দৃশ্যমানতা updateStripState-এ)।
+        dictCenterSlot = slots.firstOrNull { it.kind == SuggestionSlotKind.DICT || it.kind == SuggestionSlotKind.LEARNED }
+        dictCenterSlot?.let {
+            val (centerText, centerSize) = dictCenterDisplay(it.display)
+            dictCenterView?.text = centerText
+            dictCenterView?.textSize = centerSize
+        } ?: run { dictCenterView?.text = "" }
         val middleIsBest = slots.size >= 2 && word.isNotEmpty()
         // v2.7.23 (৯) — দুই লাইনের স্লট আছে কিনা (নিচে
         // স্ট্রিপের উচ্চতা বাড়ানোর জন্য)।
@@ -6377,6 +6440,10 @@ class NexaKeyboardService : InputMethodService() {
         // পড়ে; এক লাইনে ফিরলে আবার ৩২dp (টুলবারের বাকি
         // চাইল্ড ৩২dp-ই থাকে, gravity CENTER_VERTICAL বলে
         // মাঝখানে থাকে)।
+        // v2.7.24 (২) — ডিকশনারি সেন্টার-ডিসপ্লে এক লাইনে:
+        // লুকানো ৩-স্লট বক্সের দুই লাইনের জন্য center-এর
+        // উচ্চতা বাড়বে না।
+        if (dictCenterSlot != null) twoLineSlot = false
         val centerLp = toolbarCenterView?.layoutParams as? LinearLayout.LayoutParams
         if (centerLp != null) {
             val wantHeight = if (twoLineSlot) LinearLayout.LayoutParams.WRAP_CONTENT else dp(32)
@@ -6439,36 +6506,30 @@ class NexaKeyboardService : InputMethodService() {
         for (view in toolbarButtonViews.values) {
             view.visibility = if (showCenter) View.GONE else View.VISIBLE
         }
-        // v2.7.23 (১/২) — no-input মেসেজের সময় center লুকিয়ে
-        // Cancel ইউনিটটাই স্ট্রিপের মাঝখানটা নেয়: মেনু আর
-        // মাইকের ওজন সমান (১.২৫/১.২৫) বলে মাঝখানে-সারি
-        // (CENTER) লেখাটা স্ট্রিপের ঠিক মাঝখানে পড়ে; ✕
-        // লুকানো থাকে (শুধু লেখা)। সাধারণ "শুনছি/লিখছি"
-        // অবস্থায় আগের মতোই (WRAP_CONTENT, মাইকের বামে)।
-        center.visibility = if (showCenter && !voiceNoInputActive) View.VISIBLE else View.GONE
+        // v2.7.24 (১) — v2.7.23-এর weight-1f বদলটা তুলে দেওয়া
+        // হলো: no-input মেসেজ আর ভয়েস ইউনিটে নয় — center-এর
+        // voiceNoInputView-এ এক লাইনে, মাঝখানে দেখায়; মেনু/
+        // মাইকের ওজন (১.২৫/১.২৫) সব অবস্থায় এক — বাটন দুটো
+        // আর নড়ে না। no-input অবস্থায় ভয়েস ইউনিট GONE
+        // (ক্যানসেল করার কিছু নেই — সেশন শেষ)।
+        center.visibility = if (showCenter) View.VISIBLE else View.GONE
         suggestionsContainerView?.visibility =
-            if (state == StripState.SUGGESTIONS) View.VISIBLE else View.GONE
+            if (state == StripState.SUGGESTIONS && dictCenterSlot == null) View.VISIBLE else View.GONE
+        // v2.7.24 (২) — ডিকশনারি এন্ট্রি থাকলে ৩-স্লট বক্সের
+        // বদলে সেন্টার-করা পুরো-চওড়া dictCenterView দেখায়।
+        dictCenterView?.visibility =
+            if (state == StripState.SUGGESTIONS && dictCenterSlot != null) View.VISIBLE else View.GONE
         voiceStatusView?.visibility =
-            if (state == StripState.VOICE) View.VISIBLE else View.GONE
-        val voiceUnit = voiceStatusView
-        if (voiceUnit != null) {
-            val unitLp = voiceUnit.layoutParams as? LinearLayout.LayoutParams
-            if (unitLp != null) {
-                if (voiceNoInputActive) {
-                    if (unitLp.width != 0 || unitLp.weight != 1f) {
-                        unitLp.width = 0
-                        unitLp.weight = 1f
-                        voiceUnit.layoutParams = unitLp
-                    }
-                    voiceUnit.gravity = Gravity.CENTER
-                } else {
-                    if (unitLp.width != LinearLayout.LayoutParams.WRAP_CONTENT || unitLp.weight != 0f) {
-                        unitLp.width = LinearLayout.LayoutParams.WRAP_CONTENT
-                        unitLp.weight = 0f
-                        voiceUnit.layoutParams = unitLp
-                    }
-                    voiceUnit.gravity = Gravity.CENTER_VERTICAL
-                }
+            if (state == StripState.VOICE && !voiceNoInputActive) View.VISIBLE else View.GONE
+        voiceNoInputView?.visibility = if (voiceNoInputActive) View.VISIBLE else View.GONE
+        // v2.7.24 (১) — no-input এক লাইনে: আগের দুই লাইনের
+        // স্লট থেকে center WRAP_CONTENT থেকে থাকলে ৩২dp-তে
+        // ফেরাও (শুধু এই অবস্থায়)।
+        if (voiceNoInputActive) {
+            val centerLp = center.layoutParams as? LinearLayout.LayoutParams
+            if (centerLp != null && centerLp.height != dp(32)) {
+                centerLp.height = dp(32)
+                center.layoutParams = centerLp
             }
         }
         voiceCrossView?.visibility = if (voiceNoInputActive) View.GONE else View.VISIBLE
@@ -6517,7 +6578,12 @@ class NexaKeyboardService : InputMethodService() {
         stopMicAnimation()
         voiceNoInputActive = true
         updateStripState()
-        voiceStatusWordView?.text = "কোনো ভয়েস ইনপুট পাওয়া যায়নি।"
+        // v2.7.24 (১) — লেখাটা এখন center-এর voiceNoInputView-এ
+        // (ভয়েস ইউনিটে নয়): এক লাইনে, মাঝখানে; সেন্টারের
+        // চওড়ায় না ধরলে ১৪sp (তারপর ১২sp)।
+        val noInputText = "কোনো ভয়েস ইনপুট পাওয়া যায়নি।"
+        voiceNoInputView?.text = noInputText
+        voiceNoInputView?.textSize = fitSingleLineSize(noInputText, centerWidthPx(), bold = true)
         val r = Runnable {
             voiceNoInputActive = false
             voiceNoInputRunnable = null
@@ -6647,6 +6713,16 @@ class NexaKeyboardService : InputMethodService() {
     private fun onSuggestionClicked(suggestion: String) {
         if (suggestion.isEmpty()) return
         val ic = currentInputConnection ?: return
+        // v2.7.24 (৩) — ফিল্ডের লেখা পড়া না গেলে (WhatsApp
+        // সার্চ: getTextBeforeCursor null) ট্যাপে সাজেশন
+        // বসিও না — ফিল্ডে লেখাটা আগেই আছে, আবার বসালে
+        // ডুপ্লিকেট হবে ("m" → "mm")। শুধু স্ট্রিপ মেনুতে
+        // ফেরাও।
+        if (currentWord().isEmpty() && !isFieldTextReadable()) {
+            stripTypingActive = false
+            updateSuggestions()
+            return
+        }
         pushUndoSnapshot()
         val word = currentWord()
         val prevWord = wordBeforeCurrentWord(word)
@@ -6659,6 +6735,50 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.13 (১) — সাজেশন ট্যাপে বসানো শব্দটাও শেখো।
         learnCommittedWord(suggestion.trim(), prevWord)
         updateSuggestions()
+    }
+
+    /** v2.7.24 (৩) — ফিল্ডের লেখা পড়া যায় কিনা: WhatsApp
+     *  সার্চের মতো ফিল্ডে getTextBeforeCursor null দেয় —
+     *  সেখানে সাজেশন/ডিলিট/কমিটের হিসেব করা যায় না। */
+    private fun isFieldTextReadable(): Boolean {
+        return try {
+            currentInputConnection?.getTextBeforeCursor(1, 0) != null
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /** v2.7.24 (১/২) — সেন্টার কন্টেইনারের চওড়া (px):
+     *  মাপা থাকলে সেটা, নইলে ওজন থেকে হিসেব (মেনু ১.২৫ +
+     *  সেন্টার toolbarOrder.size + মাইক ১.২৫)। */
+    private fun centerWidthPx(): Int {
+        toolbarCenterView?.width?.takeIf { it > 0 }?.let { return it }
+        val centerW = toolbarOrder.size.toFloat().coerceAtLeast(1f)
+        val total = 1.25f + centerW + 1.25f
+        return (resources.displayMetrics.widthPixels * centerW / total).toInt()
+    }
+
+    /** v2.7.24 (১/২) — এক লাইনের লেখা দেওয়া চওড়ায় আঁটে
+     *  এমন সবচেয়ে বড় সাইজ (১৬→১৪→১২sp)। */
+    private fun fitSingleLineSize(text: String, widthPx: Int, bold: Boolean): Float {
+        val paint = Paint().apply {
+            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            isAntiAlias = true
+        }
+        var size = 16f
+        while (size > 12f) {
+            paint.textSize = size * resources.displayMetrics.scaledDensity
+            if (paint.measureText(text) <= widthPx) return size
+            size -= 2f
+        }
+        return 12f
+    }
+
+    /** v2.7.24 (২) — ডিকশনারি এন্ট্রির সেন্টার-ডিসপ্লে: পুরো
+     *  লেখা এক লাইনে, সেন্টারের পুরো চওড়ায়; না ধরলে ফন্ট
+     *  ছোট (১৬→১৪→১২sp) — কোনো truncation/dot নয়। */
+    private fun dictCenterDisplay(value: String): Pair<String, Float> {
+        return value to fitSingleLineSize(value, centerWidthPx(), bold = false)
     }
 
     /** v2.7.23 (৯) — লম্বা NORMAL স্লটের (ম্যানুয়াল ডিকশনারি
@@ -6754,10 +6874,18 @@ class NexaKeyboardService : InputMethodService() {
      *  Learned entry replaces the current token with the whole
      *  entry; a normal slot commits as before. */
     private fun onSuggestionSlotClicked(index: Int) {
-        val slot = suggestionSlots.getOrNull(index) ?: return
+        val slot = suggestionSlots.getOrNull(index)
+        // v2.7.24 (৩) — ডেটা নেই অথচ ভিউতে পুরনো লেখা (stale
+        // স্লটে ট্যাপ): নীরবে ফিরো না — স্ট্রিপ মেনুতে ফেরাও।
+        if (slot == null) {
+            stripTypingActive = false
+            updateSuggestions()
+            return
+        }
         when (slot.kind) {
             SuggestionSlotKind.SAVE_CANDIDATE -> saveLearnedToken(slot.value)
             SuggestionSlotKind.LEARNED -> commitLearnedEntry(slot.value)
+            SuggestionSlotKind.DICT -> onSuggestionClicked(slot.value)
             SuggestionSlotKind.NORMAL -> onSuggestionClicked(slot.value)
         }
     }
