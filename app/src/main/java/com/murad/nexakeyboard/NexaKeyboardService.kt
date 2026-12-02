@@ -173,6 +173,8 @@ class NexaKeyboardService : InputMethodService() {
     // অটো-খুলেছিল কিনা (টেক্সট ফিল্ডে ফিরলে অক্ষরে ফেরাতে)।
     private var numericPadAutoOpened = false
     private var showNumberRow = true
+    // v2.7.17 — কি-র উপরে ছোট বিকল্প চিহ্ন দেখাবে কি না (ডিফল্ট: বন্ধ)।
+    private var showKeyAlts = false
     // v2.5.20 — লেআউট-বদলানো সেটিংসের fingerprint: onStartInputView-এ
     // সেটিং বদলেছে কি না মিলিয়ে দেখা হয়; বদলে থাকলে ভিউ আবার বানানো হয়।
     private var lastBuiltLayoutFingerprint: String? = null
@@ -575,6 +577,7 @@ class NexaKeyboardService : InputMethodService() {
         learnedWordsCache = null
         learnedBigramsCache = null
         showNumberRow = SettingsStore.showNumberRow(this)
+        showKeyAlts = SettingsStore.showKeyAlts(this)
         // v2.5 — key font size from Settings (Small/Medium/Large).
         // v2.5.18 — অক্ষর বড় বড়, চোখে বাজবে এমন (Gboard-এর মতো
         // নিট অ্যান্ড ক্লিন): Small 24 / Medium 26 / Large 28।
@@ -588,7 +591,7 @@ class NexaKeyboardService : InputMethodService() {
     // v2.5.20 — ভিউ বানানোর সময়ের লেআউট-সেটিংসের fingerprint
     // (নম্বর সারি, থিম, কি-র রং/আকার/উচ্চতা/ফন্ট)।
     private fun currentLayoutFingerprint(): String =
-        "$showNumberRow|$darkTheme|$keyColour|$keyHeightDp|$keyFontSizeSp|$keyShape"
+        "$showNumberRow|$darkTheme|$keyColour|$keyHeightDp|$keyFontSizeSp|$keyShape|$showKeyAlts"
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
@@ -1210,6 +1213,28 @@ class NexaKeyboardService : InputMethodService() {
                 ).apply { gravity = Gravity.CENTER }
             }
         )
+        // v2.7.17 — ছোট বিকল্প চিহ্ন (long-press-এর অক্ষর/চিহ্ন):
+        // সেটিংসে চালু থাকলে কি-র উপরের ডান কোণে ৯sp-তে দেখায়
+        // (v2.5.17-এর overlap লেআউট — মূল অক্ষর মাঝখানে, ছোট
+        // চিহ্ন কোণে; কি-র সাইজ/ওজন বদলায় না); বন্ধ থাকলে
+        // (ডিফল্ট) আগের মতোই কিছু দেখায় না।
+        if (showKeyAlts && alt != null && iconRes == null) {
+            val altView = TextView(this).apply {
+                text = alt
+                textSize = 9f
+                setTextColor(altTextColor())
+                gravity = Gravity.TOP or Gravity.END
+                setPadding(dp(3), dp(2), dp(3), 0)
+                maxLines = 1
+            }
+            key.addView(
+                altView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
         if (holdRepeat != null) {
             // v2.7.9 (১) — মাল্টি-টাচ: শুধু এই কি-তে নামা
             // pointer-ই ট্র্যাক করো (actionMasked + pointerId)।
@@ -4121,9 +4146,30 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.7 (১) — নম্বর কি-তে Shift প্রযোজ্য নয়:
         // Shift+1 চাপলেও "1" বসবে, "!" নয়।
         val effShift = (capsLock || shift || (autoShiftActive() && isAutoCapitalLetter(def))) && !isDigitKey(def)
-        val out = if (effShift) def.shiftOutput ?: def.output else def.output
-        val outIsConsonant = if (effShift) def.shiftIsConsonant else def.isConsonant
-        val outIsPreBase = if (effShift) def.shiftIsPreBase else def.isPreBase
+        var out = if (effShift) def.shiftOutput ?: def.output else def.output
+        var outIsConsonant = if (effShift) def.shiftIsConsonant else def.isConsonant
+        var outIsPreBase = if (effShift) def.shiftIsPreBase else def.isPreBase
+        // v2.7.17 (২) — Gboard-ধাঁচে কার-রূপ: বাংলায় Shift বন্ধ
+        // থাকলে ব্যঞ্জনবর্ণের ঠিক পরে স্বরবর্ণের কি চাপলে পূর্ণ
+        // স্বরবর্ণ নয়, তার কার-রূপ বসবে (ক + আ = কা, ক + ই = কি);
+        // অ-র কার নেই বলে ব্যঞ্জনবর্ণের পরে অ চাপলে কিছুই বসবে
+        // না (অন্তর্নিহিত স্বর আগেই আছে)। শব্দের শুরুতে, স্পেস/
+        // বিরামচিহ্নের পরে, স্বরবর্ণের পরে, কার-চিহ্নের পরে বা
+        // হসন্তের পরে পূর্ণ স্বরবর্ণই বসবে (আগের মতোই)।
+        if (mode == Mode.BANGLA && !effShift && out.length == 1 &&
+            out[0] in "অআইঈউঊঋএঐওঔ"
+        ) {
+            val beforeText = ic.getTextBeforeCursor(2, 0)?.toString()
+            if (endsWithKarBaseConsonant(beforeText)) {
+                if (out == "অ") return
+                val kar = karForVowel(out)
+                if (kar != null) {
+                    out = kar
+                    outIsConsonant = false
+                    outIsPreBase = kar == "ি" || kar == "ে" || kar == "ৈ"
+                }
+            }
+        }
 
         if (mode == Mode.BANGLA) {
             commitBangla(out, outIsConsonant, outIsPreBase)
@@ -4379,6 +4425,42 @@ class NexaKeyboardService : InputMethodService() {
     /** Bengali consonants: ক–হ (U+0995–U+09B9) and ড়, ঢ়, য় (U+09DC–U+09DF). */
     private fun isBengaliConsonant(ch: Char): Boolean =
         (ch in '\u0995'..'\u09B9') || (ch in '\u09DC'..'\u09DF')
+
+    /** v2.7.17 (২) — কার-রূপের জন্য ব্যঞ্জনবর্ণ: isBengaliConsonant-এর
+     *  সেট + ৎ (স্পেকের rows 2–5-এর তালিকা অনুযায়ী); ং/ঃ-এর পরে
+     *  কার বসে না বলে ওরা এই সেটে নেই। */
+    private fun isKarBaseConsonant(ch: Char): Boolean =
+        isBengaliConsonant(ch) || ch == '\u09CE'
+
+    /** v2.7.17 (২) — পূর্ণ স্বরবর্ণ → তার কার-রূপ (Gboard-ধাঁচে)।
+     *  অ-র কোনো কার নেই (null ফেরে → ব্যঞ্জনবর্ণের পরে অ চাপলে
+     *  কিছুই বসবে না)। */
+    private fun karForVowel(vowel: String): String? = when (vowel) {
+        "আ" -> "া"
+        "ই" -> "ি"
+        "ঈ" -> "ী"
+        "উ" -> "ু"
+        "ঊ" -> "ূ"
+        "ঋ" -> "ৃ"
+        "এ" -> "ে"
+        "ঐ" -> "ৈ"
+        "ও" -> "ো"
+        "ঔ" -> "ৌ"
+        else -> null
+    }
+
+    /** v2.7.17 (২) — ফিল্ডের শেষ grapheme-টা কার-রূপের যোগ্য
+     *  ব্যঞ্জনবর্ণ কি না: ড়/ঢ়/য় Layouts.kt-তে ড + নুকতা
+     *  (U+09BC) হিসেবে থাকে, তাই শেষ অক্ষর নুকতা হলে তার
+     *  আগেরটা দেখতে হয়। */
+    private fun endsWithKarBaseConsonant(before: CharSequence?): Boolean {
+        if (before.isNullOrEmpty()) return false
+        val last = before[before.length - 1]
+        if (last == '\u09BC' && before.length >= 2) {
+            return isKarBaseConsonant(before[before.length - 2])
+        }
+        return isKarBaseConsonant(last)
+    }
 
     /** v2.7.9 (১) — rebuild স্থগিত করা যায়: কোনো pointer
      *  ডাউন থাকলে ভিউ নতুন করে বানালে চলমান টাচের ভিউ

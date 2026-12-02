@@ -25,6 +25,8 @@ import org.json.JSONArray
  *                      (v2.4 — was "medium"; the keyboard was too tall and
  *                      covered the whole display, so "short" is now default)
  *  number_row          Boolean, default true (show the Bangla/English number row)
+ *  show_key_alts       Boolean, default false (v2.7.17: show the small
+ *                      long-press alt symbol on each key corner)
  *  tone                String: one of TONES ("Original" | "Refine")
  *  quick_phrases       String, JSON array of strings
  *  clipboard_history   String, JSON array of strings (last 10) — old format,
@@ -314,6 +316,16 @@ object SettingsStore {
 
     fun showNumberRow(context: Context): Boolean =
         prefs(context).getBoolean("number_row", true)
+
+    /** v2.7.17 — কি-র উপরে ছোট বিকল্প চিহ্ন (long-press-এর
+     *  অক্ষর/চিহ্ন, যেমন q-তে ১, ক-তে া) দেখাবে কি না।
+     *  v2.5.18 থেকে লুকানো ছিল; ডিফল্ট বন্ধ (আগের মতোই লুকানো)। */
+    fun showKeyAlts(context: Context): Boolean =
+        prefs(context).getBoolean("show_key_alts", false)
+
+    fun setShowKeyAlts(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("show_key_alts", enabled).apply()
+    }
 
     // v2.7.4 — ডিফল্ট আবার "Refine" (v2.7.3-এ "Original" করা
     // হয়েছিল — মুরাদ বললেন ইনস্টলের পর Refine-ই থাকবে)।

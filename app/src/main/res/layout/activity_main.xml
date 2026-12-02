@@ -414,6 +414,15 @@
                 android:checked="true"
                 android:text="Number row"
                 android:textColor="#FFFFFF" />
+
+            <Switch
+                android:id="@+id/switch_show_key_alts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:checked="false"
+                android:text="Show small symbols on keys"
+                android:textColor="#FFFFFF" />
         </LinearLayout>
 
         <!-- 8. Suggestions learning — v2.7.13 (১): কীবোর্ড মুরাদের

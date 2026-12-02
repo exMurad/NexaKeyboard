@@ -271,6 +271,14 @@ class MainActivity : AppCompatActivity() {
             SettingsStore.prefs(this).edit().putBoolean("number_row", checked).apply()
         }
 
+        // v2.7.17 — কি-র উপরে ছোট বিকল্প চিহ্ন (long-press-এর
+        // অক্ষর/চিহ্ন) দেখাবে কি না (ডিফল্ট: বন্ধ — আগের মতোই লুকানো)।
+        val swShowKeyAlts = findViewById<Switch>(R.id.switch_show_key_alts)
+        swShowKeyAlts.isChecked = SettingsStore.showKeyAlts(this)
+        swShowKeyAlts.setOnCheckedChangeListener { _, checked ->
+            SettingsStore.setShowKeyAlts(this, checked)
+        }
+
         // ---------- 5. Theme presets ----------
         // Picking a preset applies its dark/light + key colour at
         // once, and keeps the editor controls above in sync.
