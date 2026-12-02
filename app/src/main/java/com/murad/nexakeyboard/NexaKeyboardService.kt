@@ -1083,7 +1083,9 @@ class NexaKeyboardService : InputMethodService() {
                     val idx = suggestionSlots.indexOfFirst {
                         it.kind == SuggestionSlotKind.DICT || it.kind == SuggestionSlotKind.LEARNED
                     }
-                    if (idx >= 0) onSuggestionSlotClicked(idx)
+                    // v2.7.25 (F5) — ডিকশনারি স্লট না থাকলে
+                    // নীরবে ফিরো না — জোর করে মেনুতে ফেরাও।
+                    if (idx >= 0) onSuggestionSlotClicked(idx) else forceStripToMenus()
                 }
             }
             dictCenterView = dictTextView
@@ -6335,6 +6337,15 @@ class NexaKeyboardService : InputMethodService() {
         // না গেলে টাইপিং-অবস্থা সাফ করো — টুলবার দৃশ্যমান
         // থাকে, স্ট্রিপ আটকায় না।
         if (word.isEmpty() && !isFieldTextReadable()) stripTypingActive = false
+        // v2.7.25 (F3) — শব্দ খালি + ফিল্ড অপঠনযোগ্য হলে
+        // শুরুতেই স্পষ্টভাবে সব সাজেশন-ভিউ মুছে দাও
+        // (স্লট-লুপের ওপর ভরসা নয় — stale "m" যেন আর
+        // দেখাতে না পারে)।
+        if (word.isEmpty() && !isFieldTextReadable()) {
+            for (v in suggestionViews) v.text = ""
+            dictCenterView?.text = ""
+            dictCenterSlot = null
+        }
         // v2.7.9 (৫) — ডিকশনারি: চলতি ওয়ার্ডটা সেভ করা
         // শর্টকাটের সাথে হুবহু মিললে এক্সপ্যানশনটা অগ্রাধিকারের
         // স্লটে (প্রথমে) দেখাবে — অটোকারেক্ট অন/অফ যাই হোক।
@@ -6483,6 +6494,18 @@ class NexaKeyboardService : InputMethodService() {
      *  সময় সাজেশন থাকলে সেটাই জেতে (চিপ নয়) — Gboard-ধাঁচে। */
     private enum class StripState { MENUS, SUGGESTIONS, VOICE, CHIP }
 
+    /** v2.7.25 (F0) — জোর-করে মেনুতে ফেরা (forced return):
+     *  ট্যাপ/অপঠনযোগ্য ফিল্ডে স্ট্রিপের সব দৃশ্যমান লেখা মুছে
+     *  টুলবার ফেরাও — স্লট-ডেটা ছোঁয়া হয় না (কমিটের জন্য
+     *  লাগতে পারে), শুধু ভিউ আর অবস্থা পরিষ্কার হয়। */
+    private fun forceStripToMenus() {
+        stripTypingActive = false
+        dictCenterSlot = null
+        for (v in suggestionViews) v.text = ""
+        dictCenterView?.text = ""
+        updateStripState()
+    }
+
     private fun currentStripState(): StripState {
         if (toolbarPanelOpen) return StripState.MENUS
         if (isVoiceListening || micAnimState != 0) return StripState.VOICE
@@ -6490,6 +6513,10 @@ class NexaKeyboardService : InputMethodService() {
         // দেখানোর সময়ও স্ট্রিপ VOICE অবস্থায় থাকে (স্ট্যাটাস
         // ভিউটা দেখায়), তারপর মেনু ফিরে আসে।
         if (voiceNoInputActive) return StripState.VOICE
+        // v2.7.25 (F4) — শব্দ খালি + ফিল্ড অপঠনযোগ্য হলে
+        // stale ভিউ-টেক্সট দেখে SUGGESTIONS-এ যেও না —
+        // সরাসরি MENUS (voice-চেকগুলো আগেই হয়ে গেছে)।
+        if (currentWord().isEmpty() && !isFieldTextReadable()) return StripState.MENUS
         // v2.7.18 — টাইপ শুরু হলে স্ট্রিপ সাজেশন অবস্থায়
         // থাকে ("." -র পরও মেনু নিজে থেকে ফেরে না) — টুলবার
         // ফেরে শুধু স্পেসবার চাপলে (stripTypingActive দেখো)।
@@ -6712,7 +6739,13 @@ class NexaKeyboardService : InputMethodService() {
 
     private fun onSuggestionClicked(suggestion: String) {
         if (suggestion.isEmpty()) return
-        val ic = currentInputConnection ?: return
+        val ic = currentInputConnection
+        // v2.7.25 (F2) — কানেকশন নেই বলে শুধু ফিরো না —
+        // স্ট্রিপ জোর করে মেনুতে ফেরাও (ট্যাপের কাজ শেষ)।
+        if (ic == null) {
+            forceStripToMenus()
+            return
+        }
         // v2.7.24 (৩) — ফিল্ডের লেখা পড়া না গেলে (WhatsApp
         // সার্চ: getTextBeforeCursor null) ট্যাপে সাজেশন
         // বসিও না — ফিল্ডে লেখাটা আগেই আছে, আবার বসালে
@@ -6874,14 +6907,12 @@ class NexaKeyboardService : InputMethodService() {
      *  Learned entry replaces the current token with the whole
      *  entry; a normal slot commits as before. */
     private fun onSuggestionSlotClicked(index: Int) {
+        // v2.7.25 (F1) — ট্যাপ করলেই জোর করে স্ট্রিপ পরিষ্কার
+        // (stale ভিউ-টেক্সট মুছে দাও); তারপর স্লট থাকলে
+        // স্বাভাবিক কমিট — স্লট না থাকলে মেনুতেই ফেরো।
         val slot = suggestionSlots.getOrNull(index)
-        // v2.7.24 (৩) — ডেটা নেই অথচ ভিউতে পুরনো লেখা (stale
-        // স্লটে ট্যাপ): নীরবে ফিরো না — স্ট্রিপ মেনুতে ফেরাও।
-        if (slot == null) {
-            stripTypingActive = false
-            updateSuggestions()
-            return
-        }
+        forceStripToMenus()
+        if (slot == null) return
         when (slot.kind) {
             SuggestionSlotKind.SAVE_CANDIDATE -> saveLearnedToken(slot.value)
             SuggestionSlotKind.LEARNED -> commitLearnedEntry(slot.value)

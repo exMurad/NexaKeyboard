@@ -1,4 +1,4 @@
-# NexaKeyboard — সংস্করণ v2.7.24
+# NexaKeyboard — সংস্করণ v2.7.25
 
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
@@ -6,6 +6,18 @@
 
 NexaKeyboard v2.7.1 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.7.25 — WhatsApp সার্চে 'm' আটকে থাকা: কারণ-নিরপেক্ষ জোর-করে-মেনুতে-ফেরা ঠিক (৪র্থ চেষ্টা)
+
+মুরাদ ২৩:৫২-এ Settings-এর স্ক্রিনশট দিয়ে নিশ্চিত করলেন version v2.7.24 ইনস্টল হয়েছে, তবু WhatsApp সার্চে 'm' আটকে থাকে; ২৩:৫৯-এ ফোন রিস্টার্ট করেও জানালেন তারপরও 'm' আসে — সার্চ বক্সে 'm' লিখলে 'm' মিডিলে চলে আসে, আর কিছু হয় না। রিস্টার্টের পরেও আটকায় বলে চলমান প্রসেস পুরনো কোড — এই সম্ভাবনা মৃত। v2.7.24-এর গার্ডগুলো চলমান কোডে আছে, তবু ঠিক হয়নি — আসল পথটা কোড পড়ে এখনো ধরা পড়েনি। তাই এবারের ঠিক কারণ-নিরপেক্ষ: কোন পথে "m" এলো তা আর অনুমান নয়, আটকে থাকা অসম্ভব করা হয়েছে।
+
+- **আসল উৎস খোঁজা (kotlinc-এ চালিয়ে, ১১টা চেক পাস):** `suggest("m")` = [morning, money, much] — ইঞ্জিন ঠিক; `learnedSuggestionFor("", ...)` = null (খালি prefix-এ গার্ড আছে); `isSaveWorthyToken("m")` = false (৩ অক্ষরের কম); `fullTokenBeforeCursor()` আর `currentWord()` একই `getTextBeforeCursor` উৎস পড়ে — আলাদা পথ নেই। word="m" হলে স্লট হিসেবে ৩টাই আসে — ফোনে শুধু একটা "m" দেখায়, মানে দেখানো "m" stale বা মডেলের বাইরের কোনো পথের। `onStartInputView` নতুন ফিল্ডে `updateSuggestions()` ডেকেই রিফ্রেশ করে (যাচাই করা) — ওখানে বদল লাগেনি। একটা আসল ফাঁক ধরা পড়েছে: `dictCenterView`-এর ট্যাপে DICT/LEARNED স্লট না থাকলে নীরবে কিছুই হতো না (`if (idx >= 0)`-এর else ছিল না) — সেটাও ঠিক করা হয়েছে।
+- **(F0) `forceStripToMenus()` হেলপার:** stripTypingActive=false, dictCenterSlot=null, সব suggestionView-এর text "" , dictCenterView-এর text "" — তারপর updateStripState()। স্লট-ডেটা ছোঁয়া হয় না (কমিটের জন্য লাগতে পারে)।
+- **(F1) স্লটে ট্যাপ করলেই জোর করে পরিষ্কার:** `onSuggestionSlotClicked`-এ `getOrNull`-এর আগেই force-clear — স্লট থাকলে তারপর স্বাভাবিক কমিট, না থাকলে মেনুতেই ফেরো (নীরব return আর নেই)।
+- **(F2) কানেকশন null হলেও স্ট্রিপ ফেরে:** `onSuggestionClicked`-এ `currentInputConnection` null হলে শুধু return নয় — force-clear করে ফেরো।
+- **(F3) updateSuggestions-এ স্পষ্ট মোছা:** শব্দ খালি + ফিল্ড অপঠনযোগ্য হলে শুরুতেই সব সাজেশন-ভিউ আর dictCenterView-এর text মুছে dictCenterSlot=null (স্লট-লুপের ওপর ভরসা নয়)।
+- **(F4) currentStripState-এ গার্ড:** শব্দ খালি + ফিল্ড অপঠনযোগ্য হলে stale ভিউ-টেক্সট দেখার আগেই MENUS (voice-চেকগুলো আগের মতোই প্রথমে; "."-এর পর পড়া যায় এমন ফিল্ডে আগের নিয়ম অক্ষত — টুলবার ফেরে শুধু স্পেসে)।
+- **(F5) dictCenterView-এর ট্যাপ:** DICT/LEARNED স্লট না থাকলে নীরবে ফিরো না — জোর করে মেনুতে ফেরাও।
 
 ## v2.7.24 — no-input মেসেজের রিগ্রেশন ঠিক, ডিকশনারি সাজেশন সেন্টারে পুরো জায়গা জুড়ে, WhatsApp সার্চে 'm' আটকানো ঠিক
 
