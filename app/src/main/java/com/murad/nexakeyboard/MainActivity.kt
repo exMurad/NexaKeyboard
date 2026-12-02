@@ -56,8 +56,6 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val REQUEST_MIC = 1001
-        // v2.7.21 (3) — incoming call cancels voice.
-        private const val REQUEST_PHONE_STATE = 1002
     }
 
     /**
@@ -125,22 +123,8 @@ class MainActivity : AppCompatActivity() {
             requestMicPermission()
         }
 
-        // ---------- 0b. Phone state permission (v2.7.21 (3)) ----------
-        // Incoming call cancels voice typing — the service listens
-        // for the call state, which needs READ_PHONE_STATE. Same
-        // pattern as the mic: ask on launch (with an explanation)
-        // and keep a row the user can come back to.
-        refreshPhoneStatus()
-        findViewById<Button>(R.id.btn_phone_permission).setOnClickListener {
-            requestPhoneStatePermission()
-        }
-        if (!hasPhoneStatePermission()) {
-            Toast.makeText(
-                this, "Phone permission is needed so an incoming call cancels voice typing",
-                Toast.LENGTH_LONG
-            ).show()
-            requestPhoneStatePermission()
-        }
+        // v2.7.23 (৪) — ফোনের অনুমতির সারি তোলা হলো:
+        // READ_PHONE_STATE আর নেই (মুরাদের সিদ্ধান্ত)।
 
         // ---------- 1. Enable / pick ----------
         findViewById<Button>(R.id.btn_enable).setOnClickListener {
@@ -359,7 +343,6 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshMicStatus()
-        refreshPhoneStatus()
         refreshApiKeyList()
     }
 
@@ -388,23 +371,6 @@ class MainActivity : AppCompatActivity() {
                 ).show()
             }
         }
-        if (requestCode == REQUEST_PHONE_STATE) {
-            refreshPhoneStatus()
-            if (grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            ) {
-                Toast.makeText(
-                    this, "Phone permission granted ✓ — incoming calls will cancel voice typing",
-                    Toast.LENGTH_SHORT
-                ).show()
-            } else {
-                Toast.makeText(
-                    this,
-                    "Phone permission not granted — incoming calls won't cancel voice typing",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
     }
 
     private fun hasMicPermission(): Boolean =
@@ -418,23 +384,6 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    // v2.7.21 (3) — phone state permission (incoming call cancels
-    // voice): same pattern as the mic permission.
-    private fun hasPhoneStatePermission(): Boolean =
-        ContextCompat.checkSelfPermission(
-            this, Manifest.permission.READ_PHONE_STATE
-        ) == PackageManager.PERMISSION_GRANTED
-
-    private fun requestPhoneStatePermission() {
-        ActivityCompat.requestPermissions(
-            this, arrayOf(Manifest.permission.READ_PHONE_STATE), REQUEST_PHONE_STATE
-        )
-    }
-
-    private fun refreshPhoneStatus() {
-        val row = findViewById<LinearLayout>(R.id.phone_permission_row)
-        row.visibility = if (hasPhoneStatePermission()) View.GONE else View.VISIBLE
-    }
 
     /**
      * v2.5.19 — when permission is granted the whole mic-permission

@@ -86,30 +86,6 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Phone permission — only shown when permission is
-             missing (MainActivity hides the whole card otherwise);
-             needed so an incoming call cancels voice typing. -->
-        <LinearLayout
-            android:id="@+id/phone_permission_row"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/bg_section_card"
-            android:orientation="horizontal"
-            android:padding="12dp">
-
-            <Button
-                android:id="@+id/btn_phone_permission"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_dark_button"
-                android:drawablePadding="8dp"
-                android:padding="12dp"
-                android:text="Allow phone permission (incoming call cancels voice)"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-        </LinearLayout>
 
         <!-- 1. Gemini API key — dark navy card; "API KEY" label + blue
              "+ Add new key" button; key cards below (added in code);
