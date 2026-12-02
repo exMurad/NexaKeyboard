@@ -71,8 +71,14 @@ object SettingsStore {
     // Ask AI, Rewrite, Clipboard, Settings. The older items
     // (phrases, paste, undo, redo) stay available in Settings —
     // they are hidden by default, not deleted.
+    // v2.7.20 (6) — Default toolbar = Murad's current toolbar
+    // (verified from his 2 Dec 16:20 screenshot order):
+    // undo, redo, paste, clipboard, selectall (menu + mic are
+    // fixed and not counted). A saved order still wins via
+    // toolbarOrder(), so Murad's own phone keeps its order on
+    // update; fresh installs get these 5. Max-5 cap unchanged.
     val DEFAULT_TOOLBAR_ORDER = listOf(
-        "grammar", "tone", "askai", "rewrite", "translate", "selectall", "clipboard", "dictionary", "settings"
+        "undo", "redo", "paste", "clipboard", "selectall"
     )
     val DEFAULT_PHRASES = listOf("ছয়গাঁও ফার্মেসি", "ধন্যবাদ", "আসসালামু আলাইকুম")
     // v2.5.16 — শুধু ২টা টোন ছিল: Original আর Refine।
@@ -410,6 +416,31 @@ object SettingsStore {
             arr.put(o)
         }
         prefs(context).edit().putString("dictionary_entries", arr.toString()).apply()
+    }
+
+    /** v2.7.20 (3) — Learned Dictionary (CleverType-style):
+     *  tapping a "-marked save candidate in the suggestion
+     *  strip saves the whole token (email/phone/address)
+     *  here. Separate key ("learned_dictionary_entries")
+     *  from manual dictionary_entries; the silent word
+     *  frequency learning (learned_words, v2.7.13) stays
+     *  separate. JSON array of strings, max 200. */
+    fun learnedDictionaryEntries(context: Context): List<String> {
+        val raw = prefs(context).getString("learned_dictionary_entries", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = mutableListOf<String>()
+            for (i in 0 until arr.length()) out.add(arr.optString(i))
+            out.filter { it.isNotEmpty() }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveLearnedDictionaryEntries(context: Context, entries: List<String>) {
+        val arr = JSONArray()
+        entries.filter { it.isNotEmpty() }.take(200).forEach { arr.put(it) }
+        prefs(context).edit().putString("learned_dictionary_entries", arr.toString()).apply()
     }
 
     fun clipboardHistory(context: Context): List<String> {

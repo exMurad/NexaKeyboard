@@ -3,11 +3,13 @@ package com.murad.nexakeyboard
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -182,6 +184,14 @@ class NexaKeyboardService : InputMethodService() {
     // v2.5.20 — লেআউট-বদলানো সেটিংসের fingerprint: onStartInputView-এ
     // সেটিং বদলেছে কি না মিলিয়ে দেখা হয়; বদলে থাকলে ভিউ আবার বানানো হয়।
     private var lastBuiltLayoutFingerprint: String? = null
+    // v2.7.20 (4) — chooser subtype changed while the view was
+    // hidden (onCurrentInputMethodSubtypeChanged cannot refresh
+    // then): force a rebuild on the next onStartInputView.
+    private var subtypeChangedWhileHidden = false
+    // v2.7.20 (5) — screen-off receiver: stop the mic when the
+    // screen turns off / locks (ACTION_SCREEN_OFF never arrives
+    // via a manifest receiver — must be registered at runtime).
+    private var screenOffReceiver: BroadcastReceiver? = null
 
     private val suggestionViews = mutableListOf<TextView>()
     /** v2.7.13 (২) — সাজেশন কলামগুলোর মাঝের ডিভাইডার লাইন। */
@@ -248,6 +258,16 @@ class NexaKeyboardService : InputMethodService() {
     private var dictPendingPreBaseFieldId = -1
     private var dictPendingPreBasePos = -1
     private var dictionaryExpansion: String? = null
+    // v2.7.20 (3) — Learned Dictionary (CleverType-style):
+    // tapping a "-marked save candidate saves the whole token
+    // (email/phone/address); typing a prefix later suggests
+    // the whole saved entry. suggestionSlots = the 3 strip
+    // slots' real values + kinds (what a tap does).
+    private var learnedDictionaryEntries: List<String> = emptyList()
+    private var dictTab = 0 // 0 = Dictionary (manual), 1 = Learned Dictionary
+    private enum class SuggestionSlotKind { NORMAL, SAVE_CANDIDATE, LEARNED }
+    private data class SuggestionSlot(val display: String, val value: String, val kind: SuggestionSlotKind)
+    private var suggestionSlots: List<SuggestionSlot> = emptyList()
     // v2.7.9 (৩) — ভয়েস স্ট্যাটাস: শব্দ আর ডট আলাদা ভিউ —
     // শব্দ নিজের জায়গায় স্থির, শুধু ডট বাড়বে-কমবে।
     private var voiceStatusWordView: TextView? = null
@@ -404,6 +424,16 @@ class NexaKeyboardService : InputMethodService() {
         // করুক বা না করুক)।
         (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
             ?.addPrimaryClipChangedListener(clipboardListener)
+        // v2.7.20 (5) — screen off / lock cancels voice: the mic
+        // only listens while the keyboard floats on screen.
+        // ACTION_SCREEN_OFF never arrives via a manifest receiver,
+        // so register at runtime; unregister in onDestroy.
+        screenOffReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_SCREEN_OFF) cancelVoiceTyping()
+            }
+        }
+        registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
     override fun onCreateInputView(): View {
@@ -430,27 +460,9 @@ class NexaKeyboardService : InputMethodService() {
         karRowConsonant = null
         karDismissedOnce = false
         stripTypingActive = false
-        // v2.7.18 (৪) — সিস্টেমের subtype (chooser/long-press
-        // থেকে বাছা ভাষা) মানো: bn → বাংলা, en → ইংরেজি।
-        // অ্যাপ-সুইচ রিসেটের (v2.7.0, নিচে) আগে চালাও, যাতে
-        // অ্যাপ বদলে ENGLISH-এ ফেরার নিয়ম অক্ষত থাকে।
-        // ক্লিপবোর্ড/ইমোজি/ডিকশনারি/সিম্বল মোডে থাকলে mode
-        // বদলায় না — শুধু lastLangMode আপডেট হয়।
-        // (getCurrentInputMethodSubtype() সার্ভিসে নেই —
-        // InputMethodManager-এ আছে।)
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        val subLocale = imm?.currentInputMethodSubtype?.languageTag
-        if (subLocale != null) {
-            val subMode = when {
-                subLocale.startsWith("bn") -> Mode.BANGLA
-                subLocale.startsWith("en") -> Mode.ENGLISH
-                else -> null
-            }
-            if (subMode != null) {
-                lastLangMode = subMode
-                if (mode == Mode.BANGLA || mode == Mode.ENGLISH) mode = subMode
-            }
-        }
+        // v2.7.20 (4) — subtype sync moved below the resets
+        // (see the sync block after numeric handling): no reset
+        // may overturn the language picked in the chooser.
         // v2.7.0 — অ্যাপ সুইচে মূল ইংরেজি (ABCD) লেআউটে ফেরা:
         // IME একটাই ইনস্ট্যান্সে সব অ্যাপে চলে, আর mode /
         // lastLangMode এখানে রিসেট হতো না — তাই WhatsApp-এ বাংলা
@@ -536,13 +548,42 @@ class NexaKeyboardService : InputMethodService() {
                 numericModeChanged = true
             }
         }
+        // v2.7.20 (4) — subtype sync AFTER all resets: the language
+        // picked in the chooser / long-press (bn -> Bangla,
+        // en -> English) must not be overturned by any reset
+        // (app-switch, home, numeric). In clipboard/emoji/
+        // dictionary/symbols mode only lastLangMode is updated
+        // (old rule). (getCurrentInputMethodSubtype() is not on
+        // the service — it lives on InputMethodManager.)
+        // NOTE: the v2.7.0 app-switch-to-ENGLISH rule now loses
+        // to the subtype — with subtype bn, switching apps still
+        // shows Bangla (the chooser's language wins, per Murad's
+        // 2 Dec report).
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val subLocale = imm?.currentInputMethodSubtype?.languageTag
+        if (subLocale != null) {
+            val subMode = when {
+                subLocale.startsWith("bn") -> Mode.BANGLA
+                subLocale.startsWith("en") -> Mode.ENGLISH
+                else -> null
+            }
+            if (subMode != null) {
+                lastLangMode = subMode
+                if (mode == Mode.BANGLA || mode == Mode.ENGLISH) mode = subMode
+            }
+        }
         // v2.5.20 — নম্বর-সারির সুইচের বাগ: সেটিং পড়া হতো ঠিকই,
         // কিন্তু ভিউ বানানো হতো শুধু onCreateInputView-এ একবারই;
         // সেটিং বদলালেও বানানো ভিউতে পুরনো সারিই থেকে যেত, কীবোর্ড
         // বন্ধ করে আবার খুললেও না (ভিউ ক্যাশে থাকে)। fingerprint
         // বদলে থাকলে ভিউ আবার বানাও; না বদলালে rebuild নয় — ভয়েস
         // বা টুলবার প্যানেলের অবস্থা যাতে না নড়ে।
-        if (appSwitched || homeReset || numericModeChanged || currentLayoutFingerprint() != lastBuiltLayoutFingerprint) {
+        // v2.7.20 (4) — subtype changed while hidden
+        // (onCurrentInputMethodSubtypeChanged flag): force a
+        // rebuild, or the old language's view would stay.
+        val subtypeRebuild = subtypeChangedWhileHidden
+        subtypeChangedWhileHidden = false
+        if (appSwitched || homeReset || numericModeChanged || subtypeRebuild || currentLayoutFingerprint() != lastBuiltLayoutFingerprint) {
             setInputView(buildView())
             lastBuiltLayoutFingerprint = currentLayoutFingerprint()
         }
@@ -593,9 +634,14 @@ class NexaKeyboardService : InputMethodService() {
         when (mode) {
             Mode.BANGLA, Mode.ENGLISH -> {
                 mode = subMode
-                if (isInputViewShown) refreshKeyboard()
+                // v2.7.20 (4) — view hidden: no refresh possible,
+                // so flag it — the next onStartInputView forces a
+                // rebuild (without this the old language's view
+                // stayed — one reason the v2.7.18 fix did not work
+                // on the phone).
+                if (isInputViewShown) refreshKeyboard() else subtypeChangedWhileHidden = true
             }
-            Mode.SYMBOLS -> if (isInputViewShown) refreshKeyboard()
+            Mode.SYMBOLS -> if (isInputViewShown) refreshKeyboard() else subtypeChangedWhileHidden = true
             else -> { /* ক্লিপবোর্ড/ইমোজি/ডিকশনারি: শুধু lastLangMode বদলেছে */ }
         }
     }
@@ -611,8 +657,15 @@ class NexaKeyboardService : InputMethodService() {
         clearVoiceNoInput()
         activeTouchPointers.clear()
         gapTouchTargets.clear()
-        // v2.5.7 — কীবোর্ড বন্ধ হলে মাইকও থামবে, চালু থাকবে না।
-        stopVoiceTyping()
+        // v2.7.20 (1/5) — keyboard closed / field changed /
+        // app switched: voice is CANCELLED, nothing is committed
+        // (stopVoiceTyping used to commit — on Back-hide
+        // onFinishInputView ran before onWindowHidden, so the
+        // commit happened before cancelVoiceTyping ever ran;
+        // that was the v2.7.19 half-done leak). The mic-tap
+        // stop+commit path (toggleVoiceTyping) is untouched —
+        // onFinishInputView does not run there.
+        cancelVoiceTyping()
         super.onFinishInputView(finishingInput)
     }
 
@@ -635,17 +688,26 @@ class NexaKeyboardService : InputMethodService() {
      *  (voiceNoInputAllowed) অক্ষত — cancelVoiceTyping
      *  নিজেই গেট বন্ধ করে। */
     override fun onWindowHidden() {
-        if (!inputViewWasFinished) cancelVoiceTyping()
+        // v2.7.20 (1) — cancel unconditionally: if
+        // onFinishInputView already cancelled, this is a no-op
+        // (cancelVoiceTyping returns early when idle); if
+        // onFinishInputView did not run on Back-hide, the cancel
+        // happens here — either way nothing is committed.
+        cancelVoiceTyping()
         super.onWindowHidden()
     }
 
     override fun onDestroy() {
         (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
             ?.removePrimaryClipChangedListener(clipboardListener)
+        // v2.7.20 (5) — unregister the screen-off receiver.
+        screenOffReceiver?.let { unregisterReceiver(it) }
+        screenOffReceiver = null
         stopHoldRepeat()
         stopVoiceDotsAnimation()
         dismissAltPopup()
-        stopVoiceTyping()
+        // v2.7.20 (1/5) — service destroyed: cancel, not commit.
+        cancelVoiceTyping()
         super.onDestroy()
     }
 
@@ -664,8 +726,10 @@ class NexaKeyboardService : InputMethodService() {
         autocorrectBangla = SettingsStore.autocorrectBangla(this)
         autocorrectEnglish = SettingsStore.autocorrectEnglish(this)
         toolbarOrder = SettingsStore.toolbarOrder(this)
-        // v2.7.9 (৫) — ডিকশনারি: সেভ করা শর্টকাট → শব্দ।
+        // v2.7.9 (5) — ডিকশনারি: সেভ করা শর্টকাট → শব্দ।
         dictionaryEntries = SettingsStore.dictionaryEntries(this)
+        // v2.7.20 (3) — Learned Dictionary-র সেভ করা এন্ট্রি।
+        learnedDictionaryEntries = SettingsStore.learnedDictionaryEntries(this)
         // v2.7.13 (১) — শেখা ডেটা সেটিংস থেকে মুছলে/টগল
         // বদলালে ক্যাশ বাতিল — পরেরবার পড়ার সময় নতুন করে লোড হবে।
         learnedWordsCache = null
@@ -684,8 +748,13 @@ class NexaKeyboardService : InputMethodService() {
 
     // v2.5.20 — ভিউ বানানোর সময়ের লেআউট-সেটিংসের fingerprint
     // (নম্বর সারি, থিম, কি-র রং/আকার/উচ্চতা/ফন্ট)।
+    // v2.7.20 (4) — ভাষা/mode-ও ফিঙ্গারপ্রিন্টে: চুজার থেকে
+    // সাবটাইপ বদলে mode বদলালে onStartInputView rebuild করবে —
+    // আগে mode ফিঙ্গারপ্রিন্টে ছিল না বলে mode=BANGLA হলেও
+    // পুরনো ইংরেজি ভিউই থেকে যেত (v2.7.18-এর ফিক্স ফোনে
+    // কাজ না করার মূল কারণ)।
     private fun currentLayoutFingerprint(): String =
-        "$showNumberRow|$darkTheme|$keyColour|$keyHeightDp|$keyFontSizeSp|$keyShape|$showKeyAlts"
+        "$mode|$showNumberRow|$darkTheme|$keyColour|$keyHeightDp|$keyFontSizeSp|$keyShape|$showKeyAlts"
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
@@ -927,7 +996,14 @@ class NexaKeyboardService : InputMethodService() {
                     textSize = 16f
                     setTextColor(suggestionColor())
                     setPadding(dp(4), dp(6), dp(4), dp(6))
-                    setOnClickListener { onSuggestionClicked(text.toString()) }
+                    // v2.7.20 (3) — index-based click: a
+                    // save-candidate ("-marked) or a Learned entry
+                    // is NOT a normal commit (see
+                    // onSuggestionSlotClicked) — and the view text
+                    // may hold a newline (two-line display), so
+                    // the real value comes from suggestionSlots,
+                    // not from the text.
+                    setOnClickListener { onSuggestionSlotClicked(i) }
                 }
                 suggestionViews.add(tv)
                 suggestionsBox.addView(
@@ -2635,7 +2711,8 @@ class NexaKeyboardService : InputMethodService() {
                     // আর Enter-এর মাঝে ডট ('.') ১.০f — ট্যাপে
                     // '.' বসে, লং-প্রেসে ডট পপআপ (addRow-এর
                     // DOT হ্যান্ডলিং থেকেই আসে); মোট ৮.৫f-ই থাকে।
-                    UiKey.Special(SpecialKey.ABC, "ABC", 1.2f, textSizeSp = keyFontSizeSp - 4f),
+                    // v2.7.20 (2) — Bangla mode: "বাং", English: "ABC" (label only).
+                    UiKey.Special(SpecialKey.ABC, if (isBangla) "বাং" else "ABC", 1.2f, textSizeSp = keyFontSizeSp - 4f),
                     UiKey.Special(SpecialKey.SYMBOLS_PAGE, if (isBangla) "১২৩" else "123", 1.0f, textSizeSp = keyFontSizeSp - 2f),
                     UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
                     UiKey.Special(SpecialKey.DOT, ".", 1.0f, textSizeSp = keyFontSizeSp - 2f),
@@ -2742,7 +2819,8 @@ class NexaKeyboardService : InputMethodService() {
             // ছাড়া জায়গা ","-কে (০.৩f → ০.৬f) — বাম গ্রুপ
             // মোট ২.০f-ই থাকে, তাই "0" ২-৫-৮-এর নিচে মাঝখানেই
             // থাকে (v2.6.2-এর ফিক্স অক্ষত)।
-            Triple("ABC", 0.7f, { onSpecialKey(SpecialKey.ABC) }),
+            // v2.7.20 (2) — Bangla mode: "বাং", English: "ABC" (label only).
+            Triple(if (isBangla) "বাং" else "ABC", 0.7f, { onSpecialKey(SpecialKey.ABC) }),
             Triple(",", 0.6f, { onCharKey(KeyDef(",", ",")) }),
             // v2.7.14 (৫) — প্যাডের "?123" (০.৭f সেলে ক্লিপ হয়ে
             // "?" দেখাত) বদলে ".:?" — দেখলেই বোঝা যাবে চিহ্নের
@@ -2922,25 +3000,54 @@ class NexaKeyboardService : InputMethodService() {
             setTextColor(textColor())
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        header.addView(TextView(this).apply {
-            text = "+ Add"
-            textSize = 15f
-            setTextColor(textColor())
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            setOnClickListener {
-                dictAddMode = true
-                dictAddSymbols = false
-                dictDraftShortcut = ""
-                dictDraftWord = ""
-                dictActiveFieldId = 0
-                dictPendingPreBase = null
-                dictPendingPreBaseFieldId = -1
-                dictPendingPreBasePos = -1
-                refreshKeyboard()
-            }
-        })
+        // "+ Add" only on the manual tab (Learned entries are
+        // saved from the suggestion strip, not typed here).
+        if (dictTab == 0) {
+            header.addView(TextView(this).apply {
+                text = "+ Add"
+                textSize = 15f
+                setTextColor(textColor())
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener {
+                    dictAddMode = true
+                    dictAddSymbols = false
+                    dictDraftShortcut = ""
+                    dictDraftWord = ""
+                    dictActiveFieldId = 0
+                    dictPendingPreBase = null
+                    dictPendingPreBaseFieldId = -1
+                    dictPendingPreBasePos = -1
+                    refreshKeyboard()
+                }
+            })
+        }
         panel.addView(header)
+        // v2.7.20 (3) — dictionary tabs: "Dictionary" (manual,
+        // as before) and "Learned Dictionary" (saved emails /
+        // phones / addresses, each with Delete).
+        val tabsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), dp(0), dp(8), dp(4))
+        }
+        fun addDictTab(label: String, selected: Boolean, onTap: () -> Unit) {
+            tabsRow.addView(TextView(this).apply {
+                text = label
+                textSize = 15f
+                setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(textColor())
+                alpha = if (selected) 1f else 0.6f
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setOnClickListener { onTap() }
+            })
+        }
+        addDictTab("Dictionary", dictTab == 0) { if (dictTab != 0) { dictTab = 0; refreshKeyboard() } }
+        addDictTab("Learned Dictionary", dictTab == 1) { if (dictTab != 1) { dictTab = 1; refreshKeyboard() } }
+        panel.addView(tabsRow)
 
+        if (dictTab == 1) {
+            addLearnedDictionaryRows(panel)
+            return
+        }
         val entries = SettingsStore.dictionaryEntries(this)
         if (entries.isEmpty()) {
             panel.addView(TextView(this).apply {
@@ -2985,6 +3092,60 @@ class NexaKeyboardService : InputMethodService() {
                     current.removeAll { it.shortcut == entry.shortcut }
                     SettingsStore.saveDictionaryEntries(this@NexaKeyboardService, current)
                     dictionaryEntries = current
+                    refreshKeyboard()
+                }
+            })
+            listCol.addView(row)
+        }
+        listScroll.addView(listCol)
+        panel.addView(listScroll)
+    }
+
+    /** v2.7.20 (3) — Learned Dictionary tab: the saved items,
+     *  each with Delete. Empty state explains how to save. */
+    private fun addLearnedDictionaryRows(panel: LinearLayout) {
+        val entries = SettingsStore.learnedDictionaryEntries(this)
+        if (entries.isEmpty()) {
+            panel.addView(TextView(this).apply {
+                text = "Nothing saved yet — type an email or phone number, then tap its \"-marked suggestion to save it here"
+                textSize = 15f
+                setTextColor(textColor())
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(16), dp(8), dp(16))
+            })
+            return
+        }
+        val listScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+        val listCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(2), dp(8), dp(8))
+        }
+        for (entry in entries) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+            }
+            row.addView(TextView(this).apply {
+                text = entry
+                textSize = 16f
+                setTextColor(textColor())
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(TextView(this).apply {
+                text = "Delete"
+                textSize = 14f
+                setTextColor(textColor())
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener {
+                    val current = SettingsStore.learnedDictionaryEntries(this@NexaKeyboardService).toMutableList()
+                    current.removeAll { it.equals(entry, ignoreCase = true) }
+                    SettingsStore.saveLearnedDictionaryEntries(this@NexaKeyboardService, current)
+                    learnedDictionaryEntries = current
                     refreshKeyboard()
                 }
             })
@@ -4665,6 +4826,11 @@ class NexaKeyboardService : InputMethodService() {
         dismissAltPopup()
         stopHoldRepeat()
         setInputView(buildView())
+        // v2.7.20 (4) — built view's fingerprint updated: the
+        // fingerprint now includes mode, so a manual mode change
+        // (e.g. ?123) followed by refresh must not cause another
+        // rebuild on the next onStartInputView.
+        lastBuiltLayoutFingerprint = currentLayoutFingerprint()
         updateSuggestions()
     }
 
@@ -5505,6 +5671,12 @@ class NexaKeyboardService : InputMethodService() {
      *  ফিল্ডে কিছু বসে না — শুধু মাইক শোনে। জমানো লেখা খালি
      *  থাকলে (ভুলে মাইক চাপলে) কিছু বসে না, চুপচাপ থামে। */
     private fun commitVoiceBuffer() {
+        // v2.7.20 (1) — commit-session guard: capture the session
+        // number at entry — if a cancel (Back / screen-off /
+        // app-switch) has happened, none of the synchronous commits
+        // below may run either. The async refine paths already
+        // check this session.
+        val commitSessionAtEntry = voiceCommitSession
         flushVoicePartial()
         // v2.5.13 — জমানো লেখা বসানোর পর এই সেশনের জমানো-
         // অবস্থা রিসেট, যাতে পরের সেশন নতুন এন্ট্রি দিয়ে শুরু করে।
@@ -5536,6 +5708,12 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.3 — Tone = Original: শোনা লেখা হুবহু যেমন শোনা
         // গেছে তেমনই বসবে — কোনো Gemini refine নয়, কী-ও লাগবে না।
         if (SettingsStore.tone(this) == "Original") {
+            // v2.7.20 (1) — Original sync commit: never commit
+            // after a cancel (this path had no session guard).
+            if (commitSessionAtEntry != voiceCommitSession) {
+                stopMicAnimation()
+                return
+            }
             pushUndoSnapshot()
             ic.commitText("${segments.joinToString(" ")} ", 1)
             stopMicAnimation()
@@ -5547,6 +5725,12 @@ class NexaKeyboardService : InputMethodService() {
             // v2.7.5 — নীরবে নয়: কী না থাকায় AI refine হয়নি,
             // শোনা লেখাটাই বসেছে — স্পষ্ট করে জানাও।
             Toast.makeText(this, "No Gemini key — voice text kept as heard (set a key in Settings for AI refine)", Toast.LENGTH_LONG).show()
+            // v2.7.20 (1) — no-key sync commit: never commit
+            // after a cancel (this path had no session guard).
+            if (commitSessionAtEntry != voiceCommitSession) {
+                stopMicAnimation()
+                return
+            }
             pushUndoSnapshot()
             ic.commitText("${punctuateVoiceBuffer(segments, isBanglaSpoken(segments.joinToString(" ")))} ", 1)
             stopMicAnimation()
@@ -5575,6 +5759,10 @@ class NexaKeyboardService : InputMethodService() {
         fun refineNext(index: Int) {
             if (index >= chunks.size) {
                 // সব ভাগ শেষ — জোড়া দিয়ে একবারে বসাও।
+                // v2.7.20 (1) — session guard on the final commit
+                // too (it had none — only the chunk callbacks
+                // were guarded).
+                if (commitSession != voiceCommitSession) return
                 if (!isVoiceListening) stopMicAnimation()
                 val target = currentInputConnection ?: return
                 pushUndoSnapshot()
@@ -6057,23 +6245,52 @@ class NexaKeyboardService : InputMethodService() {
         } else {
             emptyList()
         }
-        // v2.7.18 — ৩ স্লট ভরার ক্রম: ডিকশনারি এক্সপ্যানশন
-        // (প্রথম স্লট, আগের মতোই), prefix কমপ্লিশন, fuzzy
-        // সংশোধন, শেখা শব্দ। বাম স্লটে টাইপ করা শব্দ আগের
-        // মতোই — মিল না থাকলেও শুধু সেটাই দেখায় (খালি
+        // v2.7.20 (3) — Learned Dictionary (CleverType-style):
+        // the whole token before the cursor (dots/@ included —
+        // currentWord() splits on '.' so a full email is never
+        // one currentWord). If it is worth saving (email / 7+
+        // digit phone / token not in the built-in lists) show it
+        // in the first slot with a " mark; tapping saves it to
+        // the Learned Dictionary (nothing is committed — the
+        // text is already in the field). No marker if already
+        // saved (manual or Learned), or if the token is a prefix
+        // of a saved entry (then the Learned suggestion itself
+        // shows). Learning switch off disables both the marker
+        // and Learned suggestions.
+        val fullToken = fullTokenBeforeCursor()
+        val saveCandidate: String? = if (learnOn && fullToken.isNotEmpty() &&
+            !dictionaryEntries.any { it.word.equals(fullToken, ignoreCase = true) || it.shortcut.equals(fullToken, ignoreCase = true) } &&
+            !learnedDictionaryEntries.any { it.equals(fullToken, ignoreCase = true) } &&
+            !learnedDictionaryEntries.any { it.startsWith(fullToken, ignoreCase = true) && !it.equals(fullToken, ignoreCase = true) } &&
+            isSaveWorthyToken(fullToken) { SuggestionEngine.isKnownWord(it) }
+        ) fullToken else null
+        // Prefix typed: a matching Learned entry shows whole
+        // (in the slot after the manual expansion).
+        val learnedEntry: String? = if (learnOn) learnedSuggestionFor(fullToken, learnedDictionaryEntries) else null
+        // v2.7.18 — ৩ স্লট ভরার ক্রম (v2.7.20 (3)-এ বাড়ানো):
+        // সেভ-ক্যান্ডিডেট (প্রথম স্লট), ডিকশনারি এক্সপ্যানশন,
+        // Learned এন্ট্রি, টাইপ করা শব্দ, prefix কমপ্লিশন,
+        // fuzzy সংশোধন, শেখা শব্দ। বাম স্লটে টাইপ করা শব্দ
+        // আগের মতোই — মিল না থাকলেও শুধু সেটাই দেখায় (খালি
         // স্ট্রিপ নয়)। next-word প্রেডিকশন অফ (৮ বাতিল)।
         val merged = (engineList + learnedPrefix).distinctBy { it.lowercase() }
-        val slots: List<String> = when {
-            dictExpansion != null ->
-                (listOf(dictExpansion) + merged.filter { it.lowercase() != dictExpansion.lowercase() }).take(3)
-            word.isNotEmpty() ->
-                (listOf(word) + merged.filter { it.lowercase() != word.lowercase() }).take(3)
-            else -> emptyList()
-        }
+        val slotList = mutableListOf<SuggestionSlot>()
+        if (saveCandidate != null) slotList.add(SuggestionSlot("\"" + saveCandidate, saveCandidate, SuggestionSlotKind.SAVE_CANDIDATE))
+        if (dictExpansion != null) slotList.add(SuggestionSlot(dictExpansion, dictExpansion, SuggestionSlotKind.NORMAL))
+        if (learnedEntry != null) slotList.add(SuggestionSlot(learnedEntry, learnedEntry, SuggestionSlotKind.LEARNED))
+        if (word.isNotEmpty()) slotList.add(SuggestionSlot(word, word, SuggestionSlotKind.NORMAL))
+        for (s in merged) slotList.add(SuggestionSlot(s, s, SuggestionSlotKind.NORMAL))
+        val seenSlotValues = mutableSetOf<String>()
+        val slots = slotList.filter { seenSlotValues.add(it.value.lowercase()) }.take(3)
+        suggestionSlots = slots
         val middleIsBest = slots.size >= 2 && word.isNotEmpty()
         for (i in suggestionViews.indices) {
-            val slotText = slots.getOrNull(i) ?: ""
+            val slot = slots.getOrNull(i)
+            val slotText = slot?.let { suggestionDisplayText(it.display) } ?: ""
             suggestionViews[i].text = slotText
+            // Long entry (email) shows on two lines, split
+            // before @; the real value stays in suggestionSlots.
+            suggestionViews[i].maxLines = if (slotText.contains('\n')) 2 else 1
             suggestionViews[i].visibility = if (slotText.isNotEmpty()) View.VISIBLE else View.GONE
             suggestionViews[i].setTypeface(null, if (i == 1 && middleIsBest) Typeface.BOLD else Typeface.NORMAL)
         }
@@ -6311,6 +6528,72 @@ class NexaKeyboardService : InputMethodService() {
         stripTypingActive = false
         // v2.7.13 (১) — সাজেশন ট্যাপে বসানো শব্দটাও শেখো।
         learnCommittedWord(suggestion.trim(), prevWord)
+        updateSuggestions()
+    }
+
+    /** v2.7.20 (3) — long suggestion (email) on two lines:
+     *  split before @ (Gboard-style: exmurad / @gmail.com).
+     *  The real value never changes — clicks use
+     *  suggestionSlots' value, not the displayed text. */
+    private fun suggestionDisplayText(display: String): String {
+        if (display.contains('@') && display.length > 12) {
+            val at = display.indexOf('@')
+            return display.substring(0, at) + "\n" + display.substring(at)
+        }
+        return display
+    }
+
+    /** v2.7.20 (3) — whole token before the cursor: up to the
+     *  last space / newline / tab (dots/@ included) — needed
+     *  to catch a full email. */
+    private fun fullTokenBeforeCursor(): String {
+        val text = currentInputConnection?.getTextBeforeCursor(100, 0)?.toString() ?: return ""
+        return extractFullToken(text)
+    }
+
+    /** v2.7.20 (3) — strip slot tap: a save-candidate saves
+     *  to the Learned Dictionary (nothing is committed); a
+     *  Learned entry replaces the current token with the whole
+     *  entry; a normal slot commits as before. */
+    private fun onSuggestionSlotClicked(index: Int) {
+        val slot = suggestionSlots.getOrNull(index) ?: return
+        when (slot.kind) {
+            SuggestionSlotKind.SAVE_CANDIDATE -> saveLearnedToken(slot.value)
+            SuggestionSlotKind.LEARNED -> commitLearnedEntry(slot.value)
+            SuggestionSlotKind.NORMAL -> onSuggestionClicked(slot.value)
+        }
+    }
+
+    /** v2.7.20 (3) — "-marked candidate tapped: save the token
+     *  to the Learned Dictionary + toast. The text is already
+     *  in the field, so nothing is committed. */
+    private fun saveLearnedToken(token: String) {
+        if (token.isEmpty()) return
+        val current = SettingsStore.learnedDictionaryEntries(this).toMutableList()
+        if (current.none { it.equals(token, ignoreCase = true) }) {
+            current.add(token)
+            SettingsStore.saveLearnedDictionaryEntries(this, current)
+            learnedDictionaryEntries = current
+        }
+        toast("Saved to Learned Dictionary")
+        updateSuggestions()
+    }
+
+    /** v2.7.20 (3) — Learned entry tapped: the whole entry
+     *  replaces the current whole token (dots/@ included) —
+     *  currentWord() would only delete the part after the
+     *  last dot. Not fed to learned_words (it is already in
+     *  the Learned Dictionary). */
+    private fun commitLearnedEntry(entry: String) {
+        if (entry.isEmpty()) return
+        val ic = currentInputConnection ?: return
+        pushUndoSnapshot()
+        val tokenLen = fullTokenBeforeCursor().length
+        val delLen = if (tokenLen > 0) tokenLen else currentWord().length
+        if (delLen > 0) ic.deleteSurroundingText(delLen, 0)
+        pendingPreBase = null
+        ic.commitText("$entry ", 1)
+        stripTypingActive = false
         updateSuggestions()
     }
 }

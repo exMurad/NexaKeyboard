@@ -461,4 +461,50 @@ object SuggestionEngine {
         }
         return (prefix + fuzzy).take(3).map { matchCase(it, word) }
     }
+
+    /** v2.7.20 (3) — is this token a built-in dictionary word
+     *  (English or Bangla)? Ordinary words get no Learned
+     *  save-marker. */
+    fun isKnownWord(word: String): Boolean {
+        val lower = word.lowercase()
+        return englishWords.any { it.lowercase() == lower } ||
+            banglaWords.any { it.lowercase() == lower }
+    }
+}
+
+/** v2.7.20 (3) — Learned Dictionary pure helpers (no Android
+ *  dependency, verified directly by the kotlinc test
+ *  v2720-test.kt). */
+
+/** The whole token before the cursor: up to the last space /
+ *  newline / tab (dots and @ included) — currentWord() splits
+ *  on '.' so a full email is never one currentWord. */
+fun extractFullToken(textBeforeCursor: String): String {
+    val idx = textBeforeCursor.indexOfLast { it == ' ' || it == '\n' || it == '\t' }
+    return if (idx >= 0) textBeforeCursor.substring(idx + 1) else textBeforeCursor
+}
+
+/** Is this token worth offering to save? Email (@ plus a dot
+ *  after it), a long digit string (phone number, 7+ digits),
+ *  or a token not in the built-in word lists (at least 3
+ *  chars, at least one letter). Ordinary dictionary words
+ *  return false — no marker. */
+fun isSaveWorthyToken(token: String, isKnownWord: (String) -> Boolean): Boolean {
+    if (token.isEmpty()) return false
+    val at = token.indexOf('@')
+    if (at > 0 && token.indexOf('.', at) > at + 1) return true
+    val digits = token.count { it.isDigit() }
+    if (digits >= 7 && token.all { it.isDigit() || it in "+-()" }) return true
+    if (token.length >= 3 && token.any { it.isLetter() } && !isKnownWord(token)) return true
+    return false
+}
+
+/** If a Learned Dictionary entry matches this prefix (prefix
+ *  match, case-insensitive), return the whole entry; null for
+ *  an empty prefix or an exact match (already in the field). */
+fun learnedSuggestionFor(prefix: String, entries: List<String>): String? {
+    if (prefix.isEmpty()) return null
+    return entries.firstOrNull {
+        it.startsWith(prefix, ignoreCase = true) && !it.equals(prefix, ignoreCase = true)
+    }
 }
