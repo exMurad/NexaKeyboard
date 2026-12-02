@@ -73,8 +73,10 @@ object EnglishLayout {
 /**
  * Direct Bengali layout, exactly like Gboard's Bengali keyboard
  * (Murad's reference screenshot): the alphabet in order. Tapping a
- * key types that Bengali letter directly. `alt` is the small
- * secondary symbol in the key corner (long-press types it).
+ * key types that Bengali letter directly. v2.7.19 (২) — বাংলা
+ * অক্ষরের কি-তে আর কোনো `alt` নেই (কোড থেকে একদম মোছা —
+ * শুধু হাইড নয়, সেটিংসের সুইচ অন করলেও ফিরবে না; ইংরেজি
+ * Q–P-র সংখ্যার `alt` অক্ষত): long-press-এ কিছুই ওঠে না।
  *
  * Shift layer: vowel signs + hasanta/conjuncts + numerals + punctuation.
  *   Shift row 1: া ি ী ু ূ ৃ ে ৈ ো ৌ  (vowel signs)
@@ -85,8 +87,8 @@ object EnglishLayout {
  */
 object GboardBanglaLayout {
     // Direct key: label = output = the Bengali character itself.
-    private fun b(ch: String, alt: String? = null, consonant: Boolean = false) =
-        KeyDef(ch, ch, alt = alt, isConsonant = consonant)
+    private fun b(ch: String, consonant: Boolean = false) =
+        KeyDef(ch, ch, isConsonant = consonant)
 
     // Vowel sign key: ি / ে / ৈ are pre-base (see service logic).
     private fun sign(ch: String, preBase: Boolean = false) =
@@ -108,35 +110,35 @@ object GboardBanglaLayout {
     )
 
     val row1 = listOf(
-        b("অ", "া"), b("আ", "া"), b("ই", "ি"), b("ঈ", "ী"), b("উ", "ু"),
-        b("ঊ", "ূ"), b("এ", "ে"), b("ঐ", "ৈ"), b("ও", "ো"), b("ঔ", "ৌ")
+        b("অ"), b("আ"), b("ই"), b("ঈ"), b("উ"),
+        b("ঊ"), b("এ"), b("ঐ"), b("ও"), b("ঔ")
     )
 
     val row2 = listOf(
-        b("ক", "া", true), b("খ", "ি", true), b("গ", "ু", true),
-        b("ঘ", "ূ", true), b("ঙ", "ং", true), b("চ", "ে", true),
-        b("ছ", "ৈ", true), b("জ", "্", true), b("ঝ", "ঁ", true),
-        b("ঞ", "্ঞ", true)
+        b("ক", true), b("খ", true), b("গ", true),
+        b("ঘ", true), b("ঙ", true), b("চ", true),
+        b("ছ", true), b("জ", true), b("ঝ", true),
+        b("ঞ", true)
     )
 
     val row3 = listOf(
-        b("ট", "া", true), b("ঠ", "ি", true), b("ড", "ু", true),
-        b("ঢ", "ূ", true), b("ণ", "ণ", true), b("ত", "ে", true),
-        b("থ", "ৈ", true), b("দ", "ো", true), b("ধ", "ৌ", true),
-        b("ন", "ং", true)
+        b("ট", true), b("ঠ", true), b("ড", true),
+        b("ঢ", true), b("ণ", true), b("ত", true),
+        b("থ", true), b("দ", true), b("ধ", true),
+        b("ন", true)
     )
 
     val row4 = listOf(
-        b("প", "া", true), b("ফ", "ি", true), b("ব", "ু", true),
-        b("ভ", "ূ", true), b("ম", "ে", true), b("য", "ৈ", true),
-        b("র", "্র", true), b("ল", "্ল", true), b("শ", "্", true),
-        b("ষ", "ঃ", true)
+        b("প", true), b("ফ", true), b("ব", true),
+        b("ভ", true), b("ম", true), b("য", true),
+        b("র", true), b("ল", true), b("শ", true),
+        b("ষ", true)
     )
 
     val row5 = listOf(
-        b("স", "া", true), b("হ", "ি", true), b("ড়", "ু", true),
-        b("ঢ়", "ূ", true), b("য়", "ে", true), b("ৎ", "ৎ"),
-        b("ং", "ং"), b("ক্ষ"), b("ঃ", "ঃ")
+        b("স", true), b("হ", true), b("ড়", true),
+        b("ঢ়", true), b("য়", true), b("ৎ"),
+        b("ং"), b("ঃ"), b("্")
     )
 
     // Shift layer — each key's output is the character itself.

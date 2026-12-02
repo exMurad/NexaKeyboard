@@ -4,7 +4,7 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <!-- v2.7.11 (২) — Shift চালু অবস্থা (লাইট থিম): একটাই
-         তীর — একই পাথের ধূসর ফিল (#808080) + চিকন আউটলাইন
+         তীর — একই পাথের ফিল (#3C4043, আউটলাইন #202124-এর চেয়ে একটু হালকা — v2.7.19) + চিকন আউটলাইন
          (strokeWidth ১.৫) একসাথে। আলাদা ফিলের ভিউ
          (shiftFillView / ic_shift_fill) আর নেই — ফিল আর
          আউটলাইন একই drawable-এ, তাই ভেতরে আরেকটা তীর
@@ -12,7 +12,7 @@
          থিমের textColor) বলে আইকনের tint চালু অবস্থায়
          সরাতে হয় (updateShiftKeyVisual দেখো)। -->
     <path
-        android:fillColor="#808080"
+        android:fillColor="#3C4043"
         android:pathData="M12,3L21,11h-4.5v10h-9V11H3z" />
     <path
         android:fillColor="#00000000"

@@ -115,7 +115,7 @@ object GeminiClient {
         "must stay in Latin letters (for example 'I love you' must stay " +
         "'I love you', never 'আই লাভ ইউ'). Write every word in the script " +
         "of the language it was spoken in: Bengali words in Bengali " +
-        "script, English words in Latin letters. Return ONLY the refined " +
+        "script, English words in Latin letters. " + "Never write Bengali words in Devanagari (Hindi) script — Bengali speech must always be written in Bengali script, never in Devanagari. " + "Return ONLY the refined " +
         "text, with no explanation and no quotes around it.\n\n" +
         "Transcript:\n$raw"
 
@@ -178,7 +178,7 @@ object GeminiClient {
             "example 'I love you' must stay 'I love you', never 'আই লাভ ইউ'). " +
             "Write every word in the script of the language it was spoken " +
             "in: Bengali words in Bengali script, English words in Latin " +
-            "letters. Return ONLY the rewritten text, with no explanation " +
+            "letters. " + "Never write Bengali words in Devanagari (Hindi) script — Bengali speech must always be written in Bengali script, never in Devanagari. " + "Return ONLY the rewritten text, with no explanation " +
             "and no quotes around it.\n\n" +
             "Transcript:\n$raw"
         generateDetailed(prompt, apiKey, callback)
@@ -306,7 +306,7 @@ object GeminiClient {
                 "it was spoken in: Bengali words in Bengali script, " +
                 "English words in Latin letters (for example 'I love you' " +
                 "stays 'I love you'). Roman-letter Bengali words should " +
-                "be written in Bengali script. Return ONLY the " +
+                "be written in Bengali script. " + "Never write Bengali words in Devanagari (Hindi) script — Bengali speech must always be written in Bengali script, never in Devanagari. " + "Return ONLY the " +
                 "transcription, with no explanation and no quotes " +
                 "around it."
         } else if (professional) {
@@ -336,7 +336,7 @@ object GeminiClient {
                 "words in Bengali script, English words in Latin letters " +
                 "(for example 'I love you' stays 'I love you'). Bengali " +
                 "words spoken in Roman letters should be written in Bengali " +
-                "script. Add proper punctuation: a question ends with '?', " +
+                "script. " + "Never write Bengali words in Devanagari (Hindi) script — Bengali speech must always be written in Bengali script, never in Devanagari. " + "Add proper punctuation: a question ends with '?', " +
                 "a statement ends with '।' (Bengali) or '.' (English), and " +
                 "add commas where they fit naturally. Return ONLY the " +
                 "rewritten text, with no explanation and no quotes " +
@@ -361,7 +361,7 @@ object GeminiClient {
                 "Bengali script, English words in Latin letters (for " +
                 "example 'I love you' stays 'I love you'). Bengali words " +
                 "spoken in Roman letters should be written in Bengali " +
-                "script. Add proper punctuation: a question ends with '?', " +
+                "script. " + "Never write Bengali words in Devanagari (Hindi) script — Bengali speech must always be written in Bengali script, never in Devanagari. " + "Add proper punctuation: a question ends with '?', " +
                 "a statement ends with '।' (Bengali) or '.' (English), and " +
                 "add commas where they fit naturally. Return ONLY the " +
                 "transcription, with no explanation and no quotes around it."

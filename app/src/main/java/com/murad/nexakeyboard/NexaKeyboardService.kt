@@ -616,6 +616,29 @@ class NexaKeyboardService : InputMethodService() {
         super.onFinishInputView(finishingInput)
     }
 
+    /** v2.7.19 (৮) — Back দিয়ে কীবোর্ড লুকালে ভয়েস রেকর্ডিং
+     *  Cancel-এর মতো শেষ হবে (থামা + সব মুছে ফেলা, কিছুই
+     *  বসবে না)। কেন আগে চলতেই থাকত: Back-এ লুকালে
+     *  onFinishInputView চলে না (ইনপুট সেশন শেষ হয় না —
+     *  একই ফিল্ডেই থাকে), শুধু onWindowHidden চলে; তাই
+     *  onFinishInputView-এর stopVoiceTyping-হুক Back-লুকানো
+     *  ধরত না। এখানে cancelVoiceTyping(): Gemini-অডিও +
+     *  recognizer — দুই পথেই থামে; "লিখছি" পর্যায়ে থাকলে
+     *  সেশন নম্বর বাড়িয়ে দেওয়ায় দেরিতে আসা উত্তরের লেখাও
+     *  আর বসে না; অ্যানিমেশন থামে, ফ্ল্যাগ সাফ হয়; আবার
+     *  দেখা দিলে রেকর্ডিং আবার শুরু হয় না। ফিল্ড বদল/
+     *  অ্যাপ সুইচে onFinishInputView আগেই চলে
+     *  (inputViewWasFinished) — সেখানে মাইক-ট্যাপের
+     *  কমিট-পথ (transcribe → বসানো) অক্ষত রাখতে এখানে
+     *  ক্যান্সেল নয়: শুধু ইনপুট সেশন চলমান থাকলেই
+     *  (Back-লুকানো) ক্যান্সেল। v2.7.9 (৬)-এর গেট
+     *  (voiceNoInputAllowed) অক্ষত — cancelVoiceTyping
+     *  নিজেই গেট বন্ধ করে। */
+    override fun onWindowHidden() {
+        if (!inputViewWasFinished) cancelVoiceTyping()
+        super.onWindowHidden()
+    }
+
     override fun onDestroy() {
         (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
             ?.removePrimaryClipChangedListener(clipboardListener)
@@ -1200,10 +1223,8 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.2 — পিক্সেলে নিখুঁত উচ্চতা (বাংলা/ইংরেজি সমান
         // করতে): দিলে dp(rowHeightDp)-র বদলে এটাই কি-র উচ্চতা হয়।
         rowHeightPx: Int? = null,
-        // v2.7.11 (১) — প্যাডের Enter/?123-এর ছোট বর্ডার:
-        // বর্ডার লেবেল/আইকনকে জড়িয়ে ধরবে (ছোট/টাইট বক্স),
-        // পুরো কি-সেল জুড়ে বড় বক্স নয়।
-        contentBorder: GradientDrawable? = null,
+        // v2.7.19 (৪) — contentBorder প্যারামিটার তোলা হলো:
+        // কোনো কি-তেই আর বর্ডার নেই।
         // v2.7.15 (৪) — প্যাডের ".:?"-এর অক্ষরগুলোর মাঝে
         // ফাঁক (glyphSpacing, em এককে) — চাপানো দেখাত।
         glyphSpacing: Float = 0f
@@ -1244,36 +1265,9 @@ class NexaKeyboardService : InputMethodService() {
                 setPadding(0, 0, 0, 0)
             }
         }
-        if (contentBorder != null) {
-            // v2.7.11 (১) — বর্ডার লেবেল/আইকনকে জড়িয়ে ধরবে
-            // (ছোট/টাইট বক্স): TextView WRAP_CONTENT + ছোট
-            // প্যাডিং, ImageView আইকন + প্যাডিং — পুরো সেল
-            // জুড়ে বড় বক্স নয়।
-            mainView.background = contentBorder
-            if (iconRes != null) {
-                mainView.setPadding(dp(8), dp(8), dp(8), dp(8))
-            } else {
-                // v2.7.15 (৪) — লেখার বর্ডারে Enter-এর মতো
-                // ৮dp ফাঁকা (আগে ৩/৬dp — ".:?" চাপানো দেখাত);
-                // লেখার contentBorder শুধু প্যাডের ".:?"-ই
-                // ব্যবহার করে, তাই আর কিছু বদলায় না।
-                mainView.setPadding(dp(8), dp(8), dp(8), dp(8))
-            }
-        }
         key.addView(
             mainView,
-            if (contentBorder != null) {
-                if (iconRes != null) {
-                    FrameLayout.LayoutParams(dp(iconSizeDp + 16), dp(iconSizeDp + 16)).apply {
-                        gravity = Gravity.CENTER
-                    }
-                } else {
-                    FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                        FrameLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { gravity = Gravity.CENTER }
-                }
-            } else if (iconRes != null) {
+            if (iconRes != null) {
                 FrameLayout.LayoutParams(dp(iconSizeDp), dp(iconSizeDp)).apply {
                     gravity = Gravity.CENTER
                 }
@@ -1856,6 +1850,19 @@ class NexaKeyboardService : InputMethodService() {
             rawY < loc[1] - h || rawY > loc[1] + 2 * h
     }
 
+    /** v2.7.19 (১) — অক্ষরের কীবোর্ডের স্পেসবার: subtype-এর
+     *  হুবহু নাম — ইংরেজিতে "English (US)", বাংলায়
+     *  "বাংলা (বাংলাদেশ)" (strings.xml-এ আগে থেকেই আছে:
+     *  subtype_english / subtype_bangla)। শুধু দুই অক্ষরের
+     *  কীবোর্ডেই পুরো নাম — চিহ্নের পেজ/প্যাড/ইমোজি/ফ্রেজের
+     *  স্পেসবার আগের মতোই spaceLabel() (ছোট নাম)। */
+    private fun spaceLabelFull(): String {
+        val langMode = if (mode == Mode.DICTIONARY && dictAddMode) dictAddLang
+            else if (mode == Mode.BANGLA || mode == Mode.ENGLISH) mode else lastLangMode
+        return if (langMode == Mode.BANGLA) getString(R.string.subtype_bangla)
+            else getString(R.string.subtype_english)
+    }
+
     /** Current-language label for the spacebar, Gboard-style. */
     private fun spaceLabel(): String {
         // v2.7.10 (২) — ডিকশনারি Add মোডে স্পেস-কি Add-এর
@@ -1991,12 +1998,9 @@ class NexaKeyboardService : InputMethodService() {
                         // ব্যাকগ্রাউন্ড সবসময় স্বচ্ছ; শুধু তীরের
                         // আইকন বদলায় (updateShiftKeyVisual)।
                         SpecialKey.SHIFT -> shiftKeyBackground(effectiveShift())
-                        // v2.7.5 — Enter: নতুন চিকন বর্ডার — স্পেসের
-                        // পুরনো ১dp বর্ডারের চেয়েও চিকন হেয়ারলাইন।
-                        SpecialKey.ENTER -> enterBorderBackground()
-                        // v2.7.7 (৮) — ?123-ও Enter-এর মতো 0.5dp
-                        // হেয়ারলাইন বর্ডার পাবে।
-                        SpecialKey.SYMBOLS -> enterBorderBackground()
+                        // v2.7.19 (৪) — সব কি-র বর্ডার তোলা হলো:
+                        // Enter/?123-এর হেয়ারলাইন বর্ডার আর নেই —
+                        // অন্য কি-র মতোই ট্রান্সপারেন্ট (else -> null)।
                         else -> null
                     }
                     val textOverride =
@@ -2583,8 +2587,8 @@ class NexaKeyboardService : InputMethodService() {
                 UiKey.Special(SpecialKey.SYMBOLS, "?১২৩", 1.2f),
                 UiKey.Special(SpecialKey.LANG, "", 1.0f),
                 UiKey.Special(SpecialKey.EMOJI, "", 1.0f),
-                UiKey.Special(SpecialKey.SPACE, spaceLabel(), 3f),
-                UiKey.Special(SpecialKey.KAR_CANCEL, "✕", 1.0f),
+                UiKey.Special(SpecialKey.SPACE, spaceLabelFull(), 3f, textSizeSp = 11f),
+                UiKey.Special(SpecialKey.KAR_CANCEL, "↺", 1.0f),
                 UiKey.Special(SpecialKey.DOT, "।", 0.9f),
                 UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
             )
@@ -2593,7 +2597,7 @@ class NexaKeyboardService : InputMethodService() {
                 UiKey.Special(SpecialKey.SYMBOLS, "?123", 1.2f),
                 UiKey.Special(SpecialKey.LANG, "", 1.0f),
                 UiKey.Special(SpecialKey.EMOJI, "", 1.0f),
-                UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
+                UiKey.Special(SpecialKey.SPACE, spaceLabelFull(), 4f, textSizeSp = 12f),
                 UiKey.Special(SpecialKey.DOT, ".", 0.9f),
                 UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
             )
@@ -2750,11 +2754,10 @@ class NexaKeyboardService : InputMethodService() {
         )
         for ((label, w, action) in bottomKeys) {
             bottom.addView(
-                // v2.7.11 (১) — প্যাডের ?123-এর বর্ডার ছোট/
-                // টাইট (contentBorder — লেবেলকে জড়িয়ে ধরা),
-                // পুরো সেল জুড়ে বড় বক্স নয়।
+                // v2.7.19 (৪) — প্যাডের ".:?"-এর বর্ডার তোলা
+                // হলো (v2.7.11-এর টাইট বর্ডার আর নেই)।
                 makeKeyView(label, null, 1f, if (label.length > 1) padMultiSp else padSingleSp, action,
-                    contentBorder = if (label == ".:?") padKeyBorderBackground() else null,
+                    // v2.7.19 (৪) — ".:?"-এর টাইট বর্ডার তোলা হলো।
                     // v2.7.15 (৪) — ".:?"-এর অক্ষরগুলোর মাঝে
                     // একটু ফাঁক (0.1em) — চাপানো দেখাত; সেল
                     // ০.৭f, লেবেল আর বর্ডার আগের মতোই।
@@ -2765,14 +2768,11 @@ class NexaKeyboardService : InputMethodService() {
             )
         }
         // v2.7.5 — প্যাডের Enter-ও ধূসর পিল নয়: ট্রান্সপারেন্ট
-        // রেক্ট্যাঙ্গুলার বক্স + অক্ষরের সারির Enter-এর মতোই
-        // চিকন বর্ডার।
-        // v2.7.11 (১) — Enter-এর বর্ডার ছোট/টাইট (contentBorder
-        // — ⏎ আইকনকে জড়িয়ে ধরা), চওড়া সেলে বড় খালি বক্স নয়।
+        // রেক্ট্যাঙ্গুলার বক্স। v2.7.19 (৪) — বর্ডার তোলা হলো
+        // (v2.7.11-এর টাইট বর্ডার আর নেই)।
         bottom.addView(
             makeKeyView("⏎", null, 1f, keyFontSizeSp, { onSpecialKey(SpecialKey.ENTER) },
-                null, null, enterTextColor(), null, R.drawable.ic_enter, padH, 28,
-                contentBorder = padKeyBorderBackground()),
+                null, null, enterTextColor(), null, R.drawable.ic_enter, padH, 28),
             LinearLayout.LayoutParams(0, dp(padH), 1.3f).apply {
                 setMargins(dp(2), dp(3), dp(2), dp(3))
             }
@@ -4027,13 +4027,22 @@ class NexaKeyboardService : InputMethodService() {
         return false
     }
 
-    /** v2.7.4 — ইংরেজিতে বাক্যের শুরু কি না: ফিল্ড খালি, বা
-     *  কার্সরের আগের লেখা ". "/"? "/"! " বা নতুন লাইনে শেষ। */
+    /** v2.7.19 (১০) — ইংরেজিতে বাক্যের শুরু কি না: ফিল্ড খালি,
+     *  নতুন লাইন, বা যতিচিহ্ন (. । ? !) + তার পরের স্পেস।
+     *  শুধু ফুলস্টপ (স্পেস ছাড়া) বাক্যের শুরু নয় — ইমেইলে
+     *  ".com" লিখলে C বড় হাতের হতো (v2.7.19-এ ঠিক হলো)।
+     *  trimEnd()-এর পরে '\n' কখনো মেলে না, তাই নতুন লাইন
+     *  আলাদা করে দেখা হয় (আগের t.endsWith('\n') মৃত কোড ছিল)। */
     private fun isSentenceStart(): Boolean {
         if (mode != Mode.ENGLISH) return false
         val before = currentInputConnection?.getTextBeforeCursor(30, 0)?.toString() ?: return false
+        if (before.isEmpty()) return true
+        if (before.endsWith('\n')) return true
         val t = before.trimEnd()
-        return t.isEmpty() || t.endsWith('.') || t.endsWith('?') || t.endsWith('!') || t.endsWith('\n')
+        if (t.isEmpty()) return true
+        // যতিচিহ্নের ঠিক পরেই স্পেস (বা ট্যাব) থাকতে হবে।
+        if (!before.endsWith(' ') && !before.endsWith('\t')) return false
+        return t.endsWith('.') || t.endsWith('।') || t.endsWith('?') || t.endsWith('!')
     }
 
     /** অটো-শিফট চালু কি না (শুধু ইংরেজি মোড, বাক্যের শুরু,
@@ -4082,34 +4091,9 @@ class NexaKeyboardService : InputMethodService() {
     /** v2.7.5 — Space বারের ভরাট: হালকা ধূসর (বর্ডার নেই)। */
     private fun spaceFillColor() = specialBg()
 
-    /** v2.7.5 — Enter-এর বর্ডার: ০.৫dp হেয়ারলাইন — স্পেসের
-     *  পুরনো ১dp বর্ডারের চেয়ে চিকন; ভেতর ট্রান্সপারেন্ট।
-     *  v2.7.6 — Enter-ও কি-শেপ মানে (Rounded হলে গোল)। */
-    private fun enterBorderBackground(): GradientDrawable =
-        GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = keyCornerRadius()
-            setColor(Color.TRANSPARENT)
-            setStroke(enterBorderWidthPx(), altTextColor())
-        }
-
-    private fun enterBorderWidthPx(): Int =
-        (resources.displayMetrics.density * 0.5f).toInt().coerceAtLeast(1)
-
-    /** v2.7.11 (১) — নম্বর প্যাডের Enter/?123-এর বর্ডার: ছোট,
-     *  টাইট বক্স — লেবেল/আইকনকে জড়িয়ে ধরা (contentBorder),
-     *  পুরো কি-সেল জুড়ে বড় বক্স নয় (Enter-এর চওড়া সেলে বড়
-     *  খালি বক্স দেখাত)। স্ট্রোক চিকন (0.5dp হেয়ারলাইন),
-     *  ভেতর ট্রান্সপারেন্ট, গোল-কোণা কি-শেপ মানে। ডিজিট
-     *  কি-গুলোতে বর্ডার নেই (আগের মতোই পরিষ্কার); অক্ষরের
-     *  কীবোর্ডের Enter/?123-এ enterBorderBackground() অক্ষত। */
-    private fun padKeyBorderBackground(): GradientDrawable =
-        GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = keyCornerRadius()
-            setColor(Color.TRANSPARENT)
-            setStroke(enterBorderWidthPx(), altTextColor())
-        }
+    // v2.7.19 (৪) — কি-র বর্ডার-ড্রয়েবলগুলো মোছা হলো
+    // (enterBorderBackground / padKeyBorderBackground /
+    // enterBorderWidthPx): কোনো কি-তেই আর বর্ডার নেই।
 
     /** v2.7.4 — Shift কি-র ভরা/খালি অবস্থা জায়গাতেই বদলাও
      *  (পুরো ভিউ rebuild না করে): বাক্যের শুরুতে অটো-শিফট
@@ -4118,15 +4102,16 @@ class NexaKeyboardService : InputMethodService() {
      *  ডিলিটের পরেই চলে। v2.7.5 — ক্যাপস লক থাকলে তীর
      *  আইকনটাও বদলে লক-আইকন হয় (নিচে দাগসহ তীর)। */
     private fun updateShiftKeyVisual() {
-        // v2.7.10 (৪) — v2.7.9-এর ভুল: ফিল দেখানোর শর্তে
-        // effectiveShift() ছিল — বাক্যের শুরুতে অটো-শিফট
-        // চালু থাকলে মুরাদ Shift না চাপলেও তীর ভরা দেখাত
-        // (খালি ফিল্ডে খুললেই ভরা তীর)। এখন শুধু হাতে চাপা
-        // Shift/ক্যাপস লকেই ভেতরে ফিল (মুরাদের কথা: "শিফট
-        // ধরা থাকলে ভিতরে ফিল হবে, না থাকলে খালি থাকবে")।
-        // অটো-শিফটে অক্ষর বড় হাতের দেখানো (labelForKey)
-        // অক্ষত — তীরে তার ছাপ পড়ে না।
-        val active = shift || capsLock
+        // v2.7.19 (৯) — ফিল দেখানোর শর্ত effectiveShift():
+        // পরের অক্ষর ক্যাপিটাল হবে — এমন যেকোনো অবস্থায়
+        // (হাতে Shift / ক্যাপস লক / বাক্যের শুরুতে অটো-শিফট)
+        // তীর ভরা দেখাবে। v2.7.10-এ শুধু হাতে Shift/ক্যাপস
+        // লক করা হয়েছিল — তাতে অটো-শিফটে অক্ষর বড় হাতের
+        // হলেও তীর খালি থাকত (মুরাদ ২ ডিসেম্বর ১৫:২২-এ
+        // স্ক্রিনশটসহ জানালেন)। updateSuggestions() থেকে
+        // প্রতিটা কমিট/ডিলিটের পরেই ডাকা হয় বলে DELETE-এ
+        // বাক্যের শুরুতে ফিরলেও ফিল জায়গাতেই বদলায়।
+        val active = effectiveShift()
         val locked = capsLock
         if (lastShownShiftState == active && lastShownCapsLock == locked) return
         lastShownShiftState = active
@@ -4646,7 +4631,7 @@ class NexaKeyboardService : InputMethodService() {
 
     /** v2.7.18 (৫) — টাইপ করা কি-টা কার-রো খোলার মতো ব্যঞ্জন
      *  কিনা: একক কার-বেইজ ব্যঞ্জন (ড়/ঢ়/য় নুকতাসহ), বা
-     *  row5-র ক্ষ (যুক্তাক্ষর)। */
+     *  shiftRow3-র ক্ষ (যুক্তাক্ষর; v2.7.19-এ row5 থেকে তোলা)। */
     private fun karBaseForOutput(def: KeyDef): String? {
         val out = def.output
         val base = out.removeSuffix("\u09BC")
