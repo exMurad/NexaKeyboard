@@ -85,6 +85,29 @@ object GeminiClient {
      *  ভাঙা ক্রম ঠিক করবে — কিন্তু যে ভাষায়/ঢঙে বলা হয়েছে
      *  সেই ভাষাই থাকবে (চলতি → চলতি, সাধু → সাধু); ফরমাল
      *  বানাবে না। Professional-এর প্রম্পট আলাদা (নিচে)। */
+    /** v2.7.22 (1) — বাংলা ভয়েসে ভুল শোনা শব্দ ঠিক করা:
+     *  শুধু "fix words that were misheard using the context"
+     *  বললে মডেল শোনা শব্দটাই রেখে দিত — বাংলা বলায় ছ/স,
+     *  ব/ম, খ/ফ/ঙ, জ/য, ট/ত, ড়/র গুলিয়ে যায় (শুনছি→শুনসি,
+     *  লিখছি→লিঙসী, বিল→মিল, মাসসহ→মাশরুম, তারিখ→তারিফু)।
+     *  অবাস্তব (non-word) শব্দ আর প্রসঙ্গে না-মানানো আসল
+     *  শব্দ — দুটোই ধরা। Original/verbatim প্রম্পটে এটা নেই
+     *  (হুবহু থাকতে হবে)। */
+    private const val BENGALI_MISHEARD_GUIDANCE =
+        "Bengali speech is often misheard in predictable ways, so " +
+        "correct it carefully: sounds that are easily confused are " +
+        "ছ/স, ব/ম, খ/ফ/ঙ, জ/য, ট/ত, ড়/র — for example 'শুনছি' may " +
+        "be heard as 'শুনসি', 'লিখছি' as 'লিঙসী', 'বিল' as 'মিল', " +
+        "'মাসসহ' as 'মাশরুম', 'তারিখ' as 'তারিফু'. If a heard word " +
+        "is not a real Bengali word (for example 'শুনসি', 'লিঙসী', " +
+        "'তারিফু'), replace it with the nearest plausible real " +
+        "Bengali word that fits the sentence. If the heard word IS a " +
+        "real word but makes no sense in the sentence's context, " +
+        "prefer the word that fits the context — for example " +
+        "'মাশরুম' in a sentence about dates or months is " +
+        "implausible, so 'মাসসহ' is the right word; 'মিল' where a " +
+        "bill is meant should be 'বিল'. "
+
     private fun refineVoicePrompt(raw: String): String =
         "You are cleaning up a voice-typing transcript into clear, " +
         "natural written text. First fix the transcript: remove repeated " +
@@ -97,7 +120,8 @@ object GeminiClient {
         "filler words like 'um' and 'uh' and " +
         "repeated self-corrections, and reorder broken fragments into " +
         "natural, well-ordered sentences. Fix words that were misheard, " +
-        "using the context to choose the right word. Then add correct " +
+        "using the context to choose the right word. " + BENGALI_MISHEARD_GUIDANCE +
+        "Then add correct " +
         "punctuation: end each sentence with a full stop ('।' for Bengali " +
         "text, '.' for English text), and add commas, question marks and " +
         "exclamation marks wherever they fit. IMPORTANT: if a sentence is " +
@@ -163,7 +187,7 @@ object GeminiClient {
             "'বারবার', 'বার বার', 'ধীরে ধীরে', 'আস্তে আস্তে'). Drop " +
             "filler words like 'um' and 'uh' and repeated " +
             "self-corrections, reorder broken fragments into natural " +
-            "sentences, and fix words that were misheard using the context. " +
+            "sentences, and fix words that were misheard using the context. " + BENGALI_MISHEARD_GUIDANCE +
             "Then write it in a professional, formal tone, keeping the " +
             "meaning exactly and the same language (Bengali stays Bengali, " +
             "English stays English). Add correct punctuation: end each " +
@@ -329,7 +353,9 @@ object GeminiClient {
                 "only once; legitimate Bengali reduplication ('বারবার', " +
                 "'বার বার', 'ধীরে ধীরে', 'আস্তে আস্তে') must stay " +
                 "exactly as spoken. Remove filler " +
-                "words, fix broken word order into natural sentences. Keep " +
+                "words, fix broken word order into natural sentences. Fix " +
+                "words that were misheard using the context. " + BENGALI_MISHEARD_GUIDANCE +
+                "Keep " +
                 "the meaning and the language exactly the same (Bengali " +
                 "stays Bengali, English stays English). Write every word " +
                 "in the script of the language it was spoken in: Bengali " +
@@ -353,7 +379,8 @@ object GeminiClient {
                 "'একটু একটু', 'অল্প অল্প') must stay exactly as spoken. " +
                 "Remove filler words, fix broken word order into " +
                 "natural sentences, fix words that were misheard using the " +
-                "context. Keep the speaker's own register — if they spoke " +
+                "context. " + BENGALI_MISHEARD_GUIDANCE +
+                "Keep the speaker's own register — if they spoke " +
                 "in colloquial everyday language, keep it colloquial; if " +
                 "they spoke formally, keep it formal. Do NOT make the text " +
                 "formal. Keep the meaning exactly. Write every word in the " +

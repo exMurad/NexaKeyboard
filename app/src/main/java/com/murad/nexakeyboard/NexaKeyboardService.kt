@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -24,6 +25,7 @@ import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.telephony.TelephonyManager
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -192,6 +194,9 @@ class NexaKeyboardService : InputMethodService() {
     // screen turns off / locks (ACTION_SCREEN_OFF never arrives
     // via a manifest receiver — must be registered at runtime).
     private var screenOffReceiver: BroadcastReceiver? = null
+    // v2.7.21 (3) — incoming call cancels voice: runtime receiver
+    // (ACTION_PHONE_STATE_CHANGED), registered in onCreate.
+    private var phoneStateReceiver: BroadcastReceiver? = null
 
     private val suggestionViews = mutableListOf<TextView>()
     /** v2.7.13 (২) — সাজেশন কলামগুলোর মাঝের ডিভাইডার লাইন। */
@@ -209,15 +214,15 @@ class NexaKeyboardService : InputMethodService() {
     // আলাদা ভিউ আর নেই (৬ নম্বর) — suggestionStripView তোলা।
     private var toolbarCenterView: LinearLayout? = null
     private var suggestionsContainerView: LinearLayout? = null
-    // v2.7.9 (৩) — ভয়েস স্ট্যাটাসের কন্টেইনার (শব্দ + ডট) —
-    // আগে একটাই TextView ছিল, ডট বাড়লে শব্দটাও সরে যেত।
+    // v2.7.21 (4) — ভয়েস Cancel ইউনিট: "শুনছি/লিখছি + ✕"
+    // একটাই বাটন, মাইকের ঠিক বামে (টুলবারের সরাসরি চাইল্ড —
+    // স্ট্রিপের মাঝখানে নয়)। শব্দ আর ✕ দুটোতেই চাপলে
+    // cancelVoiceTyping() চলে।
     private var voiceStatusView: LinearLayout? = null
-    private var voiceCancelButtonView: TextView? = null
     private var menuButtonView: ImageButton? = null
+    // v2.7.21 (4) — ডট অ্যানিমেশন তোলা: handler শুধু
+    // voiceNoInputRunnable আর runPendingRefreshes-এর জন্য থাকে।
     private var voiceDotsHandler = Handler(Looper.getMainLooper())
-    private var voiceDotsRunnable: Runnable? = null
-    private var voiceDotsCount = 0
-    private var voiceDotsBase = ""
     // v2.7.8 (৮) — নীরব সেশনে টুলবারের স্ট্রিপে সংক্ষিপ্ত
     // সময় "কোন ভয়েস ইনপুট পাওয়া যায়নি" দেখানো (টোস্ট নয় —
     // মুরাদ ০৯:২৪-এ পরিষ্কার করেছেন)।
@@ -230,6 +235,12 @@ class NexaKeyboardService : InputMethodService() {
     // ফ্লো (commitVoiceBuffer, খালি বাফার) প্রতিবার ফিল্ড
     // বদলে লেখাটা দেখাত — মাইক না চাপলেও।)
     private var voiceNoInputAllowed = false
+    // v2.7.22 (2) — ভয়েস সেশনের শুরু (uptimeMillis) আর চূড়ান্ত
+    // ফলাফল-ফ্ল্যাগ: খুব ছোট সেশন (<800ms) চেনা — মাইকে
+    // ডাবল-ক্লিক/ট্যাপ-ক্যানসেলে partial-থেকে জমা ভুল লেখা
+    // যাতে না বসে।
+    private var voiceSessionStartMs = 0L
+    private var voiceGotFinalResult = false
     // v2.7.9 (৫) — ডিকশনারি: সেভ করা শর্টকাট → শব্দ।
     private var dictionaryEntries: List<SettingsStore.DictionaryEntry> = emptyList()
 
@@ -268,10 +279,9 @@ class NexaKeyboardService : InputMethodService() {
     private enum class SuggestionSlotKind { NORMAL, SAVE_CANDIDATE, LEARNED }
     private data class SuggestionSlot(val display: String, val value: String, val kind: SuggestionSlotKind)
     private var suggestionSlots: List<SuggestionSlot> = emptyList()
-    // v2.7.9 (৩) — ভয়েস স্ট্যাটাস: শব্দ আর ডট আলাদা ভিউ —
-    // শব্দ নিজের জায়গায় স্থির, শুধু ডট বাড়বে-কমবে।
+    // v2.7.21 (4) — ভয়েস স্ট্যাটাসের শব্দ ("শুনছি"/"লিখছি"):
+    // Cancel ইউনিটের ভেতরে থাকে (ডটের ভিউ তোলা)।
     private var voiceStatusWordView: TextView? = null
-    private var voiceStatusDotsView: TextView? = null
     // v2.7.9 (১) — টাচ চলছে কিনা: ডাউন থাকা pointer-দের id
     // (খালি না থাকলে rebuild স্থগিত থাকে); ফাঁকায় পড়া
     // টাচের pointerId → টার্গেট কি।
@@ -354,7 +364,8 @@ class NexaKeyboardService : InputMethodService() {
      *  শোনে, থামলে ঠিক করা লেখা একবারে বসে। v2.7.3 — শোনা/
      *  লেখার অবস্থা আর সাজেশন বারে লেখা ("Listening…",
      *  "Writing…", "AI is fixing…") দিয়ে দেখানো হয় না —
-     *  মাইক বাটনটাই নড়ে (micAnimState দেখো)। */
+     *  মাইকের বামে "শুনছি/লিখছি + ✕" Cancel ইউনিট দেখায়
+     *  (micAnimState দেখো)। */
     private val undoStack = ArrayDeque<String>()
     private val redoStack = ArrayDeque<String>()
     private var speechRecognizer: SpeechRecognizer? = null
@@ -396,10 +407,9 @@ class NexaKeyboardService : InputMethodService() {
     // আসার সাথে সাথেই জমাতে হয়, নইলে শুধু শেষ লাইন বাঁচে।
     private var voiceSegmentSaved: String = ""
     private var micButtonView: ImageButton? = null
-    // v2.7.3 — মাইক বাটনের অ্যানিমেশন (স্ট্যাটাস লেখার বদলে):
-    // micAnimState 0 = বন্ধ, 1 = শুনছে (ধীর পালস), 2 = লিখছে
-    // (এদিক-ওদিক দোলা)। থামলে বন্ধ হয়ে বাটন আগের মতো স্থির থাকে।
-    private var micAnimator: ObjectAnimator? = null
+    // v2.7.21 (4) — ভয়েসের পর্যায় এখন শুধু অবস্থা, অ্যানিমেশন
+    // নয়: মাইক আর পালস/দোলে না। micAnimState 0 = বন্ধ,
+    // 1 = শুনছে ("শুনছি"), 2 = লিখছে ("লিখছি")।
     private var micAnimState = 0
     // v2.7.4 — AI বাটনের busy ইন্ডিকেটর (Rewrite/Ask AI/Grammar/
     // Tone): চাপার পর Gemini উত্তর দেওয়া পর্যন্ত বাটনটাই পালস
@@ -434,6 +444,27 @@ class NexaKeyboardService : InputMethodService() {
             }
         }
         registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        // v2.7.21 (3) — incoming call cancels voice: RINGING or
+        // off-hook stops the recording at once (the full-screen
+        // call UI does not always hide the keyboard first, so
+        // the hide-path alone is not enough). The system only
+        // delivers this broadcast when READ_PHONE_STATE is
+        // granted; without it the receiver simply never fires.
+        // No auto-resume after the call — the user taps the mic
+        // again. cancelVoiceTyping already stops both voice
+        // paths and the "লিখছি" phase (session guard).
+        phoneStateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
+                val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
+                if (state == TelephonyManager.EXTRA_STATE_RINGING ||
+                    state == TelephonyManager.EXTRA_STATE_OFFHOOK
+                ) {
+                    cancelVoiceTyping()
+                }
+            }
+        }
+        registerReceiver(phoneStateReceiver, IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED))
     }
 
     override fun onCreateInputView(): View {
@@ -560,17 +591,12 @@ class NexaKeyboardService : InputMethodService() {
         // shows Bangla (the chooser's language wins, per Murad's
         // 2 Dec report).
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        val subLocale = imm?.currentInputMethodSubtype?.languageTag
-        if (subLocale != null) {
-            val subMode = when {
-                subLocale.startsWith("bn") -> Mode.BANGLA
-                subLocale.startsWith("en") -> Mode.ENGLISH
-                else -> null
-            }
-            if (subMode != null) {
-                lastLangMode = subMode
-                if (mode == Mode.BANGLA || mode == Mode.ENGLISH) mode = subMode
-            }
+        // v2.7.21 (1) — the CURRENT subtype decides the mode at
+        // show time (tag, else locale) — after every reset.
+        val subMode = subtypeMode(imm?.currentInputMethodSubtype)
+        if (subMode != null) {
+            lastLangMode = subMode
+            if (mode == Mode.BANGLA || mode == Mode.ENGLISH) mode = subMode
         }
         // v2.5.20 — নম্বর-সারির সুইচের বাগ: সেটিং পড়া হতো ঠিকই,
         // কিন্তু ভিউ বানানো হতো শুধু onCreateInputView-এ একবারই;
@@ -611,6 +637,26 @@ class NexaKeyboardService : InputMethodService() {
         return super.onKeyDown(keyCode, event)
     }
 
+    /** v2.7.21 (1) — subtype language, the REAL fix: method.xml
+     *  had no android:languageTag on either subtype, so
+     *  getLanguageTag() returned "" for BOTH — the v2.7.18 /
+     *  v2.7.20 code read languageTag and always fell through
+     *  (else -> return / subMode null), so picking Bangla in the
+     *  chooser never changed the layout. The locale string
+     *  (getLocale, deprecated but functional: "bn" / "en_US")
+     *  carries the language — use it when the tag is empty.
+     *  With languageTag added in method.xml the tag wins. */
+    @Suppress("DEPRECATION")
+    private fun subtypeMode(subtype: InputMethodSubtype?): Mode? {
+        if (subtype == null) return null
+        val tag = subtype.languageTag.ifEmpty { subtype.locale }
+        return when {
+            tag.startsWith("bn") -> Mode.BANGLA
+            tag.startsWith("en") -> Mode.ENGLISH
+            else -> null
+        }
+    }
+
     // v2.7.18 (৪) — সিস্টেমের "Choose input method" থেকে
     // ভাষা বাছলে সাথে সাথে সেই লেআউট: bn → বাংলা, en →
     // ইংরেজি। কীবোর্ড দেখা অবস্থায় থাকলে ভিউ রিবিল্ড হয়;
@@ -620,12 +666,9 @@ class NexaKeyboardService : InputMethodService() {
     // ফিরলে নতুন ভাষাই আসে)।
     override fun onCurrentInputMethodSubtypeChanged(subtype: InputMethodSubtype) {
         super.onCurrentInputMethodSubtypeChanged(subtype)
-        val locale = subtype.languageTag
-        val subMode = when {
-            locale.startsWith("bn") -> Mode.BANGLA
-            locale.startsWith("en") -> Mode.ENGLISH
-            else -> return
-        }
+        // v2.7.21 (1) — subtypeMode reads the CURRENT subtype
+        // (tag, else locale) — "" never again.
+        val subMode = subtypeMode(subtype) ?: return
         val prevLang = lastLangMode
         lastLangMode = subMode
         karRowConsonant = null
@@ -703,8 +746,10 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.20 (5) — unregister the screen-off receiver.
         screenOffReceiver?.let { unregisterReceiver(it) }
         screenOffReceiver = null
+        // v2.7.21 (3) — unregister the phone-state receiver.
+        phoneStateReceiver?.let { unregisterReceiver(it) }
+        phoneStateReceiver = null
         stopHoldRepeat()
-        stopVoiceDotsAnimation()
         dismissAltPopup()
         // v2.7.20 (1/5) — service destroyed: cancel, not commit.
         cancelVoiceTyping()
@@ -868,8 +913,6 @@ class NexaKeyboardService : InputMethodService() {
         suggestionsContainerView = null
         voiceStatusView = null
         voiceStatusWordView = null
-        voiceStatusDotsView = null
-        voiceCancelButtonView = null
         menuButtonView = null
         toolbarPanelView = null
         rowsContainerView = null
@@ -1015,60 +1058,10 @@ class NexaKeyboardService : InputMethodService() {
                 suggestionsBox,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
-            // v2.7.9 (৩) — ভয়েস স্ট্যাটাস: শব্দ ("শুনছি"/
-            // "লিখছি") আর ডট আলাদা TextView — শব্দ নিজের
-            // জায়গায় স্থির থাকবে, শুধু ডট বাড়বে-কমবে (আগে
-            // একটাই TextView সেন্টার হতো বলে ডট বাড়লে শব্দটাও
-            // সরে যেত)। ডটের ভিউয়ের চওড়া নির্দিষ্ট (৫টা ডটের
-            // চওড়া) — ডট বাড়লে-কমলে কন্টেইনারের চওড়া বদলায় না।
-            val voiceStatus = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                visibility = View.GONE
-            }
-            voiceStatusView = voiceStatus
-            val voiceWord = TextView(this).apply {
-                textSize = 16f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(textColor())
-            }
-            voiceStatusWordView = voiceWord
-            voiceStatus.addView(voiceWord)
-            val voiceDots = TextView(this).apply {
-                textSize = 16f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(textColor())
-                val dotsWidth = paint.measureText(".....").toInt().coerceAtLeast(dp(20))
-                layoutParams = LinearLayout.LayoutParams(
-                    dotsWidth, LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
-            voiceStatusDotsView = voiceDots
-            voiceStatus.addView(voiceDots)
-            center.addView(
-                voiceStatus,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
-            // ভয়েস Cancel বাটন (v2.7.5-এ সাজেশন বারে ছিল,
-            // v2.7.6-এ তোলা হয়েছিল; v2.7.7-এ স্ট্রিপে ফিরছে)।
-            val voiceCancel = TextView(this).apply {
-                text = "✕ Cancel"
-                gravity = Gravity.CENTER
-                textSize = 15f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(textColor())
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                visibility = View.GONE
-                setOnClickListener { cancelVoiceTyping() }
-            }
-            voiceCancelButtonView = voiceCancel
-            center.addView(
-                voiceCancel,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            )
+            // v2.7.21 (4) — ভয়েস Cancel ইউনিট ("শুনছি/লিখছি + ✕")
+            // এখানে নয়: center টুলবারে বসার পরে, মাইকের ঠিক
+            // আগে বানানো হয় (নিচে দেখো) — মাঝখানে নয়, মাইকের
+            // বাম পাশের বাটন।
             // Clipboard preview chip (v2.2): কপি করা লেখার ছোট
             // প্রিভিউ; চাপলে পুরো লেখা পেস্ট হয়। v2.7.7 — আর
             // সাজেশন বারের ডানদিকে নয়, স্ট্রিপের মাঝখানে (৫)।
@@ -1132,6 +1125,43 @@ class NexaKeyboardService : InputMethodService() {
                 LinearLayout.LayoutParams(0, dp(32), toolbarOrder.size.toFloat().coerceAtLeast(1f))
             )
             center.setOnDragListener { v, event -> onToolbarDrag(event, v.x) }
+            // v2.7.21 (4) — ভয়েস Cancel ইউনিট: "শুনছি/লিখছি + ✕"
+            // একটাই বাটন — শব্দে চাপলেও ক্যান্সেল হয়, ✕-এ
+            // চাপলেও হয় (পুরো ইউনিটের একটাই click listener)।
+            // টুলবারের সরাসরি চাইল্ড, center-এর পরে, মাইকের
+            // ঠিক আগে — তাই ভয়েস চলার সময় মাইকের বাম পাশে
+            // বসে (মাঝখানে নয়); center খালি অবস্থায়ও VISIBLE
+            // থাকে, ফাঁকা জায়গাটা ধরে রাখে।
+            val voiceUnit = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                visibility = View.GONE
+                setPadding(dp(4), 0, dp(4), 0)
+                setOnClickListener { cancelVoiceTyping() }
+            }
+            voiceStatusView = voiceUnit
+            val voiceWord = TextView(this).apply {
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textColor())
+            }
+            voiceStatusWordView = voiceWord
+            voiceUnit.addView(voiceWord)
+            val voiceCross = TextView(this).apply {
+                text = "✕"
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textColor())
+                setPadding(dp(6), 0, 0, 0)
+            }
+            voiceUnit.addView(voiceCross)
+            toolbar.addView(
+                voiceUnit,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    dp(32)
+                )
+            )
             // v2.3 — mic at the TOP-RIGHT of the toolbar, like Gboard
             // (it used to sit in the bottom letter row).
             // v2.5.16 — WhatsApp-ধাঁচের মাইক vector আইকন (🎤/🔴
@@ -1154,16 +1184,12 @@ class NexaKeyboardService : InputMethodService() {
             }
             micButtonView = micButton
             updateMicIcon()
-            // v2.7.3 — rebuild-এ মাইক বাটন নতুন ভিউ হয়; ভয়েস
-            // চলতে থাকলে অ্যানিমেশন আবার চালাও (পুরনো animator
-            // পুরনো ভিউকে ধরে থাকে, তাই আগে ছেড়ে দিতে হয়)।
-            val animState = micAnimState
-            micAnimator?.cancel()
-            micAnimator = null
-            micButtonView?.apply { scaleX = 1f; scaleY = 1f; rotation = 0f }
-            when (animState) {
-                1 -> startMicAnimationListening()
-                2 -> startMicAnimationWriting()
+            // v2.7.21 (4) — rebuild-এ মাইক বাটন নতুন ভিউ হয়;
+            // ভয়েস চলতে থাকলে পর্যায়টা (শুনছি/লিখছি) আবার
+            // লাগাও — অ্যানিমেশন আর নেই, শুধু অবস্থা।
+            when (micAnimState) {
+                1 -> setVoicePhaseListening()
+                2 -> setVoicePhaseWriting()
             }
             // v2.7.4 — AI বাটনের busy অ্যানিমেশন rebuild-এও চলতে
             // থাকে (মাইক অ্যানিমেশনের ধাঁচে)।
@@ -4976,10 +5002,11 @@ class NexaKeyboardService : InputMethodService() {
             showVoiceNoInput()
             return
         }
-        if (wavRms(audioBytes) < 200.0) {
-            // v2.7.8 (৮) — নীরব রেকর্ডিং (RMS < 200): Gemini-কে
-            // ডাকলে সে নীরবতা থেকে মনগড়া লেখা বানাত — তাই
-            // Gemini-কে না ডেকে, কিছু না বসিয়ে, স্ট্রিপে জানিয়ে দাও।
+        if (!wavSpeechLike(audioBytes)) {
+            // v2.7.22 (2) — কথা নয় (খুব ছোট রেকর্ডিং / নীরব /
+            // একটানা শব্দ): Gemini-কে ডাকলে সে মনগড়া লেখা
+            // বানাত — তাই Gemini-কে না ডেকে, কিছু না বসিয়ে,
+            // স্ট্রিপে জানিয়ে দাও (v2.7.8-এর RMS-গেটের বদলে)।
             showVoiceNoInput()
             return
         }
@@ -4988,11 +5015,11 @@ class NexaKeyboardService : InputMethodService() {
             // থামার মাঝে কী মুছে গেলে Gemini-অডিও চলবে না —
             // পুরনো ফ্লো-ই চলবে।
             toast("No Gemini key set — phone voice typing will run")
-            stopMicAnimation()
+            clearVoicePhase()
             startRecognizerVoiceTyping()
             return
         }
-        startMicAnimationWriting()
+        setVoicePhaseWriting()
         // v2.7.3 — Tone = Original হলে verbatim ট্রান্সক্রিপশন
         // (হুবহু লেখা, ব্যাকরণ ঠিক নয়); Refine হলে আগের মতো।
         // v2.7.4 — Professional হলে ট্রান্সক্রিপশনের পর প্রফেশনাল
@@ -5001,7 +5028,7 @@ class NexaKeyboardService : InputMethodService() {
             // নতুন অডিও সেশন শুরু হয়ে গিয়ে থাকলে পুরনো
             // উত্তর আর বসানো যাবে না।
             if (session != geminiAudioSession) return@transcribeAudio
-            if (!isVoiceListening) stopMicAnimation()
+            if (!isVoiceListening) clearVoicePhase()
             val target = currentInputConnection
             when (result) {
                 is GeminiClient.GeminiResult.Ok -> {
@@ -5103,58 +5130,27 @@ class NexaKeyboardService : InputMethodService() {
         isVoiceListening = false
         setVoiceBeepsMuted(false)
         updateMicIcon()
-        stopMicAnimation()
+        clearVoicePhase()
         toast("Voice typing cancelled — nothing was written")
     }
 
-    /** v2.7.3 — মাইক বাটনের অ্যানিমেশন, সাজেশন বারের
-     *  "Listening…"/"Writing…" লেখার বদলে: শোনার সময় বাটন
-     *  ধীরে পালস করে (বড়-ছোট হয়), লেখার/ঠিক করার সময়
-     *  অন্য রকম — এদিক-ওদিক দোলে। দেখলেই বোঝা যাবে মাইক
-     *  শুনছে নাকি লিখছে। থামলে বন্ধ হয়ে বাটন আগের মতো
-     *  স্থির থাকে। দুই ভয়েস পথেই (recognizer + Gemini-অডিও)
-     *  একই অ্যানিমেশন। */
-    private fun startMicAnimationListening() {
-        if (micAnimState == 1 && micAnimator != null) return
+    /** v2.7.21 (4) — ভয়েসের পর্যায় এখন শুধু অবস্থা (state),
+     *  অ্যানিমেশন নয়: মাইক আর পালস/দোলে না। micAnimState 1 =
+     *  শুনছে ("শুনছি"), 2 = লিখছে ("লিখছি"), 0 = বন্ধ।
+     *  স্ট্রিপ রিফ্রেশে মাইকের বামের "শুনছি/লিখছি + ✕"
+     *  Cancel ইউনিটের লেখাটা এই অবস্থা থেকে বসে। */
+    private fun setVoicePhaseListening() {
         micAnimState = 1
-        val view = micButtonView ?: return
-        stopMicAnimatorOnly()
-        micAnimator = ObjectAnimator.ofPropertyValuesHolder(
-            view,
-            PropertyValuesHolder.ofFloat("scaleX", 1f, 1.3f, 1f),
-            PropertyValuesHolder.ofFloat("scaleY", 1f, 1.3f, 1f)
-        ).apply {
-            duration = 900
-            repeatCount = ObjectAnimator.INFINITE
-            start()
-        }
         updateStripState()
     }
 
-    private fun startMicAnimationWriting() {
-        if (micAnimState == 2 && micAnimator != null) return
+    private fun setVoicePhaseWriting() {
         micAnimState = 2
-        val view = micButtonView ?: return
-        stopMicAnimatorOnly()
-        micAnimator = ObjectAnimator.ofFloat(view, "rotation", 0f, -18f, 18f, -18f, 18f, 0f).apply {
-            duration = 700
-            repeatCount = ObjectAnimator.INFINITE
-            start()
-        }
         updateStripState()
     }
 
-    private fun stopMicAnimatorOnly() {
-        micAnimator?.cancel()
-        micAnimator = null
-        micButtonView?.apply { scaleX = 1f; scaleY = 1f; rotation = 0f }
-    }
-
-    /** অ্যানিমেশন বন্ধ + বাটন স্থির + সাজেশন বার রিফ্রেশ
-     *  (আগে স্ট্যাটাস মোছার সময় এই রিফ্রেশটাই হতো)। */
-    private fun stopMicAnimation() {
+    private fun clearVoicePhase() {
         micAnimState = 0
-        stopMicAnimatorOnly()
         updateSuggestions()
     }
 
@@ -5275,6 +5271,9 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.9 (৬) — মাইক চাপা হয়েছে: এই সেশন নীরবে
         // শেষ হলে "কোন ভয়েস ইনপুট পাওয়া যায়নি" দেখানো যাবে।
         voiceNoInputAllowed = true
+        // v2.7.22 (2) — সেশনের শুরু মনে রাখো (recognizer-পথের
+        // খুব-ছোট-সেশন গেটের জন্য)।
+        voiceSessionStartMs = SystemClock.uptimeMillis()
         val key = SettingsStore.geminiKey(this)
         if (key.isBlank()) {
             // কী নেই — Gemini-অডিও চলবে না; পুরনো ফ্লো-ই চলবে।
@@ -5294,7 +5293,7 @@ class NexaKeyboardService : InputMethodService() {
         voiceUseGeminiAudio = true
         isVoiceListening = true
         voiceDetectedLanguage = null
-        startMicAnimationListening()
+        setVoicePhaseListening()
         updateMicIcon()
     }
 
@@ -5307,6 +5306,10 @@ class NexaKeyboardService : InputMethodService() {
         clearVoiceNoInput()
         // v2.7.9 (৬) — মাইক চাপা হয়েছে (ফলব্যাক সেশনও)।
         voiceNoInputAllowed = true
+        // v2.7.22 (2) — নতুন সেশন: শুরুর সময় আর চূড়ান্ত-
+        // ফলাফল ফ্ল্যাগ রিসেট।
+        voiceSessionStartMs = SystemClock.uptimeMillis()
+        voiceGotFinalResult = false
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             toast("Voice typing is not available on this phone")
             return
@@ -5342,7 +5345,7 @@ class NexaKeyboardService : InputMethodService() {
         voiceRestartAttempts = 0
         voiceUnknownErrorStreak = 0
         setVoiceBeepsMuted(true)
-        startMicAnimationListening()
+        setVoicePhaseListening()
         updateMicIcon()
         toast("Speak…")
         if (!beginVoiceSegment()) {
@@ -5461,11 +5464,11 @@ class NexaKeyboardService : InputMethodService() {
 
             override fun onReadyForSpeech(params: Bundle?) {
                 if (!isCurrent()) return
-                startMicAnimationListening()
+                setVoicePhaseListening()
             }
             override fun onBeginningOfSpeech() {
                 if (!isCurrent()) return
-                startMicAnimationListening()
+                setVoicePhaseListening()
             }
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -5490,7 +5493,7 @@ class NexaKeyboardService : InputMethodService() {
                     // সাজেশন বারে কিছু বসবে না — মাইক বাটনের
                     // অ্যানিমেশনই দেখায় শোনা চলছে।
                     harvestVoicePartial(partial)
-                    startMicAnimationListening()
+                    setVoicePhaseListening()
                 }
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -5584,6 +5587,9 @@ class NexaKeyboardService : InputMethodService() {
                     return
                 }
                 // সফল ফলাফল — সব স্ট্রিক রিসেট।
+                // v2.7.22 (2) — চূড়ান্ত ফলাফল এসেছে (partial-শুধু
+                // সেশন থেকে আলাদা করা)।
+                voiceGotFinalResult = true
                 voiceErrorStreak = 0
                 voiceRestartAttempts = 0
                 voiceUnknownErrorStreak = 0
@@ -5688,6 +5694,16 @@ class NexaKeyboardService : InputMethodService() {
             showVoiceNoInput()
             return
         }
+        // v2.7.22 (2) — খুব ছোট সেশন (<800ms) আর কোনো চূড়ান্ত
+        // ফলাফল আসেনি: partial-থেকে জমা লেখা (মাইকের দ্বিতীয়
+        // ক্লিকে ট্যাপের শব্দে আসা ভুল partial) বসবে না —
+        // "কোন ভয়েস ইনপুট পাওয়া যায়নি" দেখাও।
+        if (!voiceGotFinalResult && SystemClock.uptimeMillis() - voiceSessionStartMs < 800) {
+            voiceSegments.clear()
+            voiceSegmentSaved = ""
+            showVoiceNoInput()
+            return
+        }
         // v2.5.17 — লোকাল যতিচিহ্ন ফলব্যাকের ভাষা আর
         // কীবোর্ডের লেআউট থেকে নেওয়া হয় না (ইংরেজি লেআউটে
         // বাংলা বললে লেখা বাংলাতেই আসে) — প্রতিটা ভাগের লেখা
@@ -5702,7 +5718,7 @@ class NexaKeyboardService : InputMethodService() {
         val ic = currentInputConnection
         if (ic == null) {
             // কীবোর্ড বন্ধ হয়ে গেছে — লেখা বসানোর জায়গা নেই।
-            stopMicAnimation()
+            clearVoicePhase()
             return
         }
         // v2.7.3 — Tone = Original: শোনা লেখা হুবহু যেমন শোনা
@@ -5711,12 +5727,12 @@ class NexaKeyboardService : InputMethodService() {
             // v2.7.20 (1) — Original sync commit: never commit
             // after a cancel (this path had no session guard).
             if (commitSessionAtEntry != voiceCommitSession) {
-                stopMicAnimation()
+                clearVoicePhase()
                 return
             }
             pushUndoSnapshot()
             ic.commitText("${segments.joinToString(" ")} ", 1)
-            stopMicAnimation()
+            clearVoicePhase()
             return
         }
         val key = SettingsStore.geminiKey(this)
@@ -5728,18 +5744,18 @@ class NexaKeyboardService : InputMethodService() {
             // v2.7.20 (1) — no-key sync commit: never commit
             // after a cancel (this path had no session guard).
             if (commitSessionAtEntry != voiceCommitSession) {
-                stopMicAnimation()
+                clearVoicePhase()
                 return
             }
             pushUndoSnapshot()
             ic.commitText("${punctuateVoiceBuffer(segments, isBanglaSpoken(segments.joinToString(" ")))} ", 1)
-            stopMicAnimation()
+            clearVoicePhase()
             updateSuggestions()
             return
         }
         // v2.7.3 — Gemini কাজ করছে — মাইক বাটন "লিখছে"
         // অ্যানিমেশনে যায়, যাতে বোঝা যায় আটকে যায়নি।
-        startMicAnimationWriting()
+        setVoicePhaseWriting()
         // v2.5.12 — লম্বা লেখা (৩০০০ অক্ষরের বেশি) একবারে refine
         // করলে ছাঁটা পড়তে বা timeout খেতে পারে — তাই সেগমেন্টের
         // সীমানায় ভাগ করে প্রতিটা ভাগ (~৩০০০ অক্ষর) আলাদা করে
@@ -5763,7 +5779,7 @@ class NexaKeyboardService : InputMethodService() {
                 // too (it had none — only the chunk callbacks
                 // were guarded).
                 if (commitSession != voiceCommitSession) return
-                if (!isVoiceListening) stopMicAnimation()
+                if (!isVoiceListening) clearVoicePhase()
                 val target = currentInputConnection ?: return
                 pushUndoSnapshot()
                 target.commitText("${refinedParts.joinToString(" ")} ", 1)
@@ -5817,7 +5833,7 @@ class NexaKeyboardService : InputMethodService() {
             if (commitSession != voiceCommitSession) return@refineVoiceChunk
             // রিফাইন শেষ হতে হতে নতুন সেশন শুরু হয়ে গিয়ে থাকলে
             // স্ট্যাটাস মোছা যাবে না — সেটা নতুন সেগমেন্টের "Listening…"।
-            if (!isVoiceListening) stopMicAnimation()
+            if (!isVoiceListening) clearVoicePhase()
             val target = currentInputConnection ?: return@refineVoiceChunk
             when (result) {
                 is GeminiClient.GeminiResult.Ok -> {
@@ -6275,7 +6291,9 @@ class NexaKeyboardService : InputMethodService() {
         // স্ট্রিপ নয়)। next-word প্রেডিকশন অফ (৮ বাতিল)।
         val merged = (engineList + learnedPrefix).distinctBy { it.lowercase() }
         val slotList = mutableListOf<SuggestionSlot>()
-        if (saveCandidate != null) slotList.add(SuggestionSlot("\"" + saveCandidate, saveCandidate, SuggestionSlotKind.SAVE_CANDIDATE))
+        // v2.7.21 (2) — the display text is the raw token now;
+        // learnedDisplay adds the " marks on both sides.
+        if (saveCandidate != null) slotList.add(SuggestionSlot(saveCandidate, saveCandidate, SuggestionSlotKind.SAVE_CANDIDATE))
         if (dictExpansion != null) slotList.add(SuggestionSlot(dictExpansion, dictExpansion, SuggestionSlotKind.NORMAL))
         if (learnedEntry != null) slotList.add(SuggestionSlot(learnedEntry, learnedEntry, SuggestionSlotKind.LEARNED))
         if (word.isNotEmpty()) slotList.add(SuggestionSlot(word, word, SuggestionSlotKind.NORMAL))
@@ -6286,8 +6304,19 @@ class NexaKeyboardService : InputMethodService() {
         val middleIsBest = slots.size >= 2 && word.isNotEmpty()
         for (i in suggestionViews.indices) {
             val slot = slots.getOrNull(i)
-            val slotText = slot?.let { suggestionDisplayText(it.display) } ?: ""
+            // v2.7.21 (2) — Learned / save-candidate slots get the
+            // two-line + shrink + dots display; normal slots keep
+            // the old rule at 16sp. textSize is set for EVERY slot
+            // so a shrunk size never leaks into the next word.
+            val (slotText, slotSize) = slot?.let {
+                when (it.kind) {
+                    SuggestionSlotKind.SAVE_CANDIDATE -> learnedDisplay(it.display, quoted = true, slotView = suggestionViews[i])
+                    SuggestionSlotKind.LEARNED -> learnedDisplay(it.display, quoted = false, slotView = suggestionViews[i])
+                    else -> suggestionDisplayText(it.display) to 16f
+                }
+            } ?: ("" to 16f)
             suggestionViews[i].text = slotText
+            suggestionViews[i].textSize = slotSize
             // Long entry (email) shows on two lines, split
             // before @; the real value stays in suggestionSlots.
             suggestionViews[i].maxLines = if (slotText.contains('\n')) 2 else 1
@@ -6319,7 +6348,7 @@ class NexaKeyboardService : InputMethodService() {
     /** v2.7.7 — ইউনিফায়েড স্ট্রিপের অবস্থা (৩/৪/৫ নম্বর):
      *  MENUS = টুলবারের ফিচার আইকন; SUGGESTIONS = টাইপের
      *  সময় ওয়ার্ড সাজেশন; VOICE = ভয়েস চলার সময়
-     *  "শুনছি/লিখছি" + Cancel; CHIP = কপি করা লেখার চিপ।
+     *  "শুনছি/লিখছি" + ✕ (একটাই Cancel বাটন, মাইকের বামে);
      *  v2.7.18 — "."-এর পর currentWord() খালি হলেও
      *  স্ট্রিপ নিজে মেনুতে ফেরে না (টুলবার ফেরে শুধু স্পেসে)।
      *  সময় সাজেশন থাকলে সেটাই জেতে (চিপ নয়) — Gboard-ধাঁচে। */
@@ -6355,54 +6384,22 @@ class NexaKeyboardService : InputMethodService() {
             if (state == StripState.VOICE) View.VISIBLE else View.GONE
         clipboardChipView?.visibility =
             if (state == StripState.CHIP) View.VISIBLE else View.GONE
-        updateVoiceCancelButton()
-        // v2.7.8 (৮) — "কোন ভয়েস ইনপুট পাওয়া যায়নি" দেখানোর
-        // সময় ডট-অ্যানিমেশন চলবে না (নইলে "শুনছি....." লেখা
-        // মেসেজটাকে ঢেকে দেবে)।
-        if (state == StripState.VOICE && !voiceNoInputActive) startVoiceDotsAnimation() else stopVoiceDotsAnimation()
-    }
-
-    /** v2.7.7 — ভয়েস Cancel বাটন (স্ট্রিপে): ভয়েস চলার
-     *  সময় (শোনা বা লেখা — দুই পর্যায়েই) দেখায়; নইলে
-     *  লুকানো। চাপলে cancelVoiceTyping() — "লিখছি" পর্যায়ে
-     *  চলা Gemini উত্তরের লেখাও আর বসবে না (সেশন চেক অক্ষত)। */
-    private fun updateVoiceCancelButton() {
-        val cancel = voiceCancelButtonView ?: return
-        cancel.visibility =
-            if (isVoiceListening || micAnimState != 0) View.VISIBLE else View.GONE
-    }
-
-    /** v2.7.7 — "শুনছি....." / "লিখছি....." ডট অ্যানিমেশন:
-     *  বোল্ড লেখার পর ডট একটা একটা করে বাড়ে (১→৫), তারপর
-     *  আবার ১ থেকে শুরু — লুপ চলবে। শোনা → "শুনছি", লেখা
-     *  (Gemini) → "লিখছি"। */
-    private fun startVoiceDotsAnimation() {
-        val base = if (micAnimState == 2) "লিখছি" else "শুনছি"
-        if (voiceDotsRunnable != null && voiceDotsBase == base) return
-        stopVoiceDotsAnimation()
-        voiceDotsBase = base
-        voiceDotsCount = 0
-        // v2.7.9 (৩) — শব্দটা একবার বসে স্থির থাকবে; শুধু
-        // ডটের ভিউ বদলাবে।
-        voiceStatusWordView?.text = base
-        voiceStatusDotsView?.text = ""
-        val r = object : Runnable {
-            override fun run() {
-                voiceDotsCount = if (voiceDotsCount >= 5) 1 else voiceDotsCount + 1
-                voiceStatusDotsView?.text = ".".repeat(voiceDotsCount)
-                voiceDotsHandler.postDelayed(this, 350)
-            }
+        // v2.7.21 (4) — শব্দটা স্থির লেখা (ডট নেই): প্রতিবার
+        // স্ট্রিপ রিফ্রেশে পর্যায় থেকে বসাও। "কোন ভয়েস ইনপুট
+        // পাওয়া যায়নি" মেসেজটা showVoiceNoInput নিজে বসায়
+        // (updateStripState-এর পরে), তাই এখানে সেটা ছোঁয়া
+        // হয় না।
+        if (state == StripState.VOICE && !voiceNoInputActive) {
+            voiceStatusWordView?.text = if (micAnimState == 2) "লিখছি" else "শুনছি"
         }
-        voiceDotsRunnable = r
-        voiceDotsHandler.post(r)
     }
 
-    private fun stopVoiceDotsAnimation() {
-        voiceDotsRunnable?.let { voiceDotsHandler.removeCallbacks(it) }
-        voiceDotsRunnable = null
-        voiceDotsCount = 0
-        voiceDotsBase = ""
-    }
+    // v2.7.21 (4) — আলাদা Cancel বাটন আর নেই: "শুনছি/লিখছি + ✕"
+    // ইউনিটটাই একটাই Cancel বাটন (মাইকের বামে)।
+
+    // v2.7.21 (4) — ডট অ্যানিমেশন তোলা: "শুনছি/লিখছি" শব্দটা
+    // এখন updateStripState-এ পর্যায় থেকে স্থিরভাবে বসে
+    // (ডট ১→৫ লুপ আর নেই)।
 
     /** v2.7.8 (৮) — "কোন ভয়েস ইনপুট পাওয়া যায়নি" লেখা
      *  সরাও (নতুন সেশন শুরু হলে বা ক্যান্সেল করলে)। */
@@ -6427,11 +6424,10 @@ class NexaKeyboardService : InputMethodService() {
         if (!voiceNoInputAllowed) return
         voiceNoInputAllowed = false
         clearVoiceNoInput()
-        stopMicAnimation()
+        clearVoicePhase()
         voiceNoInputActive = true
         updateStripState()
         voiceStatusWordView?.text = "কোন ভয়েস ইনপুট পাওয়া যায়নি"
-        voiceStatusDotsView?.text = ""
         val r = Runnable {
             voiceNoInputActive = false
             voiceNoInputRunnable = null
@@ -6446,13 +6442,15 @@ class NexaKeyboardService : InputMethodService() {
      *  লেখা বানায় — তাই আগেই ধরা। RMS < 200 (16-bit full
      *  scale 32768-এর ~0.6%) মানে ঘরের নীরবতা/মাইকের নিজের
      *  নয়েজ — কথা নয় (সাধারণ কথা অনেক জোরে, RMS হাজারের
-     *  ঘরে)। 44 বাইটের WAV হেডার বাদ দিয়ে হিসাব। */
-    private fun wavRms(audioBytes: ByteArray): Double {
-        if (audioBytes.size <= 44) return 0.0
+     *  ঘরে)। 44 বাইটের WAV হেডার বাদ দিয়ে হিসাব।
+     *  v2.7.22 (2) — fromByte/toByte: রেঞ্জ-ভিত্তিক RMS
+     *  (wavSpeechLike ট্রিম করা অংশ আর 100ms উইন্ডো মাপে)। */
+    private fun wavRms(audioBytes: ByteArray, fromByte: Int = 44, toByte: Int = audioBytes.size): Double {
+        if (toByte <= fromByte || audioBytes.size <= 44) return 0.0
         var sum = 0.0
         var n = 0
-        var i = 44
-        while (i + 1 < audioBytes.size) {
+        var i = fromByte
+        while (i + 1 < toByte) {
             val sample = ((audioBytes[i].toInt() and 0xFF) or (audioBytes[i + 1].toInt() shl 8)).toShort().toInt()
             sum += sample.toDouble() * sample.toDouble()
             n++
@@ -6462,9 +6460,51 @@ class NexaKeyboardService : InputMethodService() {
         return kotlin.math.sqrt(sum / n)
     }
 
+    /** v2.7.22 (2) — রেকর্ডিংয়ে আসল কথা আছে কিনা — শুধু
+     *  জোর (RMS) নয়, তিনটে শর্ত একসাথে:
+     *  (ক) দৈর্ঘ্য ≥ 800ms — এর চেয়ে ছোট মানে মাইকে দ্বিতীয়
+     *  ক্লিক (ক্যানসেল করতে গিয়ে থামা); এত ছোট ক্লিপে
+     *  ট্যাপের শব্দই RMS-এ জেতে, Gemini মনগড়া লেখা বানায়
+     *  (মুরাদ ১৭:৫৪ — <1s-এ দ্বিতীয় ক্লিকেও "লিখছি" এসে
+     *  লেখা বসে যেত)।
+     *  (খ) শুরু 150ms আর শেষ 100ms বাদ দিয়ে RMS ≥ 200 —
+     *  মাইক চাপা/ছাড়ার ট্যাপের শব্দ বাদ (v2.7.8-এর গেট)।
+     *  (গ) 100ms উইন্ডোতে কথা-ধাঁচের ওঠানামা: সবচেয়ে জোর
+     *  উইন্ডো RMS ≥ 600 আর max/mean ≥ 1.5 — দোকানের একটানা
+     *  শব্দে (ফ্যান/কোলাহল) সব উইন্ডো প্রায় সমান, RMS 200
+     *  ছাড়ালেও কথার peak থাকে না (মুরাদ ১৭:৫২/১৭:৫৬ —
+     *  মাঝে মাঝে নীরবেও লেখা বসে যেত)।
+     *  16 kHz mono 16-bit → 32000 bytes/sec (32 bytes/ms)।
+     *  শর্ত না মিললে Gemini-কে ডাকা হয় না — "কোন ভয়েস
+     *  ইনপুট পাওয়া যায়নি" দেখায় (আগের আচরণ অক্ষত)। */
+    private fun wavSpeechLike(audioBytes: ByteArray): Boolean {
+        val pcmBytes = audioBytes.size - 44
+        if (pcmBytes < 800 * 32) return false
+        val trimStart = 44 + 150 * 32
+        val trimEnd = audioBytes.size - 100 * 32
+        if (trimEnd <= trimStart) return false
+        if (wavRms(audioBytes, trimStart, trimEnd) < 200.0) return false
+        var maxWin = 0.0
+        var sumWin = 0.0
+        var winCount = 0
+        var w = trimStart
+        while (w + 3200 <= trimEnd) {
+            val r = wavRms(audioBytes, w, w + 3200)
+            if (r > maxWin) maxWin = r
+            sumWin += r
+            winCount++
+            w += 3200
+        }
+        if (winCount == 0) return false
+        val meanWin = sumWin / winCount
+        if (maxWin < 600.0) return false
+        if (meanWin <= 0.0 || maxWin / meanWin < 1.5) return false
+        return true
+    }
+
     // v2.7.3 — setVoiceStatus ডিলিট: স্ট্যাটাস লেখা আর সাজেশন
     // বারে দেখানো হয় না — মাইক বাটনের অ্যানিমেশনই অবস্থা বোঝায়
-    // (startMicAnimationListening/Writing, stopMicAnimation)।
+    // (setVoicePhaseListening/Writing, clearVoicePhase)।
     /**
      * v2.2 — clipboard preview chip. Reads the system clipboard every
      * time the suggestions refresh (keyboard shown, key pressed, mode
@@ -6541,6 +6581,48 @@ class NexaKeyboardService : InputMethodService() {
             return display.substring(0, at) + "\n" + display.substring(at)
         }
         return display
+    }
+
+    /** v2.7.21 (2) — Learned Dictionary display. Rule, in
+     *  order: (a) small entries show WHOLE inside " on both
+     *  sides (save candidate only), within two lines — split
+     *  before @, or at a space near the middle; font shrinks
+     *  16 -> 14 -> 12sp if needed, NO truncation; (b) only a
+     *  big entry that cannot fit in two lines even at 12sp is
+     *  shortened in the middle: first 3 + ".." + last 4, quotes
+     *  kept (e.g. "exm...com"); (c) the whole thing is tried
+     *  first — dots only when it cannot fit. Returns the display
+     *  text and the text size to use. */
+    private fun learnedDisplay(value: String, quoted: Boolean, slotView: TextView): Pair<String, Float> {
+        val full = if (quoted) "\"$value\"" else value
+        val slotWidth = slotView.width.takeIf { it > 0 }
+            ?: (resources.displayMetrics.widthPixels / 3 - dp(16))
+        // Measure with a BOLD paint: the middle slot is bold, so
+        // if it fits bold it fits in any slot.
+        val paint = Paint().apply {
+            typeface = Typeface.DEFAULT_BOLD
+            isAntiAlias = true
+        }
+        fun fits(text: String, sizeSp: Float): Boolean {
+            paint.textSize = sizeSp * resources.displayMetrics.scaledDensity
+            return text.split('\n').all { paint.measureText(it) <= slotWidth }
+        }
+        val candidates = mutableListOf(full)
+        val at = full.indexOf('@')
+        if (at > 0) candidates.add(full.substring(0, at) + "\n" + full.substring(at))
+        val space = full.indices.filter { full[it] == ' ' }
+            .minByOrNull { kotlin.math.abs(it - full.length / 2) }
+        if (space != null && space > 0 && space < full.length - 1) {
+            candidates.add(full.substring(0, space) + "\n" + full.substring(space + 1))
+        }
+        var size = 16f
+        while (size >= 12f) {
+            for (c in candidates) if (fits(c, size)) return c to size
+            size -= 2f
+        }
+        val core = if (value.length > 9) value.take(3) + ".." + value.takeLast(4) else value
+        val shown = if (quoted) "\"$core\"" else core
+        return shown to 14f
     }
 
     /** v2.7.20 (3) — whole token before the cursor: up to the

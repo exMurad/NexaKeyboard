@@ -2,12 +2,17 @@
 <input-method xmlns:android="http://schemas.android.com/apk/res/android"
     android:settingsActivity="com.murad.nexakeyboard.MainActivity">
 
+    <!-- v2.7.21 (1) — android:languageTag: without it
+         getLanguageTag() returns "" for both subtypes and the
+         chooser's language never reached the service. -->
     <subtype
         android:imeSubtypeLocale="bn"
+        android:languageTag="bn"
         android:imeSubtypeMode="keyboard"
         android:label="@string/subtype_bangla" />
     <subtype
         android:imeSubtypeLocale="en_US"
+        android:languageTag="en-US"
         android:imeSubtypeMode="keyboard"
         android:label="@string/subtype_english" />
 
