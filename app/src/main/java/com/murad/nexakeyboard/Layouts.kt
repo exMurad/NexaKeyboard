@@ -52,13 +52,14 @@ object EnglishLayout {
     )
 
     // Gboard-like long-press alternates (v2.5.18 — hidden on the key, shown in the long-press popup).
+    // v2.7.18 (৯) — A–Z সারির হিডেন চিহ্ন কোড থেকে
+    // একদম মুছে ফেলা হলো (শুধু হাইড নয় — সুইচ অন
+    // করলেও আর ফিরবে না)। শুধু Q–P-র ছোট সংখ্যা
+    // (ল্যাটিন ১–০) রইল। মোছা চিহ্নগুলো ডট long-press
+    // পপআপ আর চিহ্নের পেজে পাওয়া যায়।
     private val alts = mapOf(
         'q' to "1", 'w' to "2", 'e' to "3", 'r' to "4", 't' to "5",
-        'y' to "6", 'u' to "7", 'i' to "8", 'o' to "9", 'p' to "0",
-        'a' to "@", 's' to "#", 'd' to "$", 'f' to "%", 'g' to "&",
-        'h' to "-", 'j' to "+", 'k' to "(", 'l' to ")",
-        'z' to "*", 'x' to "\"", 'c' to "'", 'v' to ":",
-        'b' to ";", 'n' to "!", 'm' to "?"
+        'y' to "6", 'u' to "7", 'i' to "8", 'o' to "9", 'p' to "0"
     )
 
     private fun letter(ch: String) =
@@ -135,7 +136,7 @@ object GboardBanglaLayout {
     val row5 = listOf(
         b("স", "া", true), b("হ", "ি", true), b("ড়", "ু", true),
         b("ঢ়", "ূ", true), b("য়", "ে", true), b("ৎ", "ৎ"),
-        b("ং", "ং"), b("ঃ", "ঃ")
+        b("ং", "ং"), b("ক্ষ"), b("ঃ", "ঃ")
     )
 
     // Shift layer — each key's output is the character itself.

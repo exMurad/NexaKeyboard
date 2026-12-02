@@ -31,6 +31,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.InputMethodSubtype
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -60,7 +61,10 @@ sealed class UiKey {
 
 enum class SpecialKey {
     SHIFT, DELETE, LANG, SYMBOLS, SYMBOLS_PAGE, ABC, EMOJI, SPACE, ENTER, DOT,
-    MIC, GRAMMAR, TONE, REWRITE, ASKAI, PASTE, UNDO, REDO, SELECT_ALL, CLIPBOARD, PHRASES, SETTINGS, DICTIONARY, TRANSLATE
+    MIC, GRAMMAR, TONE, REWRITE, ASKAI, PASTE, UNDO, REDO, SELECT_ALL, CLIPBOARD, PHRASES, SETTINGS, DICTIONARY, TRANSLATE,
+    // v2.7.18 (৫) — কার-রো বাতিল (বাংলা বটম রো-র "✕" বাটন
+    // আর কার-রো-র প্রথম সেল — খালি ব্যঞ্জন — একই কাজ)।
+    KAR_CANCEL
 }
 
 enum class Mode {
@@ -281,6 +285,17 @@ class NexaKeyboardService : InputMethodService() {
     // লেখা কপি করলে লিসনার সেটা এখান থেকে সরিয়ে দেয়।
     private val clipboardReAddSuppressed = mutableSetOf<String>()
     private var inputViewWasFinished = false
+    // v2.7.18 (৫) — কার-রো: ব্যঞ্জন টাইপের পর উপরের সারি
+    // সেই ব্যঞ্জনের কার-রূপ হয় (karRowConsonant-এ সেই
+    // ব্যঞ্জন); কার চাপলে/বাতিল করলে সারি আবার স্বরবর্ণে
+    // ফেরে। karDismissedOnce = বাতিলের পরের একটা স্বরবর্ণ
+    // পূর্ণ বসবে (ক + ই = কই) — one-shot ফ্ল্যাগ।
+    private var karRowConsonant: String? = null
+    private var karDismissedOnce = false
+    // v2.7.18 — স্ট্রিপ নিয়ম: টাইপ শুরু হলে স্ট্রিপ
+    // সাজেশন অবস্থায় থাকে; টুলবার ফেরে শুধু স্পেসবার
+    // চাপলে ("."-র পরও মেনু নিজে থেকে ফেরে না)।
+    private var stripTypingActive = false
     // v2.5.15 — নতুন কপি সাথে সাথে সাজেশন বারে: ক্লিপবোর্ডের বদল
     // নিজে থেকে শুনে চিপ refresh করা হয়। নতুন করে কপি মানেই নতুন
     // জিনিস — তাই আগের পেস্টের দাগ (lastPastedClipboardText) মুছে
@@ -410,6 +425,32 @@ class NexaKeyboardService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         loadSettings()
+        // v2.7.18 (৫) — নতুন ফিল্ডে কার-রো/বাতিল-ফ্ল্যাগ আর
+        // স্ট্রিপ-টাইপিং অবস্থা সাফ।
+        karRowConsonant = null
+        karDismissedOnce = false
+        stripTypingActive = false
+        // v2.7.18 (৪) — সিস্টেমের subtype (chooser/long-press
+        // থেকে বাছা ভাষা) মানো: bn → বাংলা, en → ইংরেজি।
+        // অ্যাপ-সুইচ রিসেটের (v2.7.0, নিচে) আগে চালাও, যাতে
+        // অ্যাপ বদলে ENGLISH-এ ফেরার নিয়ম অক্ষত থাকে।
+        // ক্লিপবোর্ড/ইমোজি/ডিকশনারি/সিম্বল মোডে থাকলে mode
+        // বদলায় না — শুধু lastLangMode আপডেট হয়।
+        // (getCurrentInputMethodSubtype() সার্ভিসে নেই —
+        // InputMethodManager-এ আছে।)
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val subLocale = imm?.currentInputMethodSubtype?.languageTag
+        if (subLocale != null) {
+            val subMode = when {
+                subLocale.startsWith("bn") -> Mode.BANGLA
+                subLocale.startsWith("en") -> Mode.ENGLISH
+                else -> null
+            }
+            if (subMode != null) {
+                lastLangMode = subMode
+                if (mode == Mode.BANGLA || mode == Mode.ENGLISH) mode = subMode
+            }
+        }
         // v2.7.0 — অ্যাপ সুইচে মূল ইংরেজি (ABCD) লেআউটে ফেরা:
         // IME একটাই ইনস্ট্যান্সে সব অ্যাপে চলে, আর mode /
         // lastLangMode এখানে রিসেট হতো না — তাই WhatsApp-এ বাংলা
@@ -527,6 +568,36 @@ class NexaKeyboardService : InputMethodService() {
             return true
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    // v2.7.18 (৪) — সিস্টেমের "Choose input method" থেকে
+    // ভাষা বাছলে সাথে সাথে সেই লেআউট: bn → বাংলা, en →
+    // ইংরেজি। কীবোর্ড দেখা অবস্থায় থাকলে ভিউ রিবিল্ড হয়;
+    // লুকানো থাকলে পরের onStartInputView-এ sync হয়।
+    // ক্লিপবোর্ড/ইমোজি/ডিকশনারি/সিম্বল মোডে থাকলে mode
+    // বদলায় না — শুধু lastLangMode আপডেট হয় (সেখান থেকে
+    // ফিরলে নতুন ভাষাই আসে)।
+    override fun onCurrentInputMethodSubtypeChanged(subtype: InputMethodSubtype) {
+        super.onCurrentInputMethodSubtypeChanged(subtype)
+        val locale = subtype.languageTag
+        val subMode = when {
+            locale.startsWith("bn") -> Mode.BANGLA
+            locale.startsWith("en") -> Mode.ENGLISH
+            else -> return
+        }
+        val prevLang = lastLangMode
+        lastLangMode = subMode
+        karRowConsonant = null
+        karDismissedOnce = false
+        if (subMode == prevLang) return
+        when (mode) {
+            Mode.BANGLA, Mode.ENGLISH -> {
+                mode = subMode
+                if (isInputViewShown) refreshKeyboard()
+            }
+            Mode.SYMBOLS -> if (isInputViewShown) refreshKeyboard()
+            else -> { /* ক্লিপবোর্ড/ইমোজি/ডিকশনারি: শুধু lastLangMode বদলেছে */ }
+        }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -1817,7 +1888,7 @@ class NexaKeyboardService : InputMethodService() {
 
     // v2.5.16 — heightScale: বাংলায় অক্ষরের সারি বেশি বলে
     // কি ছোট করে মোট উচ্চতা ইংরেজির সমান করা হয় (1f = নরমাল)।
-    private fun addRow(root: LinearLayout, keys: List<UiKey>, textSizeSp: Float = 22f, heightScale: Float = 1f, tight: Boolean = false, rowHeightPx: Int? = null) {
+    private fun addRow(root: LinearLayout, keys: List<UiKey>, textSizeSp: Float = 22f, heightScale: Float = 1f, tight: Boolean = false, rowHeightPx: Int? = null, hideAlts: Boolean = false) {
         // v2.5 — letter rows use the default size (26f), which now
         // follows the Settings font-size choice (Small 24 / Medium 26
         // / Large 28). The English number row uses the same default
@@ -1871,8 +1942,12 @@ class NexaKeyboardService : InputMethodService() {
                     // v2.5.16 — সাদা কি: সাদা ব্যাকগ্রাউন্ড + গাঢ়
                     // লেখা; ডার্ক কি আগের মতোই flat/transparent।
                     val letterBg = if (keyColour == "white") letterKeyBg() else null
+                    // v2.7.18 (২) — বাংলা কি-তে corner alt লেবেল
+                    // কখনোই আঁকবে না (সুইচ ON থাকলেও না) — শুধু
+                    // ইংরেজি কি-তে দেখায়। long-press পপআপ/
+                    // auto-commit-এর alt ডাটা অপরিবর্তিত।
                     val keyView = makeKeyView(
-                        label, alt, k.weight, rowTextSize, { onCharKey(def) }, longPress,
+                        label, if (hideAlts) null else alt, k.weight, rowTextSize, { onCharKey(def) }, longPress,
                         bg = letterBg, textColorOverride = keyTextColor(),
                         rowHeightDp = rowKeyHeight,
                         rowHeightPx = rowHeightPx,
@@ -2431,28 +2506,36 @@ class NexaKeyboardService : InputMethodService() {
             val banglaBottomPx = dp(keyHeightDp) + banglaKeyPx % 5
             if (shift) {
                 // Shift layer: vowel signs, hasanta/conjuncts, numerals.
-                addRow(root, GboardBanglaLayout.shiftRow1.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
-                addRow(root, GboardBanglaLayout.shiftRow2.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
-                addRow(root, GboardBanglaLayout.shiftRow3.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
-                addRow(root, GboardBanglaLayout.shiftRow4.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
+                addRow(root, GboardBanglaLayout.shiftRow1.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx, hideAlts = true)
+                addRow(root, GboardBanglaLayout.shiftRow2.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx, hideAlts = true)
+                addRow(root, GboardBanglaLayout.shiftRow3.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx, hideAlts = true)
+                addRow(root, GboardBanglaLayout.shiftRow4.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx, hideAlts = true)
                 addRow(
                     root,
                     listOf(UiKey.Special(SpecialKey.SHIFT, "⇪", 1.8f)) +
                         GboardBanglaLayout.shiftRow5.map { UiKey.Char(it) } +
                         listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.5f)),
-                    22f, rowHeightPx = banglaRowPx
+                    22f, rowHeightPx = banglaRowPx, hideAlts = true
                 )
             } else {
-                addRow(root, GboardBanglaLayout.row1.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
-                addRow(root, GboardBanglaLayout.row2.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
-                addRow(root, GboardBanglaLayout.row3.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
-                addRow(root, GboardBanglaLayout.row4.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx)
+                // v2.7.18 (৫) — কার-রো: ব্যঞ্জন টাইপের পর
+                // উপরের সারি সেই ব্যঞ্জনের কার-রূপ হয়
+                // ([ব্যঞ্জন, কা, কি, কী, কু, কূ, কে, কৈ, কো, কৌ])।
+                val row1Keys = if (karRowConsonant != null) {
+                    karRowDefs(karRowConsonant!!)
+                } else {
+                    GboardBanglaLayout.row1.map { UiKey.Char(it) }
+                }
+                addRow(root, row1Keys, 22f, rowHeightPx = banglaRowPx, hideAlts = true)
+                addRow(root, GboardBanglaLayout.row2.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx, hideAlts = true)
+                addRow(root, GboardBanglaLayout.row3.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx, hideAlts = true)
+                addRow(root, GboardBanglaLayout.row4.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx, hideAlts = true)
                 addRow(
                     root,
                     listOf(UiKey.Special(SpecialKey.SHIFT, "⇧", 1.8f)) +
                         GboardBanglaLayout.row5.map { UiKey.Char(it) } +
                         listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.5f)),
-                    22f, rowHeightPx = banglaRowPx
+                    22f, rowHeightPx = banglaRowPx, hideAlts = true
                 )
             }
             addBottomRow(root, isBangla = true, bottomRowHeightPx = banglaBottomPx)
@@ -2492,18 +2575,30 @@ class NexaKeyboardService : InputMethodService() {
     private fun addBottomRow(root: LinearLayout, isBangla: Boolean, bottomRowHeightPx: Int? = null) {
         // v2.5.19 — স্পেস বার বড়: ?১২৩/গ্লোব/ইমোজি চাপানো,
         // ডট/Enter-ও কাছাকাছি — স্পেস ৩f থেকে ৪f।
-        addRow(
-            root,
+        // v2.7.18 (৫) — বাংলা letter লেআউটের বটম রো-তে
+        // কার-বাতিল বাটন ("✕", ১.০f): স্পেস ৪f → ৩f, মোট
+        // ৯.৪f অপরিবর্তিত। ইংরেজি বটম রো অপরিবর্তিত।
+        val bottomKeys = if (isBangla) {
             listOf(
-                UiKey.Special(SpecialKey.SYMBOLS, if (isBangla) "?১২৩" else "?123", 1.2f),
+                UiKey.Special(SpecialKey.SYMBOLS, "?১২৩", 1.2f),
+                UiKey.Special(SpecialKey.LANG, "", 1.0f),
+                UiKey.Special(SpecialKey.EMOJI, "", 1.0f),
+                UiKey.Special(SpecialKey.SPACE, spaceLabel(), 3f),
+                UiKey.Special(SpecialKey.KAR_CANCEL, "✕", 1.0f),
+                UiKey.Special(SpecialKey.DOT, "।", 0.9f),
+                UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
+            )
+        } else {
+            listOf(
+                UiKey.Special(SpecialKey.SYMBOLS, "?123", 1.2f),
                 UiKey.Special(SpecialKey.LANG, "", 1.0f),
                 UiKey.Special(SpecialKey.EMOJI, "", 1.0f),
                 UiKey.Special(SpecialKey.SPACE, spaceLabel(), 4f),
-                UiKey.Special(SpecialKey.DOT, if (isBangla) "।" else ".", 0.9f),
+                UiKey.Special(SpecialKey.DOT, ".", 0.9f),
                 UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
-            ),
-            tight = true, rowHeightPx = bottomRowHeightPx
-        )
+            )
+        }
+        addRow(root, bottomKeys, tight = true, rowHeightPx = bottomRowHeightPx)
     }
 
     /** v2.5.17 — নম্বর মোড Gboard-এর মতো: পেজ ০ = নম্বর প্যাড
@@ -4073,7 +4168,10 @@ class NexaKeyboardService : InputMethodService() {
         if (isDigitKey(def)) {
             def.output
         } else if (mode == Mode.BANGLA) {
-            if (labelShiftActive()) def.shiftOutput ?: def.output else def.output
+            // v2.7.18 (৫) — কার-রো-র সেলের লেবেল পুরো রূপ
+            // ("কি", "কা") — output শুধু কার-চিহ্ন ("ি", "া")।
+            // সাধারণ বাংলা কি-তে label == output, তাই ফল একই।
+            if (labelShiftActive()) def.shiftLabel ?: def.label else def.label
         } else if (labelShiftActive() && def.shiftLabel != null) {
             def.shiftLabel
         } else if (def.output.length == 1 && def.output[0] in 'a'..'z') {
@@ -4137,6 +4235,9 @@ class NexaKeyboardService : InputMethodService() {
             return
         }
         val ic = currentInputConnection ?: return
+        // v2.7.18 — স্ট্রিপ নিয়ম: অক্ষর টাইপ শুরু হলেই
+        // স্ট্রিপ সাজেশন অবস্থায় যায় (টুলবার ফেরে শুধু স্পেসে)।
+        if (mode == Mode.BANGLA || mode == Mode.ENGLISH) stripTypingActive = true
         pushUndoSnapshot()
         // v2.7.4 — অটো-ক্যাপিটাল: বাক্যের শুরুতে (শুধু ইংরেজি,
         // শুধু অক্ষরের কি) Shift যেন চালু — নম্বর/চিহ্নের কি-তে
@@ -4159,14 +4260,21 @@ class NexaKeyboardService : InputMethodService() {
         if (mode == Mode.BANGLA && !effShift && out.length == 1 &&
             out[0] in "অআইঈউঊঋএঐওঔ"
         ) {
-            val beforeText = ic.getTextBeforeCursor(2, 0)?.toString()
-            if (endsWithKarBaseConsonant(beforeText)) {
-                if (out == "অ") return
-                val kar = karForVowel(out)
-                if (kar != null) {
-                    out = kar
-                    outIsConsonant = false
-                    outIsPreBase = kar == "ি" || kar == "ে" || kar == "ৈ"
+            // v2.7.18 (৫) — কার বাতিলের পরের একটা স্বরবর্ণ
+            // পূর্ণ বসবে (ক + ই = কই, কি নয়) — একবারের
+            // নিয়ম; ফ্ল্যাগটা এই স্বরবর্ণেই ক্লিয়ার হয়।
+            val dismissedOnce = karDismissedOnce
+            karDismissedOnce = false
+            if (!dismissedOnce) {
+                val beforeText = ic.getTextBeforeCursor(2, 0)?.toString()
+                if (endsWithKarBaseConsonant(beforeText)) {
+                    if (out == "অ") return
+                    val kar = karForVowel(out)
+                    if (kar != null) {
+                        out = kar
+                        outIsConsonant = false
+                        outIsPreBase = kar == "ি" || kar == "ে" || kar == "ৈ"
+                    }
                 }
             }
         }
@@ -4175,6 +4283,25 @@ class NexaKeyboardService : InputMethodService() {
             commitBangla(out, outIsConsonant, outIsPreBase)
         } else {
             ic.commitText(out, 1)
+        }
+
+        // v2.7.18 (৫) — কার-রো আপডেট: বাংলা letter মোডে
+        // (shift OFF) ব্যঞ্জন টাইপের পর উপরের সারি সেই
+        // ব্যঞ্জনের কার-রূপ হয়; স্বরবর্ণ/কার টাইপের পর সারি
+        // আবার স্বরবর্ণে ফেরে। কার-সেলের ট্যাপও এখান দিয়েই
+        // সারি ফেরায় (output কার-চিহ্ন, ব্যঞ্জন নয়)।
+        if (mode == Mode.BANGLA && !effShift) {
+            val karBase = karBaseForOutput(def)
+            if (karBase != null) {
+                karDismissedOnce = false
+                if (karRowConsonant != karBase) {
+                    karRowConsonant = karBase
+                    requestRowsRefresh()
+                }
+            } else if (karRowConsonant != null) {
+                karRowConsonant = null
+                requestRowsRefresh()
+            }
         }
 
         // যেকোনো অক্ষর বসলেই অটো-শিফটের suppression রিসেট —
@@ -4267,6 +4394,41 @@ class NexaKeyboardService : InputMethodService() {
                 else -> {}
             }
         }
+        // v2.7.18 — স্ট্রিপ নিয়ম: টুলবার ফেরে শুধু স্পেসে।
+        if (type == SpecialKey.SPACE) stripTypingActive = false
+        // v2.7.18 (৫) — কার-রো/বাতিল-ফ্ল্যাগ: স্পেস/ডট/
+        // এন্টার/ডিলিট চাপলে কার-রো সরে যায় (এগুলো নিজে
+        // সারি রিবিল্ড করে না, তাই এখানে রিফ্রেশ লাগে)।
+        if (type == SpecialKey.SPACE || type == SpecialKey.DOT ||
+            type == SpecialKey.ENTER || type == SpecialKey.DELETE
+        ) {
+            if (karRowConsonant != null || karDismissedOnce) {
+                karRowConsonant = null
+                karDismissedOnce = false
+                requestRowsRefresh()
+            }
+        }
+        // v2.7.18 (৫) — শিফট/ভাষা/মোড-বদল নিজেই সারি
+        // রিবিল্ড করে — কার-রো/বাতিল-ফ্ল্যাগ শুধু সাফ করলেই
+        // হবে। মোড-বদলে (সিম্বল/ইমোজি/ক্লিপবোর্ড/ডিকশনারি/
+        // ABC) স্ট্রিপ-টাইপিং অবস্থাও সাফ হয় (ফিরে এলে
+        // টুলবার দেখাবে) — শিফট/ভাষা বদলে স্ট্রিপ অক্ষত থাকে।
+        if (type == SpecialKey.SHIFT || type == SpecialKey.LANG ||
+            type == SpecialKey.SYMBOLS || type == SpecialKey.SYMBOLS_PAGE ||
+            type == SpecialKey.ABC || type == SpecialKey.EMOJI ||
+            type == SpecialKey.CLIPBOARD || type == SpecialKey.DICTIONARY ||
+            type == SpecialKey.PHRASES
+        ) {
+            karRowConsonant = null
+            karDismissedOnce = false
+        }
+        if (type == SpecialKey.SYMBOLS || type == SpecialKey.SYMBOLS_PAGE ||
+            type == SpecialKey.ABC || type == SpecialKey.EMOJI ||
+            type == SpecialKey.CLIPBOARD || type == SpecialKey.DICTIONARY ||
+            type == SpecialKey.PHRASES
+        ) {
+            stripTypingActive = false
+        }
         when (type) {
             SpecialKey.SHIFT -> {
                 // v2.7.5 — ক্যাপস লক (Gboard-ধাঁচে): ৩৫০ms-এর
@@ -4319,6 +4481,7 @@ class NexaKeyboardService : InputMethodService() {
                 autoShiftSuppressed = false
                 updateSuggestions()
             }
+            SpecialKey.KAR_CANCEL -> dismissKarRow()
             SpecialKey.LANG -> {
                 flushPending()
                 mode = if (mode == Mode.BANGLA) Mode.ENGLISH else Mode.BANGLA
@@ -4460,6 +4623,48 @@ class NexaKeyboardService : InputMethodService() {
             return isKarBaseConsonant(before[before.length - 2])
         }
         return isKarBaseConsonant(last)
+    }
+
+    /** v2.7.18 (৫) — কার-রো-র ১০ সেল: [খালি ব্যঞ্জন, ব্যঞ্জন+া,
+     *  +ি, +ী, +ু, +ূ, +ে, +ৈ, +ো, +ৌ] — স্বরবর্ণের ক্রমে
+     *  (অ আ ই ঈ উ ঊ এ ঐ ও ঔ)। প্রথম সেলটা KAR_CANCEL
+     *  (খালি ব্যঞ্জন চাপলে কার-রো সরে যায়); বাকি ৯টা কার-সেল
+     *  (label পুরো রূপ "কি", output শুধু কার "ি" — ি/ে/ৈ
+     *  pre-base, commitBangla পথে বসে)। */
+    private fun karRowDefs(consonant: String): List<UiKey> {
+        val kars = listOf(
+            "া" to false, "ি" to true, "ী" to false, "ু" to false,
+            "ূ" to false, "ে" to true, "ৈ" to true, "ো" to false, "ৌ" to false
+        )
+        val cells = mutableListOf<UiKey>()
+        cells.add(UiKey.Special(SpecialKey.KAR_CANCEL, consonant, 1.0f, textSizeSp = keyFontSizeSp))
+        for ((kar, preBase) in kars) {
+            cells.add(UiKey.Char(KeyDef(consonant + kar, kar, isPreBase = preBase)))
+        }
+        return cells
+    }
+
+    /** v2.7.18 (৫) — টাইপ করা কি-টা কার-রো খোলার মতো ব্যঞ্জন
+     *  কিনা: একক কার-বেইজ ব্যঞ্জন (ড়/ঢ়/য় নুকতাসহ), বা
+     *  row5-র ক্ষ (যুক্তাক্ষর)। */
+    private fun karBaseForOutput(def: KeyDef): String? {
+        val out = def.output
+        val base = out.removeSuffix("\u09BC")
+        return when {
+            base.length == 1 && isKarBaseConsonant(base[0]) -> out
+            out == "ক্ষ" -> out
+            else -> null
+        }
+    }
+
+    /** v2.7.18 (৫) — কার-রো বাতিল: সারি আবার স্বরবর্ণে ফেরে;
+     *  পরের একটা স্বরবর্ণ পূর্ণ বসবে (one-shot)। কার না
+     *  থাকলে কিছু করে না। */
+    private fun dismissKarRow() {
+        if (karRowConsonant == null && !karDismissedOnce) return
+        karRowConsonant = null
+        karDismissedOnce = true
+        requestRowsRefresh()
     }
 
     /** v2.7.9 (১) — rebuild স্থগিত করা যায়: কোনো pointer
@@ -5826,6 +6031,9 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     /** আগের শব্দের পর যা লেখেন — bigram (যেমন "ভালো"-র পর "আছেন")। */
+    // v2.7.18 (৮ বাতিল) — next-word ডিসপ্লে বাইপাস করা
+    // হলো (updateSuggestions আর এটা ডাকে না); ডাটা
+    // সংগ্রহ অক্ষত।
     private fun learnedNextWords(prevWord: String): List<String> {
         if (prevWord.isEmpty()) return emptyList()
         ensureLearnedLoaded()
@@ -5864,23 +6072,17 @@ class NexaKeyboardService : InputMethodService() {
         } else {
             emptyList()
         }
-        val nextWords = if (learnOn && word.isEmpty()) {
-            learnedNextWords(wordBeforeCurrentWord(""))
-        } else {
-            emptyList()
-        }
-        // v2.7.13 (২) — Gboard-ধাঁচে ৩ স্লট: বামে টাইপ করা
-        // লেখাটাই, মাঝে সেরা সাজেশন (বোল্ড), ডানে আরেকটা।
-        // শেখা সাজেশন ইঞ্জিনের আগে; ডিকশনারি এক্সপ্যানশন
-        // আগের মতোই প্রথম স্লটে। একটাও সাজেশন না থাকলে
-        // স্ট্রিপ খালি থাকে (মেনু ফেরে — আগের মতোই)।
-        val merged = (learnedPrefix + engineList).distinctBy { it.lowercase() }
+        // v2.7.18 — ৩ স্লট ভরার ক্রম: ডিকশনারি এক্সপ্যানশন
+        // (প্রথম স্লট, আগের মতোই), prefix কমপ্লিশন, fuzzy
+        // সংশোধন, শেখা শব্দ। বাম স্লটে টাইপ করা শব্দ আগের
+        // মতোই — মিল না থাকলেও শুধু সেটাই দেখায় (খালি
+        // স্ট্রিপ নয়)। next-word প্রেডিকশন অফ (৮ বাতিল)।
+        val merged = (engineList + learnedPrefix).distinctBy { it.lowercase() }
         val slots: List<String> = when {
             dictExpansion != null ->
                 (listOf(dictExpansion) + merged.filter { it.lowercase() != dictExpansion.lowercase() }).take(3)
-            word.isNotEmpty() && merged.isNotEmpty() ->
+            word.isNotEmpty() ->
                 (listOf(word) + merged.filter { it.lowercase() != word.lowercase() }).take(3)
-            word.isEmpty() && nextWords.isNotEmpty() -> nextWords.take(3)
             else -> emptyList()
         }
         val middleIsBest = slots.size >= 2 && word.isNotEmpty()
@@ -5916,8 +6118,8 @@ class NexaKeyboardService : InputMethodService() {
      *  MENUS = টুলবারের ফিচার আইকন; SUGGESTIONS = টাইপের
      *  সময় ওয়ার্ড সাজেশন; VOICE = ভয়েস চলার সময়
      *  "শুনছি/লিখছি" + Cancel; CHIP = কপি করা লেখার চিপ।
-     *  "."-এর পর currentWord() খালি হয়, তাই সাজেশন না
-     *  থাকলে স্ট্রিপ নিজেই মেনুতে ফেরে (৩ নম্বর)। টাইপের
+     *  v2.7.18 — "."-এর পর currentWord() খালি হলেও
+     *  স্ট্রিপ নিজে মেনুতে ফেরে না (টুলবার ফেরে শুধু স্পেসে)।
      *  সময় সাজেশন থাকলে সেটাই জেতে (চিপ নয়) — Gboard-ধাঁচে। */
     private enum class StripState { MENUS, SUGGESTIONS, VOICE, CHIP }
 
@@ -5928,6 +6130,10 @@ class NexaKeyboardService : InputMethodService() {
         // দেখানোর সময়ও স্ট্রিপ VOICE অবস্থায় থাকে (স্ট্যাটাস
         // ভিউটা দেখায়), তারপর মেনু ফিরে আসে।
         if (voiceNoInputActive) return StripState.VOICE
+        // v2.7.18 — টাইপ শুরু হলে স্ট্রিপ সাজেশন অবস্থায়
+        // থাকে ("." -র পরও মেনু নিজে থেকে ফেরে না) — টুলবার
+        // ফেরে শুধু স্পেসবার চাপলে (stripTypingActive দেখো)।
+        if (stripTypingActive) return StripState.SUGGESTIONS
         if (suggestionViews.any { it.text.isNotEmpty() }) return StripState.SUGGESTIONS
         if (clipboardFullText != null) return StripState.CHIP
         return StripState.MENUS
@@ -6115,6 +6321,9 @@ class NexaKeyboardService : InputMethodService() {
         if (word.isNotEmpty()) ic.deleteSurroundingText(word.length, 0)
         pendingPreBase = null
         ic.commitText("$suggestion ", 1)
+        // v2.7.18 — সাজেশন ট্যাপে শব্দ + স্পেস বসে — স্পেস
+        // চাপার মতোই, তাই টুলবার ফিরবে।
+        stripTypingActive = false
         // v2.7.13 (১) — সাজেশন ট্যাপে বসানো শব্দটাও শেখো।
         learnCommittedWord(suggestion.trim(), prevWord)
         updateSuggestions()
