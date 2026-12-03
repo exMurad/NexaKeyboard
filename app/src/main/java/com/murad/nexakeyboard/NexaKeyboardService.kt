@@ -46,7 +46,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
-import android.widget.Switch
+// v2.7.35 (2) — android.widget.Switch import তোলা (কাস্টম লাইন+বল ভিউ)।
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -227,16 +227,15 @@ class NexaKeyboardService : InputMethodService() {
     private var clipboardFullText: String? = null
     // v2.7.7 — ইউনিফায়েড স্ট্রিপের ভিউ (৩/৪/৫/৬): টুলবারের
     // মাঝের কন্টেইনার — অবস্থা অনুযায়ী এতে ওয়ার্ড সাজেশন,
-    // ভয়েস স্ট্যাটাস ("শুনছি/লিখছি" + Cancel), বা কপি-চিপ
+    // ভয়েস স্ট্যাটাস ("এখনই বলুন"/"লেখা হচ্ছে"), বা কপি-চিপ
     // দেখায়; মেনু অবস্থায় লুকানো থাকে। সাজেশন স্ট্রিপের
     // আলাদা ভিউ আর নেই (৬ নম্বর) — suggestionStripView তোলা।
     private var toolbarCenterView: LinearLayout? = null
     private var suggestionsContainerView: LinearLayout? = null
-    // v2.7.21 (4) — ভয়েস Cancel ইউনিট: "শুনছি/লিখছি + ✕"
-    // একটাই বাটন, মাইকের ঠিক বামে (টুলবারের সরাসরি চাইল্ড —
-    // স্ট্রিপের মাঝখানে নয়)। শব্দ আর ✕ দুটোতেই চাপলে
-    // cancelVoiceTyping() চলে।
-    private var voiceStatusView: LinearLayout? = null
+    // v2.7.35 (6) — ভয়েস স্ট্যাটাস লেখার ভিউ (center-এ,
+    // "এখনই বলুন"/"লেখা হচ্ছে") — পুরনো Cancel ইউনিট
+    // (voiceStatusView, মাইকের বামের বাটন) তোলা হলো।
+    private var voiceStatusTextView: TextView? = null
     private var menuButtonView: ImageButton? = null
     // v2.7.21 (4) — ডট অ্যানিমেশন তোলা: handler শুধু
     // voiceNoInputRunnable আর runPendingRefreshes-এর জন্য থাকে।
@@ -297,12 +296,9 @@ class NexaKeyboardService : InputMethodService() {
     private enum class SuggestionSlotKind { NORMAL, LEARNED, DICT }
     private data class SuggestionSlot(val display: String, val value: String, val kind: SuggestionSlotKind)
     private var suggestionSlots: List<SuggestionSlot> = emptyList()
-    // v2.7.21 (4) — ভয়েস স্ট্যাটাসের শব্দ ("শুনছি"/"লিখছি"):
-    // Cancel ইউনিটের ভেতরে থাকে (ডটের ভিউ তোলা)।
-    private var voiceStatusWordView: TextView? = null
-    // v2.7.23 (১) — Cancel ইউনিটের ✕: no-input মেসেজের সময়
-    // লুকানো থাকে (শুধু লেখা দেখায়)।
-    private var voiceCrossView: TextView? = null
+    // v2.7.35 (6) — voiceStatusWordView/voiceCrossView তোলা
+    // (Cancel ইউনিটের সাথে — স্ট্যাটাস লেখা এখন
+    // voiceStatusTextView, center-এ)।
     // v2.7.24 (১) — no-input মেসেজের সেন্টার-ভিউ (center-এ):
     // এক লাইনে, মাঝখানে, 16sp — ভয়েস ইউনিটে নয়।
     private var voiceNoInputView: TextView? = null
@@ -398,8 +394,8 @@ class NexaKeyboardService : InputMethodService() {
      *  শোনে, থামলে ঠিক করা লেখা একবারে বসে। v2.7.3 — শোনা/
      *  লেখার অবস্থা আর সাজেশন বারে লেখা ("Listening…",
      *  "Writing…", "AI is fixing…") দিয়ে দেখানো হয় না —
-     *  মাইকের বামে "শুনছি/লিখছি + ✕" Cancel ইউনিট দেখায়
-     *  (micAnimState দেখো)। */
+     *  center-এ "এখনই বলুন"/"লেখা হচ্ছে" লেখা দেখায়
+     *  (micAnimState দেখো, v2.7.35 (6))। */
     private val undoStack = ArrayDeque<String>()
     private val redoStack = ArrayDeque<String>()
     private var speechRecognizer: SpeechRecognizer? = null
@@ -832,7 +828,7 @@ class NexaKeyboardService : InputMethodService() {
      *  একই ফিল্ডেই থাকে), শুধু onWindowHidden চলে; তাই
      *  onFinishInputView-এর stopVoiceTyping-হুক Back-লুকানো
      *  ধরত না। এখানে cancelVoiceTyping(): Gemini-অডিও +
-     *  recognizer — দুই পথেই থামে; "লিখছি" পর্যায়ে থাকলে
+     *  recognizer — দুই পথেই থামে; "লেখা হচ্ছে" পর্যায়ে থাকলে
      *  সেশন নম্বর বাড়িয়ে দেওয়ায় দেরিতে আসা উত্তরের লেখাও
      *  আর বসে না; অ্যানিমেশন থামে, ফ্ল্যাগ সাফ হয়; আবার
      *  দেখা দিলে রেকর্ডিং আবার শুরু হয় না। ফিল্ড বদল/
@@ -1126,9 +1122,7 @@ class NexaKeyboardService : InputMethodService() {
         dictWordField = null
         toolbarCenterView = null
         suggestionsContainerView = null
-        voiceStatusView = null
-        voiceStatusWordView = null
-        voiceCrossView = null
+        voiceStatusTextView = null
         voiceNoInputView = null
         dictCenterView = null
         menuButtonView = null
@@ -1201,9 +1195,14 @@ class NexaKeyboardService : InputMethodService() {
             // পেছনের হালকা স্লেট-ধূসর গোল রঙ আর নেই, বাটন
             // অন্য টুলবার আইকনের মতো ট্রান্সপারেন্ট। প্যানেল
             // খোলা থাকলে আগের মতোই ✕ দেখায়।
+            // v2.7.35 (6) — মেনু বাটনের ক্লিক ভয়েস-সচেতন:
+            // ভয়েস চালু থাকলে বাটনটা ✕ হয়ে যায় (refreshMenuButton)
+            // আর চাপলে ভয়েস ক্যানসেল হয়; নইলে প্যানেল খোলে/বন্ধ হয়।
             val menuButton = makeToolbarIconButton(
                 if (toolbarPanelOpen) R.drawable.ic_close else R.drawable.ic_menu_hamburger, 4
-            ) { toggleToolbarPanel() }
+            ) {
+                if (isVoiceListening || micAnimState != 0) cancelVoiceTyping() else toggleToolbarPanel()
+            }
             menuButtonView = menuButton
             toolbar.addView(
                 menuButton,
@@ -1233,7 +1232,7 @@ class NexaKeyboardService : InputMethodService() {
             // v2.7.7 — ইউনিফায়েড স্ট্রিপের মাঝের কন্টেইনার
             // (৩/৪/৫/৬): টুলবারের আইটেমগুলোর জায়গায়, অবস্থা
             // অনুযায়ী এতে ওয়ার্ড সাজেশন, ভয়েস স্ট্যাটাস
-            // ("শুনছি/লিখছি" + Cancel), বা কপি-চিপ দেখায়;
+            // ("এখনই বলুন"/"লেখা হচ্ছে"), বা কপি-চিপ দেখায়;
             // মেনু অবস্থায় লুকানো থাকে আর টুলবারের আইটেমগুলোই
             // দেখায়। প্রস্থ = টুলবার আইটেমগুলোর মোট ওজন, তাই
             // স্ট্রিপের মোট প্রস্থ/উচ্চতা (৩২dp) সব অবস্থায়
@@ -1293,19 +1292,39 @@ class NexaKeyboardService : InputMethodService() {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
             // v2.7.24 (১) — no-input মেসেজের সেন্টার-ভিউ: এক
-            // লাইনে, মাঝখানে, 16sp (শুনছি/লিখছির সমান); না
-            // ধরলে showVoiceNoInput-এ 14sp-তে ছোট হয়।
-            // শুধু no-input অবস্থায় দৃশ্যমান (updateStripState)।
+            // লাইনে, মাঝখানে, 16sp ("এখনই বলুন"/"লেখা হচ্ছে"-র
+            // সমান, v2.7.35 (7))। শুধু no-input অবস্থায়
+            // দৃশ্যমান (updateStripState)।
             val noInputTextView = TextView(this).apply {
                 gravity = Gravity.CENTER
                 textSize = 16f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(textColor())
+                // v2.7.35 (7) — এক লাইনেই থাকবে (সাইজ এখন
+                // 16sp ফিক্সড — ছোট হয় না)।
+                isSingleLine = true
                 visibility = View.GONE
             }
             voiceNoInputView = noInputTextView
             center.addView(
                 noInputTextView,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            // v2.7.35 (6) — ভয়েস স্ট্যাটাস লেখা ("এখনই বলুন"/
+            // "লেখা হচ্ছে"): center-এর মাঝখানে — ✕ (মেনু বাটন)
+            // আর মাইকের ঠিক মাঝে। শুধু নির্দেশক — ক্লিক করা
+            // যায় না, ✕ নেই। পুরনো Cancel ইউনিটের জায়গায়।
+            val voiceStatusText = TextView(this).apply {
+                gravity = Gravity.CENTER
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textColor())
+                isSingleLine = true
+                visibility = View.GONE
+            }
+            voiceStatusTextView = voiceStatusText
+            center.addView(
+                voiceStatusText,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
             // v2.7.24 (২) — ডিকশনারি এন্ট্রির সেন্টার-ভিউ:
@@ -1339,10 +1358,7 @@ class NexaKeyboardService : InputMethodService() {
                 dictTextView,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
-            // v2.7.21 (4) — ভয়েস Cancel ইউনিট ("শুনছি/লিখছি + ✕")
-            // এখানে নয়: center টুলবারে বসার পরে, মাইকের ঠিক
-            // আগে বানানো হয় (নিচে দেখো) — মাঝখানে নয়, মাইকের
-            // বাম পাশের বাটন।
+            // v2.7.35 (6) — (এই জায়গার পুরনো Cancel-ইউনিটের নোট তোলা হলো।)
             // Clipboard preview chip (v2.2): কপি করা লেখার ছোট
             // প্রিভিউ; চাপলে পুরো লেখা পেস্ট হয়। v2.7.7 — আর
             // সাজেশন বারের ডানদিকে নয়, স্ট্রিপের মাঝখানে (৫)।
@@ -1407,49 +1423,10 @@ class NexaKeyboardService : InputMethodService() {
                 LinearLayout.LayoutParams(0, dp(32), toolbarOrder.size.toFloat().coerceAtLeast(1f))
             )
             center.setOnDragListener { v, event -> onToolbarDrag(event, v.x) }
-            // v2.7.21 (4) — ভয়েস Cancel ইউনিট: "শুনছি/লিখছি + ✕"
-            // একটাই বাটন — শব্দে চাপলেও ক্যান্সেল হয়, ✕-এ
-            // চাপলেও হয় (পুরো ইউনিটের একটাই click listener)।
-            // টুলবারের সরাসরি চাইল্ড, center-এর পরে, মাইকের
-            // ঠিক আগে — তাই ভয়েস চলার সময় মাইকের বাম পাশে
-            // বসে (মাঝখানে নয়); center খালি অবস্থায়ও VISIBLE
-            // থাকে, ফাঁকা জায়গাটা ধরে রাখে।
-            val voiceUnit = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                visibility = View.GONE
-                setPadding(dp(4), 0, dp(4), 0)
-                setOnClickListener { cancelVoiceTyping() }
-            }
-            voiceStatusView = voiceUnit
-            val voiceWord = TextView(this).apply {
-                textSize = 16f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(textColor())
-            }
-            voiceStatusWordView = voiceWord
-            voiceUnit.addView(voiceWord)
-            val voiceCross = TextView(this).apply {
-                text = "✕"
-                textSize = 16f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(textColor())
-                setPadding(dp(6), 0, 0, 0)
-            }
-            voiceCrossView = voiceCross
-            voiceUnit.addView(voiceCross)
-            toolbar.addView(
-                voiceUnit,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    dp(32)
-                ).apply {
-                    // v2.7.23 (৭) — Cancel ইউনিট আর মাইকের মাঝে
-                    // ৮dp ফাঁক: মাইক চাপতে গিয়ে ✕-এ লেগে
-                    // ক্যানসেল হয়ে যেত।
-                    marginEnd = dp(8)
-                }
-            )
+            // v2.7.35 (6) — পুরনো ভয়েস Cancel ইউনিট ("শুনছি/
+            // লিখছি + ✕", মাইকের বামের বাটন) তোলা হলো — এখন
+            // স্ট্যাটাস লেখা center-এ ("এখনই বলুন"/"লেখা হচ্ছে"),
+            // আর ক্যানসেল ☰ মেনু বাটনে (✕ হয়ে যায়)।
             // v2.3 — mic at the TOP-RIGHT of the toolbar, like Gboard
             // (it used to sit in the bottom letter row).
             // v2.5.16 — WhatsApp-ধাঁচের মাইক vector আইকন (🎤/🔴
@@ -1465,9 +1442,12 @@ class NexaKeyboardService : InputMethodService() {
             // ১৭:৪০): মাইক আইকন (৩০dp) এমনিতেই বড় বলে স্পষ্ট
             // দেখা যায় — পেছনের নীল গোল রঙ আর নেই, বাটন
             // ট্রান্সপারেন্ট (makeToolbarIconButton-এর মতোই)।
-            // v2.7.28 (৬) — মাইক স্পেশাল: ripple বাদ — যেমন
-            // আছে তেমনই থাকবে (নিজের পালস + ভাইব্রেশন আছে)।
-            val micButton = makeToolbarIconButton(R.drawable.ic_mic_big, 0, ripple = false) { toggleVoiceTyping() }
+            // v2.7.35 (5) — মাইকেও ধূসর ট্যাপ-ব্যাকগ্রাউন্ড
+            // (মুরাদের নিয়ম: যেকোনো ক্লিকযোগ্য জায়গায় ধূসর
+            // আসবে) — পালস অ্যানিমেশন + ভাইব্রেশন আগের মতোই
+            // থাকবে, ধূসর তার সাথে যোগ হলো। v2.7.28-এর
+            // ripple=false বাদ গেল।
+            val micButton = makeToolbarIconButton(R.drawable.ic_mic_big, 0) { toggleVoiceTyping() }
             micButton.setOnLongClickListener {
                 cancelVoiceTyping()
                 true
@@ -2733,8 +2713,17 @@ class NexaKeyboardService : InputMethodService() {
             setPadding(0, dp(4), 0, 0)
         })
         card.setOnClickListener {
-            closeToolbarPanel()
-            if (type != null) onSpecialKey(type)
+            // v2.7.35 (4) — ধূসর ফিডব্যাকটা দেখা যাক: প্যানেল
+            // বন্ধ + অ্যাকশন ১২০ms দেরি (সাজেশন-ট্যাপ ফ্ল্যাশের
+            // মতো) — নইলে ক্লিকের সাথেই প্যানেল বন্ধ হয়ে
+            // ripple কাটা পড়ে, ধূসরটা চোখে পড়ে না। গার্ড:
+            // এর মধ্যে প্যানেল বন্ধ হয়ে গেলে (আরেকটা কার্ড/
+            // ব্যাক) অ্যাকশন আর চলবে না।
+            voiceDotsHandler.postDelayed({
+                if (!toolbarPanelOpen) return@postDelayed
+                closeToolbarPanel()
+                if (type != null) onSpecialKey(type)
+            }, 120)
         }
         card.setOnLongClickListener {
             startToolbarDrag(card, item)
@@ -2752,8 +2741,9 @@ class NexaKeyboardService : InputMethodService() {
         toolbarPanelOpen = false
         toolbarPanelView?.visibility = View.GONE
         rowsContainerView?.visibility = View.VISIBLE
-        // v2.7.7 (১৩) — প্যানেল বন্ধ হলে মেনু বাটন আবার গ্রিড।
-        menuButtonView?.setImageResource(R.drawable.ic_menu_hamburger)
+        // v2.7.7 (১৩) — প্যানেল বন্ধ হলে মেনু বাটন আবার গ্রিড
+        // (ভয়েস চালু থাকলে ✕ থাকে — আইকনটা refreshMenuButton
+        // updateStripState-এর ভেতর থেকে ঠিক করে)।
         updateStripState()
     }
 
@@ -3906,45 +3896,37 @@ class NexaKeyboardService : InputMethodService() {
         header.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(10), 0)
         })
-        // v2.7.34 (6a) — দাগের মতো চিকন সুইচ (মুরাদ, 4 Dec 03:59):
-        // ট্র্যাক ৪৪×৪dp (আগে ৩৬×২০dp মোটা ছিল), বল ১৪dp (আগে
-        // ১৮dp); অন করলে বল দাগের ডানে, অফ করলে বামে যায়।
-        header.addView(Switch(this).apply {
-            isChecked = SettingsStore.isClipboardEnabled(this@NexaKeyboardService)
-            val onFill = Color.argb(
-                64, Color.red(textColor()), Color.green(textColor()), Color.blue(textColor())
-            )
-            trackDrawable = android.graphics.drawable.StateListDrawable().apply {
-                addState(
-                    intArrayOf(android.R.attr.state_checked),
-                    GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(2).toFloat()
-                        setColor(onFill)
-                        setStroke(dp(1), textColor())
-                        setSize(dp(44), dp(4))
-                    }
+        // v2.7.35 (2) — সুইচের আসল চেহারা (মুরাদ, 4 Dec 04:35):
+        // প্লেইন চিকন দাগের মতো লাইন + বল — Switch উইজেট
+        // নয় (সেটা ট্র্যাককে ১dp স্ট্রোকের বক্স হিসেবে আঁকে,
+        // বল বক্সের ভেতরে থাকে — ফোনে বক্সই দেখা যেত)।
+        // FrameLayout ৪৪×২৮dp (টাচের জায়গা): লাইন ৪৪×৪dp
+        // (মাঝখানে, স্ট্রোক নেই — শুধু মোটা দাগ), বল ১৪dp
+        // গোল — লাইনের উপর-নিচে ৫dp করে বাইরে থাকে। বলের
+        // অবস্থানেই অন/অফ (ডানে = অন, বামে = অফ)।
+        val switchOn = SettingsStore.isClipboardEnabled(this)
+        header.addView(FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(28))
+            addView(View(this@NexaKeyboardService).apply {
+                setBackgroundColor(
+                    Color.argb(
+                        64, Color.red(textColor()), Color.green(textColor()), Color.blue(textColor())
+                    )
                 )
-                addState(
-                    intArrayOf(),
-                    GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(2).toFloat()
-                        setColor(Color.TRANSPARENT)
-                        setStroke(dp(1), textColor())
-                        setSize(dp(44), dp(4))
-                    }
-                )
-            }
-            thumbDrawable = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(textColor())
-                setSize(dp(14), dp(14))
-            }
-            switchMinWidth = dp(44)
-            setPadding(0, 0, 0, 0)
-            setOnCheckedChangeListener { _, checked ->
-                SettingsStore.setClipboardEnabled(this@NexaKeyboardService, checked)
+                layoutParams = FrameLayout.LayoutParams(dp(44), dp(4), Gravity.CENTER_VERTICAL)
+            })
+            addView(View(this@NexaKeyboardService).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(textColor())
+                }
+                layoutParams = FrameLayout.LayoutParams(dp(14), dp(14)).apply {
+                    gravity = Gravity.CENTER_VERTICAL or if (switchOn) Gravity.END else Gravity.START
+                }
+            })
+            isClickable = true
+            setOnClickListener {
+                SettingsStore.setClipboardEnabled(this@NexaKeyboardService, !switchOn)
                 clipboardEditMode = false
                 refreshKeyboard()
             }
@@ -3952,9 +3934,11 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.7 (১১) — প্যানেলেই 'Clear clipboard history':
         // এক চাপে আনপিন করা হিস্ট্রি মুছে যাবে (পিন করা
         // আইটেম থাকবে); Undo বারে ফেরানো যাবে।
-        // v2.7.32 (4) — টাইটেল+সুইচ বামে, Clear/Edit/✕ ডানে।
+        // v2.7.35 (3) — Clear সুইচের পরপরই, একটু দূরে
+        // (মুরাদ, 4 Dec 04:37 — আগের "Clear ঠিক মাঝখানে"
+        // নির্দেশ বাতিল; স্পেসারে দূরে সরে যেত)।
         header.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, 0, 1f)
+            layoutParams = LinearLayout.LayoutParams(dp(8), 0)
         })
         header.addView(TextView(this).apply {
             text = "Clear"
@@ -3964,6 +3948,11 @@ class NexaKeyboardService : InputMethodService() {
             // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড।
             background = toolbarRippleBg()
             setOnClickListener { clearClipboardHistoryFromPanel() }
+        })
+        // v2.7.35 (3) — Clear আর ✕-এর মাঝে দুটো সমান
+        // স্পেসার — Edit ঠিক মাঝামাঝি থাকে।
+        header.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 0, 1f)
         })
         // v2.7.34 (7) — Edit এখন "Edit" লেখা (Sample 3, মুরাদের
         // বাছাই, 4 Dec 04:05) — আইকন নয়। আগের ক্লিপবোর্ড+পেনসিল
@@ -3995,6 +3984,10 @@ class NexaKeyboardService : InputMethodService() {
                 clipboardEditMode = !clipboardEditMode
                 refreshKeyboard()
             }
+        })
+        // v2.7.35 (3) — দ্বিতীয় সমান স্পেসার (Edit-এর ডানে)।
+        header.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 0, 1f)
         })
         // ✕ — ক্লোজ উইন্ডো (v2.7.32 (4)): প্যানেল বন্ধ করে মেইন
         // কীবোর্ডে ফিরে (আগের ←-এর কাজটাই করে)।
@@ -6980,7 +6973,7 @@ class NexaKeyboardService : InputMethodService() {
     /** v2.7.7 — ইউনিফায়েড স্ট্রিপের অবস্থা (৩/৪/৫ নম্বর):
      *  MENUS = টুলবারের ফিচার আইকন; SUGGESTIONS = টাইপের
      *  সময় ওয়ার্ড সাজেশন; VOICE = ভয়েস চলার সময়
-     *  "শুনছি/লিখছি" + ✕ (একটাই Cancel বাটন, মাইকের বামে);
+     *  "এখনই বলুন"/"লেখা হচ্ছে" (center-এ, v2.7.35 (6));
      *  v2.7.18 — "."-এর পর currentWord() খালি হলেও
      *  স্ট্রিপ নিজে মেনুতে ফেরে না (টুলবার ফেরে শুধু স্পেসে)।
      *  সময় সাজেশন থাকলে সেটাই জেতে (চিপ নয়) — Gboard-ধাঁচে। */
@@ -7063,7 +7056,9 @@ class NexaKeyboardService : InputMethodService() {
         // বদলে সেন্টার-করা পুরো-চওড়া dictCenterView দেখায়।
         dictCenterView?.visibility =
             if (state == StripState.SUGGESTIONS && dictCenterSlot != null) View.VISIBLE else View.GONE
-        voiceStatusView?.visibility =
+        // v2.7.35 (6) — ভয়েস স্ট্যাটাস লেখা center-এ ("এখনই
+        // বলুন"/"লেখা হচ্ছে") — পুরনো Cancel ইউনিট তোলা।
+        voiceStatusTextView?.visibility =
             if (state == StripState.VOICE && !voiceNoInputActive) View.VISIBLE else View.GONE
         voiceNoInputView?.visibility = if (voiceNoInputActive) View.VISIBLE else View.GONE
         // v2.7.24 (১) — no-input এক লাইনে: আগের দুই লাইনের
@@ -7076,25 +7071,41 @@ class NexaKeyboardService : InputMethodService() {
                 center.layoutParams = centerLp
             }
         }
-        voiceCrossView?.visibility = if (voiceNoInputActive) View.GONE else View.VISIBLE
+        // v2.7.35 (6) — মেনু বাটনের আইকন ভয়েস-সচেতন (✕/☰)।
+        refreshMenuButton()
         clipboardChipView?.visibility =
             if (state == StripState.CHIP) View.VISIBLE else View.GONE
-        // v2.7.21 (4) — শব্দটা স্থির লেখা (ডট নেই): প্রতিবার
-        // স্ট্রিপ রিফ্রেশে পর্যায় থেকে বসাও। "কোন ভয়েস ইনপুট
-        // পাওয়া যায়নি" মেসেজটা showVoiceNoInput নিজে বসায়
-        // (updateStripState-এর পরে), তাই এখানে সেটা ছোঁয়া
-        // হয় না।
+        // v2.7.35 (6) — স্ট্যাটাস লেখাটা স্থির (ডট নেই):
+        // প্রতিবার স্ট্রিপ রিফ্রেশে পর্যায় থেকে বসাও — শোনার
+        // সময় "এখনই বলুন", লেখার সময় "লেখা হচ্ছে"। "কোন
+        // ভয়েস ইনপুট পাওয়া যায়নি" মেসেজটা showVoiceNoInput
+        // নিজে বসায় (updateStripState-এর পরে), তাই এখানে
+        // সেটা ছোঁয়া হয় না।
         if (state == StripState.VOICE && !voiceNoInputActive) {
-            voiceStatusWordView?.text = if (micAnimState == 2) "লিখছি" else "শুনছি"
+            voiceStatusTextView?.text = if (micAnimState == 2) "লেখা হচ্ছে" else "এখনই বলুন"
         }
     }
 
-    // v2.7.21 (4) — আলাদা Cancel বাটন আর নেই: "শুনছি/লিখছি + ✕"
-    // ইউনিটটাই একটাই Cancel বাটন (মাইকের বামে)।
+    /** v2.7.35 (6) — মেনু বাটনের আইকন ভয়েস-সচেতন: ভয়েস চালু
+     *  থাকলে (শুনছে বা লিখছে) বাটনটা ✕ দেখায় — চাপলে ভয়েস
+     *  ক্যানসেল হয় (ক্লিকটা বাটন বানানোর সময়েই ভয়েস-সচেতন
+     *  করা আছে); প্যানেল খোলা থাকলেও ✕; নইলে ☰। ভয়েস
+     *  শেষ হলে (updateStripState-এর ভেতর থেকে ডাকা হয়)
+     *  আবার ☰ ফিরে আসে — টুলবারও ফিরে আসে। */
+    private fun refreshMenuButton() {
+        val button = menuButtonView ?: return
+        button.setImageResource(
+            when {
+                isVoiceListening || micAnimState != 0 -> R.drawable.ic_close
+                toolbarPanelOpen -> R.drawable.ic_close
+                else -> R.drawable.ic_menu_hamburger
+            }
+        )
+    }
 
-    // v2.7.21 (4) — ডট অ্যানিমেশন তোলা: "শুনছি/লিখছি" শব্দটা
-    // এখন updateStripState-এ পর্যায় থেকে স্থিরভাবে বসে
-    // (ডট ১→৫ লুপ আর নেই)।
+    // v2.7.35 (6) — পুরনো Cancel ইউনিট তোলা: "এখনই বলুন"/
+    // "লেখা হচ্ছে" লেখাটা এখন center-এ, updateStripState-এ
+    // পর্যায় থেকে স্থিরভাবে বসে (ডট ১→৫ লুপ আর নেই)।
 
     /** v2.7.8 (৮) — "কোন ভয়েস ইনপুট পাওয়া যায়নি" লেখা
      *  সরাও (নতুন সেশন শুরু হলে বা ক্যান্সেল করলে)। */
@@ -7107,9 +7118,9 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     /** v2.7.8 (৮) — কিছু শোনা যায়নি: কিছুই কমিট না করে
-     *  টুলবারের স্ট্রিপে (যেখানে "শুনছি/লিখছি" থাকে)
-     *  সংক্ষিপ্ত সময় (২ সেকেন্ড) "কোন ভয়েস ইনপুট পাওয়া
-     *  যায়নি" দেখাও, তারপর টুলবারের মেনু ফিরে আসবে।
+     *  টুলবারের স্ট্রিপে (যেখানে "এখনই বলুন"/"লেখা হচ্ছে"
+     *  থাকে) সংক্ষিপ্ত সময় (২ সেকেন্ড) "কোন ভয়েস ইনপুট
+     *  পাওয়া যায়নি" দেখাও, তারপর টুলবারের মেনু ফিরে আসবে।
      *  টোস্ট নয় — মুরাদ ০৯:২৪-এ পরিষ্কার করেছেন। */
     private fun showVoiceNoInput() {
         // v2.7.9 (৬) — গেট: মাইক না চাপলে কখনো নয় (ফিল্ড
@@ -7122,12 +7133,16 @@ class NexaKeyboardService : InputMethodService() {
         stopMicAnimation()
         voiceNoInputActive = true
         updateStripState()
-        // v2.7.24 (১) — লেখাটা এখন center-এর voiceNoInputView-এ
-        // (ভয়েস ইউনিটে নয়): এক লাইনে, মাঝখানে; সেন্টারের
-        // চওড়ায় না ধরলে ১৪sp (তারপর ১২sp)।
-        val noInputText = "কোনো ভয়েস ইনপুট পাওয়া যায়নি..."
+        // v2.7.35 (7) — লেখাটা এখন center-এর voiceNoInputView-এ
+        // (ভয়েস ইউনিটে নয়): এক লাইনে, মাঝখানে; তিন ডট বাদ
+        // গেল ("কোনো ভয়েস ইনপুট পাওয়া যায়নি"), সাইজ 16sp
+        // ফিক্সড — "এখনই বলুন"/"লেখা হচ্ছে"-র সমান। ডট বাদে
+        // লেখাটা ৩৬০dp ফোনের সেন্টারে (২৪০dp) 16sp-তে ধরে
+        // (মাপা: ২৩০.৬dp); ৩২০dp ফোনে (২১৩dp) ধরবে না —
+        // সেটা ফোন-টেস্টে জানা যাবে (চওড়া রেকর্ডে নেই)।
+        val noInputText = "কোনো ভয়েস ইনপুট পাওয়া যায়নি"
         voiceNoInputView?.text = noInputText
-        voiceNoInputView?.textSize = fitSingleLineSize(noInputText, centerWidthPx(), bold = true)
+        voiceNoInputView?.textSize = 16f
         val r = Runnable {
             voiceNoInputActive = false
             voiceNoInputRunnable = null
@@ -7165,7 +7180,7 @@ class NexaKeyboardService : InputMethodService() {
      *  (ক) দৈর্ঘ্য ≥ 800ms — এর চেয়ে ছোট মানে মাইকে দ্বিতীয়
      *  ক্লিক (ক্যানসেল করতে গিয়ে থামা); এত ছোট ক্লিপে
      *  ট্যাপের শব্দই RMS-এ জেতে, Gemini মনগড়া লেখা বানায়
-     *  (মুরাদ ১৭:৫৪ — <1s-এ দ্বিতীয় ক্লিকেও "লিখছি" এসে
+     *  (মুরাদ ১৭:৫৪ — <1s-এ দ্বিতীয় ক্লিকেও "লেখা হচ্ছে" এসে
      *  লেখা বসে যেত)।
      *  (খ) শুরু 150ms আর শেষ 100ms বাদ দিয়ে RMS ≥ 200 —
      *  মাইক চাপা/ছাড়ার ট্যাপের শব্দ বাদ (v2.7.8-এর গেট)।
