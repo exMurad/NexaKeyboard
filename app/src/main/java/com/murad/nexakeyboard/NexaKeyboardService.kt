@@ -48,7 +48,6 @@ import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.util.ArrayDeque
@@ -179,6 +178,16 @@ class NexaKeyboardService : InputMethodService() {
     // সিলেকশন (ডটে ",") টিকে থাকে (হোল্ড-ছাড়া = ",")।
     private var altPopupGlideWasInside: Boolean = false
     private var toolbarView: LinearLayout? = null
+    // v2.7.30 (১) — কীবোর্ডের উপরের নোটিশ: সাধারণ Toast
+    // স্ক্রিনের নিচে আসে আর IME উইন্ডোর নিচে চাপা পড়ে বলে
+    // কখনো দেখা যেত না (সেভের নোটিশ, আপডেটের নোটিশ — সব)।
+    // তাই toast() এখন IME উইন্ডোর ভেতরে ছোট ভাসমান ব্যানার
+    // দেখায় — কীবোর্ডের ঠিক উপরে, ২ সেকেন্ড পর নিজে মিলিয়ে
+    // যায়। টাচ/ফোকাস নেয় না, টাইপিং আটকায় না।
+    private var noticePopup: PopupWindow? = null
+    private var noticeDismissRunnable: Runnable? = null
+    private var pendingNoticeMsg: String? = null
+    private var noticeRetryCount: Int = 0
     // v2.5.17 — নম্বর মোডের পেজ: 0 = নম্বর প্যাড, 1 = চিহ্নের পেজ।
     private var symbolsPage = 0
     // v2.7.11 (৪) — আগের ফিল্ডটা শুধু-নম্বরের ছিল বলে প্যাড
@@ -640,6 +649,48 @@ class NexaKeyboardService : InputMethodService() {
         dictCenterSlot = null
         dictCenterView?.text = ""
         updateSuggestions()
+        // v2.7.30 (১) — view বানানোর পর আটকে থাকা নোটিশ
+        // (যেমন আপডেট-নোটিশ) কীবোর্ডের উপরে দেখাও।
+        pendingNoticeMsg?.let { showNoticeBanner(it) }
+    }
+
+    /** v2.7.30 (২) — ফিল্ড/কার্সর বদলালেই শিফটের চেহারা
+     *  আবার হিসাব করো: তীর, কি-র লেবেল আর টাইপ — তিনটেই
+     *  একই effectiveShift() থেকে আসে, কিন্তু আলাদা মুহূর্তে
+     *  হিসাব হলে ফিল্ডের উত্তর (null → "" → লেখা) মাঝখানে
+     *  বদলে যায় — তীর ভরাট অথচ অক্ষর ছোট, বা উল্টোটা হয়।
+     *  সিলেকশন বদল (কার্সর নাড়ানো, লেখা বদল) এতদিন তীর
+     *  আবার হিসাব করতই না — onUpdateSelection ছিল না।
+     *  শুধু শিফটের চেহারা + লেবেল — স্ট্রিপ/latch/
+     *  সাজেশনে হাত নেই, updateSuggestions() ডাকা হয় না। */
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int,
+        newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        refreshShiftVisualIfChanged()
+    }
+
+    /** v2.7.30 (২) — শিফটের চেহারা + কি-র লেবেল এক
+     *  জায়গা থেকে আবার হিসাব করো (updateSuggestions()-এর
+     *  লেজের লেবেল-ব্লকটাই — ডুপ্লিকেট লজিক নয়, শেয়ার্ড
+     *  হেলপার)। সস্তা আর idempotent: updateShiftKeyVisual()
+     *  অবস্থা না বদলালে আগেই ফেরে; লেবেলও বদলালেই বদলায়।
+     *  input connection ছোঁয়া হয় না বলে লুপ হয় না।
+     *  v2.7.7 (১৫)-এর কারণ: শিফটের অবস্থা বদলালে অক্ষরের
+     *  লেবেলও জায়গাতেই বদলাবে (Gboard-ধাঁচে বড়/ছোট হাতের
+     *  দেখানো)। v2.7.8 (৫): সারি নতুন করে বানানো নয় —
+     *  ইংরেজিতে লেবেলের text জায়গাতেই বদলাও, নইলে দ্রুত
+     *  দ্বিতীয় ট্যাপ হারিয়ে যায়; বাংলায় rebuild-ই লাগে। */
+    private fun refreshShiftVisualIfChanged() {
+        updateShiftKeyVisual()
+        val labelShift = labelShiftActive()
+        if (lastLabelShiftState == null) {
+            lastLabelShiftState = labelShift
+        } else if (lastLabelShiftState != labelShift) {
+            if (mode == Mode.BANGLA) requestRowsRefresh() else refreshLetterLabelsInPlace()
+        }
     }
 
     // v2.7.0 — alt পপআপ এখন non-focusable, তাই ব্যাক চাপলে
@@ -710,6 +761,8 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.7 (১৪) — কীবোর্ড সত্যিই লুকালো: পরেরবার দেখা
         // দিলে হোম ভিউতে ফিরবে (onStartInputView দেখো)।
         inputViewWasFinished = true
+        // v2.7.30 (১) — কীবোর্ড লুকালে/ফিল্ড বদলালে নোটিশ-ব্যানারও সরাও।
+        dismissNoticeBanner()
         // v2.7.27 (S2) — কীবোর্ড লুকানোর সময় স্ট্রিপ পরিষ্কার
         // করো — stale "m"/"w" নিয়ে যেন না লুকায়; Gboard
         // থেকে ফিরলে onStartInputView-এও latch আর্ম হয়।
@@ -773,6 +826,7 @@ class NexaKeyboardService : InputMethodService() {
         screenOffReceiver = null
         stopHoldRepeat()
         dismissAltPopup()
+        dismissNoticeBanner()
         // v2.7.20 (1/5) — service destroyed: cancel, not commit.
         cancelVoiceTyping()
         super.onDestroy()
@@ -824,7 +878,105 @@ class NexaKeyboardService : InputMethodService() {
         "$mode|$showNumberRow|$darkTheme|$keyColour|$keyHeightDp|$keyFontSizeSp|$keyShape|$showKeyAlts"
 
     private fun toast(msg: String) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        // v2.7.30 (১) — Toast নয়, কীবোর্ডের উপরের ব্যানার:
+        // plain Toast স্ক্রিনের নিচে আসে আর IME উইন্ডোর নিচে
+        // চাপা পড়ে (TYPE_TOAST < TYPE_INPUT_METHOD), তাই
+        // কীবোর্ড খোলা থাকলে কোনো নোটিশই দেখা যেত না।
+        showNoticeBanner(msg)
+    }
+
+    /** v2.7.30 (১) — কীবোর্ডের ঠিক উপরে ছোট ভাসমান
+     *  নোটিশ-ব্যানার (IME উইন্ডোর ভেতরে, alt পপআপের মতো
+     *  showAsDropDown-এ): টাচ/ফোকাস নেয় না, টাইপিং
+     *  আটকায় না, ২ সেকেন্ড (লম্বা লেখায় ৩.৫ সেকেন্ড) পর
+     *  নিজে মিলিয়ে যায়। নতুন মেসেজ এলে পুরনোটা বদলে
+     *  টাইমার আবার শুরু হয় — পপআপ জমে না। */
+    private fun showNoticeBanner(msg: String) {
+        val anchor = toolbarView
+        if (anchor == null) {
+            // ভিউ এখনো বানানো হয়নি (যেমন onStartInputView-এর
+            // শুরুতে আপডেট-নোটিশ) — হারিয়ে যাবে না, পরে
+            // চেষ্টা করো (নিচে retry + onStartInputView-এর শেষে)।
+            pendingNoticeMsg = msg
+            scheduleNoticeRetry()
+            return
+        }
+        try {
+            val content = (noticePopup?.contentView as? TextView) ?: TextView(this).apply {
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                maxWidth = resources.displayMetrics.widthPixels - dp(32)
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.parseColor("#202124"))
+                }
+                setTextColor(Color.parseColor("#FFFFFF"))
+            }
+            content.text = msg
+            val popup = noticePopup ?: run {
+                val p = PopupWindow(
+                    content,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    false
+                )
+                p.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                p.elevation = dp(8).toFloat()
+                p.isTouchable = false
+                p.setOnDismissListener { if (noticePopup === p) noticePopup = null }
+                noticePopup = p
+                p
+            }
+            content.measure(
+                View.MeasureSpec.makeMeasureSpec(resources.displayMetrics.widthPixels - dp(32), View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val w = content.measuredWidth
+            val h = content.measuredHeight
+            val anchorLoc = IntArray(2)
+            anchor.getLocationOnScreen(anchorLoc)
+            val screenW = resources.displayMetrics.widthPixels
+            val desiredLeft = (screenW / 2 - w / 2).coerceIn(dp(4), (screenW - w - dp(4)).coerceAtLeast(dp(4)))
+            val xOff = desiredLeft - anchorLoc[0]
+            val yOff = -(anchor.height + h + dp(8))
+            if (popup.isShowing) popup.update(anchor, xOff, yOff, w, h)
+            else popup.showAsDropDown(anchor, xOff, yOff)
+            pendingNoticeMsg = null
+            noticeRetryCount = 0
+            noticeDismissRunnable?.let { voiceDotsHandler.removeCallbacks(it) }
+            val r = Runnable { dismissNoticeBanner() }
+            noticeDismissRunnable = r
+            voiceDotsHandler.postDelayed(r, if (msg.length > 60) 3500 else 2000)
+        } catch (e: Exception) {
+            // anchor এখনো window-এ attach হয়নি (BadToken) —
+            // নোটিশ হারাবে না, একটু পরে আবার চেষ্টা করো।
+            pendingNoticeMsg = msg
+            scheduleNoticeRetry()
+        }
+    }
+
+    private fun scheduleNoticeRetry() {
+        if (noticeRetryCount >= 3) {
+            pendingNoticeMsg = null
+            noticeRetryCount = 0
+            return
+        }
+        noticeRetryCount++
+        voiceDotsHandler.postDelayed(Runnable {
+            val msg = pendingNoticeMsg ?: return@Runnable
+            showNoticeBanner(msg)
+        }, 300)
+    }
+
+    private fun dismissNoticeBanner() {
+        noticeDismissRunnable?.let { voiceDotsHandler.removeCallbacks(it) }
+        noticeDismissRunnable = null
+        try { noticePopup?.dismiss() } catch (e: Exception) { }
+        noticePopup = null
+        pendingNoticeMsg = null
     }
 
     // ---------- colours / theme (Gboard-like, v2.1) ----------
@@ -958,6 +1110,17 @@ class NexaKeyboardService : InputMethodService() {
         voiceNoInputActive = false
         voiceNoInputRunnable?.let { voiceDotsHandler.removeCallbacks(it) }
         voiceNoInputRunnable = null
+        // v2.7.30 (১) — রিবিল্ডে পুরনো anchor-এর ব্যানার
+        // সরাও (পপআপ উইন্ডোটা শুধু); মেসেজটা হারাবে না —
+        // নতুন anchor-এ আবার দেখাবে (নিচে retry)।
+        if (noticePopup?.isShowing == true) {
+            pendingNoticeMsg = (noticePopup?.contentView as? TextView)?.text?.toString()
+            scheduleNoticeRetry()
+        }
+        try { noticePopup?.dismiss() } catch (e: Exception) { }
+        noticePopup = null
+        noticeDismissRunnable?.let { voiceDotsHandler.removeCallbacks(it) }
+        noticeDismissRunnable = null
         pendingRowRefresh = false
         pendingKeyboardRefresh = false
         val root = LinearLayout(this).apply {
@@ -3613,7 +3776,7 @@ class NexaKeyboardService : InputMethodService() {
         val shortcut = dictDraftShortcut.trim()
         val word = dictDraftWord.trim()
         if (shortcut.isEmpty() || word.isEmpty()) {
-            Toast.makeText(this, "Enter both a shortcut and a word", Toast.LENGTH_SHORT).show()
+            toast("Enter both a shortcut and a word")
             return
         }
         val updated = SettingsStore.dictionaryEntries(this).toMutableList()
@@ -4755,7 +4918,7 @@ class NexaKeyboardService : InputMethodService() {
                     return
                 }
                 SpecialKey.EMOJI -> {
-                    Toast.makeText(this, "Save or cancel the dictionary entry first", Toast.LENGTH_SHORT).show()
+                    toast("Save or cancel the dictionary entry first")
                     return
                 }
                 SpecialKey.ABC -> {
@@ -5282,7 +5445,7 @@ class NexaKeyboardService : InputMethodService() {
                 is GeminiClient.GeminiResult.Fail -> {
                     // v2.7.5 — ব্যর্থতা নীরবে নয়: লম্বা টোস্টে
                     // কারণসহ জানাও, তারপর ফোনের ভয়েসে ফেরো।
-                    Toast.makeText(this, "Gemini audio failed (${result.reason}) — try speaking again with phone voice typing", Toast.LENGTH_LONG).show()
+                    toast("Gemini audio failed (${result.reason}) — try speaking again with phone voice typing")
                     startRecognizerVoiceTyping()
                 }
             }
@@ -6008,7 +6171,7 @@ class NexaKeyboardService : InputMethodService() {
             // কী নেই — প্রতি সেগমেন্টে লোকাল যতিচিহ্ন বসিয়ে বসাও।
             // v2.7.5 — নীরবে নয়: কী না থাকায় AI refine হয়নি,
             // শোনা লেখাটাই বসেছে — স্পষ্ট করে জানাও।
-            Toast.makeText(this, "No Gemini key — voice text kept as heard (set a key in Settings for AI refine)", Toast.LENGTH_LONG).show()
+            toast("No Gemini key — voice text kept as heard (set a key in Settings for AI refine)")
             // v2.7.20 (1) — no-key sync commit: never commit
             // after a cancel (this path had no session guard).
             if (commitSessionAtEntry != voiceCommitSession) {
@@ -6052,7 +6215,7 @@ class NexaKeyboardService : InputMethodService() {
                 pushUndoSnapshot()
                 target.commitText("${refinedParts.joinToString(" ")} ", 1)
                 if (anyRefineFailed) {
-                    Toast.makeText(this, "Part of AI refine failed — the original text was kept for that part", Toast.LENGTH_LONG).show()
+                    toast("Part of AI refine failed — the original text was kept for that part")
                 }
                 updateSuggestions()
                 return
@@ -6113,7 +6276,7 @@ class NexaKeyboardService : InputMethodService() {
                     target.commitText("${punctuateVoiceBuffer(chunkSegments, isBangla)} ", 1)
                     // v2.7.5 — ব্যর্থতা নীরবে নয়: লম্বা টোস্টে
                     // কারণসহ জানাও (আসল লেখাটাই বসেছে)।
-                    Toast.makeText(this, "AI refine failed (${result.reason}) — original text kept", Toast.LENGTH_LONG).show()
+                    toast("AI refine failed (${result.reason}) — original text kept")
                 }
             }
             updateSuggestions()
@@ -6391,7 +6554,7 @@ class NexaKeyboardService : InputMethodService() {
             when (result) {
                 is GeminiClient.GeminiResult.Ok -> replaceTranslateTarget(result.text, isSelection, length)
                 is GeminiClient.GeminiResult.Fail -> {
-                    Toast.makeText(this, "Translate failed (${result.reason}) — text kept", Toast.LENGTH_LONG).show()
+                    toast("Translate failed (${result.reason}) — text kept")
                 }
             }
         }
@@ -6672,20 +6835,10 @@ class NexaKeyboardService : InputMethodService() {
         }
         updateClipboardChip()
         updateStripState()
-        updateShiftKeyVisual()
-        // v2.7.7 (১৫) — শিফটের অবস্থা বদলালে (যেমন "."-এর
-        // পর অটো-শিফট চালু হলে, বা প্রথম অক্ষর বসে অটো-শিফট
-        // বন্ধ হলে) অক্ষরের লেবেলও জায়গাতেই বদলাবে —
-        // Gboard-ধাঁচে বড়/ছোট হাতের দেখানো।
-        // v2.7.8 (৫) — সারি নতুন করে বানানো নয়: ইংরেজিতে
-        // লেবেলের text জায়গাতেই বদলাও, নইলে দ্রুত দ্বিতীয়
-        // ট্যাপ হারিয়ে যায়; বাংলায় rebuild-ই লাগে।
-        val labelShift = labelShiftActive()
-        if (lastLabelShiftState == null) {
-            lastLabelShiftState = labelShift
-        } else if (lastLabelShiftState != labelShift) {
-            if (mode == Mode.BANGLA) requestRowsRefresh() else refreshLetterLabelsInPlace()
-        }
+        // v2.7.30 (২) — শিফটের চেহারা + লেবেল এক জায়গা
+        // থেকে (refreshShiftVisualIfChanged) — onUpdateSelection-ও
+        // একই হেলপার ডাকে, তাই তীর/লেবেল/টাইপ সবসময় মেলে।
+        refreshShiftVisualIfChanged()
     }
 
     /** v2.7.7 — ইউনিফায়েড স্ট্রিপের অবস্থা (৩/৪/৫ নম্বর):
