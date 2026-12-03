@@ -220,6 +220,10 @@ class NexaKeyboardService : InputMethodService() {
     // (ImageView + TextView): আইকন আর লেখা লাগোয়া, একসাথে
     // মাঝখানে; লেখাটা বোল্ড। TextView-টা আলাদা ফিল্ডে।
     private var clipboardChipTextView: TextView? = null
+    // v2.7.32 (1) - ক্লিপবোর্ড শুধু বদলালেই আবার পড়ো: updateClipboardChip()
+    // প্রতিটা updateSuggestions()-এ primaryClip পড়ত (IPC) — এখন
+    // clipboardChipDirty না হলে পড়া হয় না।
+    private var clipboardChipDirty = true
     private var clipboardFullText: String? = null
     // v2.7.7 — ইউনিফায়েড স্ট্রিপের ভিউ (৩/৪/৫/৬): টুলবারের
     // মাঝের কন্টেইনার — অবস্থা অনুযায়ী এতে ওয়ার্ড সাজেশন,
@@ -362,6 +366,7 @@ class NexaKeyboardService : InputMethodService() {
     private val clipboardListener =
         ClipboardManager.OnPrimaryClipChangedListener {
             lastPastedClipboardText = null
+            clipboardChipDirty = true
             // v2.7.0 — THE FIX for "copies don't stay": the old
             // listener never SAVED the new clip — history was only
             // written when the clipboard panel opened or a paste
@@ -1114,6 +1119,7 @@ class NexaKeyboardService : InputMethodService() {
         clipboardChipView = null
         clipboardChipTextView = null
         clipboardFullText = null
+        clipboardChipDirty = true
         letterKeyViews.clear()
         keyViewDefs.clear()
         dictShortcutField = null
@@ -1384,6 +1390,7 @@ class NexaKeyboardService : InputMethodService() {
                 setOnClickListener { onClipboardChipClicked() }
                 setOnLongClickListener {
                     lastPastedClipboardText = clipboardFullText
+                    clipboardChipDirty = true
                     clipboardFullText = null
                     updateSuggestions()
                     true
@@ -2581,6 +2588,8 @@ class NexaKeyboardService : InputMethodService() {
 
     private fun toolbarItemIconRes(item: String): Int? = when (item) {
         "tone" -> R.drawable.ic_tone
+        "grammar" -> R.drawable.ic_grammar
+        "askai" -> R.drawable.ic_askai
         "clipboard" -> R.drawable.ic_clipboard
         "paste" -> R.drawable.ic_paste
         "settings" -> R.drawable.ic_settings
@@ -2597,9 +2606,9 @@ class NexaKeyboardService : InputMethodService() {
 
     // v2.7.4 — Rewrite/Undo/Redo আর গ্লিফ নয়, vector আইকন
     // (toolbarItemIconRes দেখো) — তাই এখান থেকে বাদ।
+    // v2.7.32 (2) - Grammar/Ask AI-ও এখন vector আইকন (ic_grammar /
+    // ic_askai) — গ্লিফ আর নেই, তাই এখানে কিছু থাকে না।
     private fun toolbarItemGlyph(item: String): String? = when (item) {
-        "grammar" -> "✎"
-        "askai" -> "✦"
         else -> null
     }
 
@@ -2700,15 +2709,12 @@ class NexaKeyboardService : InputMethodService() {
 
     private fun featureCard(item: String): LinearLayout {
         val type = toolbarItemType(item)
+        // v2.7.32 (5) — কার্ডের ধূসর ব্যাকগ্রাউন্ড নেই — ট্রান্সপারেন্ট;
+        // শুধু আইকন + লেবেল থাকে।
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(4), dp(10), dp(4), dp(10))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(10).toFloat()
-                setColor(specialBg())
-            }
         }
         card.addView(toolbarItemIconView(item))
         card.addView(TextView(this).apply {
@@ -3364,30 +3370,26 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun addDictionaryListRows(panel: LinearLayout) {
-        // ---- Header: back icon + title + Add ----
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // ---- Header (v2.7.32 (3)): ব্যাক তীর নেই — টাইটেল বামে,
+        // "+ Add" মাঝখানে (সেন্টার), ✕ ডানে (ক্লোজ উইন্ডো)।
+        val header = FrameLayout(this).apply {
             setPadding(dp(8), dp(2), dp(8), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
-        header.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_back_arrow_filled)
-            setColorFilter(textColor())
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(8), dp(6), dp(10), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
-            setOnClickListener {
-                mode = lastLangMode
-                toolbarPanelOpen = false
-                refreshKeyboard()
-            }
-        })
+        // v2.7.32 (3) — ব্যাক তীর (←) তোলা হলো।
         header.addView(TextView(this).apply {
             text = "Dictionary"
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textColor())
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.START or Gravity.CENTER_VERTICAL
+            )
         })
         // "+ Add" only on the manual tab (Learned entries are
         // saved from the suggestion strip, not typed here).
@@ -3397,6 +3399,11 @@ class NexaKeyboardService : InputMethodService() {
                 textSize = 15f
                 setTextColor(textColor())
                 setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+                )
                 setOnClickListener {
                     dictAddMode = true
                     dictAddSymbols = false
@@ -3410,6 +3417,24 @@ class NexaKeyboardService : InputMethodService() {
                 }
             })
         }
+        // ✕ — ক্লোজ উইন্ডো: প্যানেল বন্ধ করে মেইন কীবোর্ডে ফিরে
+        // (আগের ←-এর কাজটাই করে)।
+        header.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 18f
+            setTextColor(textColor())
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.END or Gravity.CENTER_VERTICAL
+            )
+            setOnClickListener {
+                mode = lastLangMode
+                toolbarPanelOpen = false
+                refreshKeyboard()
+            }
+        })
         panel.addView(header)
         // v2.7.20 (3) — dictionary tabs: "Dictionary" (manual,
         // as before) and "Learned Dictionary" (saved emails /
@@ -3848,37 +3873,61 @@ class NexaKeyboardService : InputMethodService() {
         }
         root.addView(panel)
 
-        // ---- Header: back icon + title + on/off switch + Clear + edit ----
+        // ---- Header (v2.7.32 (4)): ব্যাক বাটন নেই — টাইটেল, তারপরই
+        // চিকন মনোক্রোম সুইচ, তারপর Clear, Edit, ✕ (ক্লোজ উইন্ডো) ----
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(2), dp(8), dp(6))
         }
-        // v2.7.7 (১২) — ব্যাক বাটন: '←' টেক্সট নয়, ব্যাকস্পেস-
-        // ধাঁচের আউটলাইন + ভরা তীরের ভেক্টর আইকন; চাপলে
-        // মেইন কীবোর্ডে (আগের লেআউটে) ফিরে আসে।
-        header.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_back_arrow_filled)
-            setColorFilter(textColor())
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(8), dp(6), dp(10), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
-            setOnClickListener {
-                mode = lastLangMode
-                clipboardEditMode = false
-                toolbarPanelOpen = false
-                refreshKeyboard()
-            }
-        })
+        // v2.7.32 (4) — ব্যাক বাটন (←) তোলা হলো।
         header.addView(TextView(this).apply {
             text = "Clipboard"
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textColor())
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         })
+        // v2.7.32 (4) — চিকন মনোক্রোম সুইচ (ডিফল্ট Switch মোটা আর
+        // নীল — বাদ): ছোট ট্র্যাক (আউটলাইন) + ভরা বৃত্ত থাম্ব,
+        // রানটাইমের টেক্সট রঙে — ডার্ক/লাইট দুটোতেই মানায়।
         header.addView(Switch(this).apply {
             isChecked = SettingsStore.isClipboardEnabled(this@NexaKeyboardService)
+            val onFill = Color.argb(
+                64, Color.red(textColor()), Color.green(textColor()), Color.blue(textColor())
+            )
+            trackDrawable = android.graphics.drawable.StateListDrawable().apply {
+                addState(
+                    intArrayOf(android.R.attr.state_checked),
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(10).toFloat()
+                        setColor(onFill)
+                        setStroke(dp(1), textColor())
+                        setSize(dp(36), dp(20))
+                    }
+                )
+                addState(
+                    intArrayOf(),
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(10).toFloat()
+                        setColor(Color.TRANSPARENT)
+                        setStroke(dp(1), textColor())
+                        setSize(dp(36), dp(20))
+                    }
+                )
+            }
+            thumbDrawable = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(textColor())
+                setSize(dp(18), dp(18))
+            }
+            switchMinWidth = dp(36)
+            setPadding(0, 0, 0, 0)
             setOnCheckedChangeListener { _, checked ->
                 SettingsStore.setClipboardEnabled(this@NexaKeyboardService, checked)
                 clipboardEditMode = false
@@ -3888,6 +3937,10 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.7 (১১) — প্যানেলেই 'Clear clipboard history':
         // এক চাপে আনপিন করা হিস্ট্রি মুছে যাবে (পিন করা
         // আইটেম থাকবে); Undo বারে ফেরানো যাবে।
+        // v2.7.32 (4) — টাইটেল+সুইচ বামে, Clear/Edit/✕ ডানে।
+        header.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 0, 1f)
+        })
         header.addView(TextView(this).apply {
             text = "Clear"
             textSize = 14f
@@ -3895,13 +3948,42 @@ class NexaKeyboardService : InputMethodService() {
             setPadding(dp(10), dp(8), dp(10), dp(8))
             setOnClickListener { clearClipboardHistoryFromPanel() }
         })
+        // Edit: ক্লিপবোর্ড + পেনসিল আইকন (মুরাদের বাছাই); এডিট
+        // মোডে আগের মতোই "Done" লেখা।
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_clipboard_pencil)
+            setColorFilter(textColor())
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            visibility = if (clipboardEditMode) View.GONE else View.VISIBLE
+            setOnClickListener {
+                clipboardEditMode = !clipboardEditMode
+                refreshKeyboard()
+            }
+        })
         header.addView(TextView(this).apply {
-            text = if (clipboardEditMode) "Done" else "✎"
+            text = "Done"
+            textSize = 18f
+            setTextColor(textColor())
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            visibility = if (clipboardEditMode) View.VISIBLE else View.GONE
+            setOnClickListener {
+                clipboardEditMode = !clipboardEditMode
+                refreshKeyboard()
+            }
+        })
+        // ✕ — ক্লোজ উইন্ডো (v2.7.32 (4)): প্যানেল বন্ধ করে মেইন
+        // কীবোর্ডে ফিরে (আগের ←-এর কাজটাই করে)।
+        header.addView(TextView(this).apply {
+            text = "✕"
             textSize = 18f
             setTextColor(textColor())
             setPadding(dp(14), dp(8), dp(14), dp(8))
             setOnClickListener {
-                clipboardEditMode = !clipboardEditMode
+                mode = lastLangMode
+                clipboardEditMode = false
+                toolbarPanelOpen = false
                 refreshKeyboard()
             }
         })
@@ -4107,6 +4189,7 @@ class NexaKeyboardService : InputMethodService() {
                 currentInputConnection?.commitText(item.text, 1)
                 SettingsStore.addClipboardItem(this@NexaKeyboardService, item.text)
                 lastPastedClipboardText = item.text
+                clipboardChipDirty = true
                 mode = lastLangMode
                 toolbarPanelOpen = false
                 clipboardEditMode = false
@@ -5284,6 +5367,7 @@ class NexaKeyboardService : InputMethodService() {
         SettingsStore.addClipboardItem(this, text)
         // v2.5.14 — টুলবারের 📥 দিয়ে পেস্ট করলেও চিপে আর দেখাবে না।
         lastPastedClipboardText = text
+        clipboardChipDirty = true
         updateSuggestions()
     }
 
@@ -6558,8 +6642,18 @@ class NexaKeyboardService : InputMethodService() {
     // ---------- suggestions ----------
 
     private fun currentWord(): String {
-        val text = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString()
-            ?: return ""
+        val text = try {
+            currentInputConnection?.getTextBeforeCursor(40, 0)?.toString()
+        } catch (_: Exception) {
+            null
+        } ?: return ""
+        return currentWordFrom(text)
+    }
+
+    // v2.7.32 (1) - ফিল্ডের লেখা থেকে চলতি শব্দ: updateSuggestions()
+    // একবার পড়া ১০০-অক্ষরের লেখা থেকেও এটাই ব্যবহার হয় (শেষ ৪০)।
+    private fun currentWordFrom(before: String?): String {
+        val text = before ?: return ""
         val idx = text.indexOfLast {
             it == ' ' || it == '\n' || it == '\t' || it == ',' ||
                 it == '.' || it == '।' || it == '!' || it == '?'
@@ -6628,7 +6722,15 @@ class NexaKeyboardService : InputMethodService() {
     /** চলতি শব্দটা শেখো — স্পেস/দাঁড়ি/এন্টার চাপার ঠিক আগে ডাকো (শব্দটা এখনো ফিল্ডে আছে)। */
     private fun learnCurrentWord() {
         if (!SettingsStore.isLearnEnabled(this)) return
-        val word = currentWord()
+        // v2.7.32 (1) - ফিল্ডের লেখা একবারই পড়ো (১০০ অক্ষর): চলতি
+        // শব্দ (শেষ ৪০), পড়া-যায়-কিনা, আর পুরো টোকেন — তিনটেই
+        // এই এক read থেকে। null (WhatsApp) মানে word "" + অপঠনযোগ্য।
+        val beforeText = try {
+            currentInputConnection?.getTextBeforeCursor(100, 0)?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        val word = currentWordFrom(beforeText?.takeLast(40))
         if (word.isEmpty()) return
         learnCommittedWord(word, wordBeforeCurrentWord(word))
     }
@@ -6638,8 +6740,12 @@ class NexaKeyboardService : InputMethodService() {
         ensureLearnedLoaded()
         val lower = prefix.lowercase()
         val capitalised = prefix.isNotEmpty() && prefix[0].isUpperCase()
-        return learnedWordsCache!!.values
-            .filter { it.word.lowercase().startsWith(lower) && it.word.lowercase() != lower }
+        // v2.7.32 (1) - ক্যাশের কি-ই ছোট হাতের শব্দ (associateBy-তে
+        // বানানো) — কি দিয়ে মেলাও, প্রতিটা এন্ট্রি নতুন করে
+        // lowercase() নয়। আউটপুট আগের হুবহু।
+        return learnedWordsCache!!
+            .filter { it.key.startsWith(lower) && it.key != lower }
+            .values
             .sortedByDescending { it.count }
             .take(3)
             .map { if (capitalised) it.word.replaceFirstChar { c -> c.uppercaseChar() } else it.word }
@@ -6666,7 +6772,16 @@ class NexaKeyboardService : InputMethodService() {
         // (updateStripState); SuggestionEngine-এর লজিক অক্ষত।
         val isBangla = mode == Mode.BANGLA
         val enabled = if (isBangla) autocorrectBangla else autocorrectEnglish
-        val word = currentWord()
+        // v2.7.32 (1) — ফিল্ডের লেখা একবারই পড়ো (১০০ অক্ষর): চলতি
+        // শব্দ (শেষ ৪০), পড়া-যায়-কিনা, আর পুরো টোকেন — তিনটেই
+        // এই এক read থেকে। null (WhatsApp) মানে word "" + অপঠনযোগ্য।
+        val beforeText = try {
+            currentInputConnection?.getTextBeforeCursor(100, 0)?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        val word = currentWordFrom(beforeText?.takeLast(40))
+        val fieldReadable = beforeText != null
         // v2.7.28 (১) — L4 bootstrap ঠিক: latch-এর
         // early-return-এর আগেই ক্লিপবোর্ড পড়ো — নইলে
         // latch আর্ম থাকলে (fresh open / WhatsApp সার্চ)
@@ -6687,7 +6802,7 @@ class NexaKeyboardService : InputMethodService() {
         // সাজেশন অবস্থায় আটকে রাখত ("m" আটকে থাকা)। পড়া
         // না গেলে টাইপিং-অবস্থা সাফ করো — টুলবার দৃশ্যমান
         // থাকে, স্ট্রিপ আটকায় না।
-        if (word.isEmpty() && !isFieldTextReadable()) {
+        if (word.isEmpty() && !fieldReadable) {
             stripTypingActive = false
             // v2.7.26 (L3) — অপঠনযোগ্য ফিল্ডে মেনুতে ফিরলেও
             // latch বসাও (ডিলিট/ব্যাক-হোল্ডের tick-এও ফিরবে না)।
@@ -6697,7 +6812,7 @@ class NexaKeyboardService : InputMethodService() {
         // শুরুতেই স্পষ্টভাবে সব সাজেশন-ভিউ মুছে দাও
         // (স্লট-লুপের ওপর ভরসা নয় — stale "m" যেন আর
         // দেখাতে না পারে)।
-        if (word.isEmpty() && !isFieldTextReadable()) {
+        if (word.isEmpty() && !fieldReadable) {
             for (v in suggestionViews) v.text = ""
             dictCenterView?.text = ""
             dictCenterSlot = null
@@ -6744,7 +6859,7 @@ class NexaKeyboardService : InputMethodService() {
         // নেই: পুরো টোকেন শুধু Learned সাজেশনের prefix-মিলে
         // লাগে (নিচে learnedEntry)। সেভ এখন শুধু সাজেশন
         // long-press-এ (onSuggestionSlotLongClicked)।
-        val fullToken = fullTokenBeforeCursor()
+        val fullToken = extractFullToken(beforeText ?: "")
         // Prefix typed: a matching Learned entry shows whole
         // (in the slot after the manual expansion).
         val learnedEntry: String? = if (learnOn) learnedSuggestionFor(fullToken, learnedDictionaryEntries) else null
@@ -6985,7 +7100,7 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.24 (১) — লেখাটা এখন center-এর voiceNoInputView-এ
         // (ভয়েস ইউনিটে নয়): এক লাইনে, মাঝখানে; সেন্টারের
         // চওড়ায় না ধরলে ১৪sp (তারপর ১২sp)।
-        val noInputText = "কোনো ভয়েস ইনপুট পাওয়া যায়নি।"
+        val noInputText = "কোনো ভয়েস ইনপুট পাওয়া যায়নি..."
         voiceNoInputView?.text = noInputText
         voiceNoInputView?.textSize = fitSingleLineSize(noInputText, centerWidthPx(), bold = true)
         val r = Runnable {
@@ -7077,6 +7192,10 @@ class NexaKeyboardService : InputMethodService() {
      */
     private fun updateClipboardChip() {
         val chipText = clipboardChipTextView ?: return
+        // v2.7.32 (1) - ক্লিপবোর্ড না বদলালে (dirty নয়) আবার পড়ো না —
+        // আগের clipboardFullText/চিপের লেখাই থাকে।
+        if (!clipboardChipDirty) return
+        clipboardChipDirty = false
         val text = try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
@@ -7149,6 +7268,7 @@ class NexaKeyboardService : InputMethodService() {
         SettingsStore.addClipboardItem(this, text)
         // v2.5.14 — পেস্ট হয়ে গেল: চিপে আর দেখাবে না।
         lastPastedClipboardText = text
+        clipboardChipDirty = true
         updateSuggestions()
     }
 

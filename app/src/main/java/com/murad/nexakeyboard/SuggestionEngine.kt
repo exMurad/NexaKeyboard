@@ -403,13 +403,22 @@ object SuggestionEngine {
         return false
     }
 
+    // v2.7.32 (1) - ছোট হাতের তালিকা একবারই বানাও: suggest() প্রতিটা
+    // কি-স্ট্রোকে ২০২০ শব্দ নতুন করে lowercase() করত — এখন lazy-তে
+    // একবারই তৈরি হয়, তারপর শুধু পড়া হয়। আউটপুট আগের হুবহু।
+    private val englishPairs: List<Pair<String, String>> by lazy { englishWords.map { it to it.lowercase() } }
+    private val banglaPairs: List<Pair<String, String>> by lazy { banglaWords.map { it to it.lowercase() } }
+
+    private data class FuzzyCand(val word: String, val dist: Int, val kind: Int, val prefixLen: Int)
+
     fun suggest(word: String, bangla: Boolean): List<String> {
         if (word.isEmpty()) return emptyList()
-        val pool = if (bangla) banglaWords else englishWords
+        val pool = if (bangla) banglaPairs else englishPairs
         val lower = word.lowercase()
         // ১. prefix-মিল (এখন case-insensitive — বাক্যের শুরুতে
         // ক্যাপিটাল লিখলেও মিলবে: "Bes" → "best")।
-        val prefix = pool.filter { it.lowercase().startsWith(lower) && it.lowercase() != lower }
+        val prefixPairs = pool.filter { it.second.startsWith(lower) && it.second != lower }
+        val prefix = prefixPairs.map { it.first }
         // ২. fuzzy — prefix-মিল ৩টার কম হলেই খুঁজবে (নইলে
         // প্রতিটা কি-স্ট্রোকে পুরো তালিকা স্ক্যানের খরচ বাড়ত)।
         // টাইপ করা শব্দ ৩ অক্ষরের কম হলে fuzzy নয় (খুব নয়েজি)।
@@ -419,13 +428,12 @@ object SuggestionEngine {
         // টাইপ করা শব্দটাই ঠিক শব্দ হলে fuzzy নয় (নইলে
         // "hello" লিখলেও "help" দেখাত); prefix-কমপ্লিশন
         // ("good" → "goodbye") তখনও থাকে।
-        val exactWord = pool.any { it.lowercase() == lower }
+        val exactWord = pool.any { it.second == lower }
         val fuzzy = if (prefix.size < 3 && lower.length >= 3 && !exactWord) {
             val maxDist = if (lower.length <= 4) 1 else 2
             pool.asSequence()
-                .filter { it.lowercase() != lower && !prefix.contains(it) }
-                .mapNotNull { cand ->
-                    val candLower = cand.lowercase()
+                .filter { it.second != lower && !prefix.contains(it.first) }
+                .mapNotNull { (cand, candLower) ->
                     // (ক) পুরো শব্দের দূরত্ব: "Besy" → "Best" (১);
                     // পাশাপাশি দুই অক্ষর উল্টানোও ১ ধরা হয়
                     // ("wrod" → "word")।
@@ -444,16 +452,16 @@ object SuggestionEngine {
                     // kind ০ = পুরো শব্দের মিল, ১ = শুধু prefix-মিল
                     // (একই দূরত্বে পুরো শব্দের মিল আগে আসে)।
                     val kind = if (fullD != null && fullD <= (pre ?: Int.MAX_VALUE)) 0 else 1
-                    Triple(cand, d, kind)
+                    FuzzyCand(cand, d, kind, commonPrefixLength(lower, candLower))
                 }
                 .sortedWith(
                     compareBy(
-                        { it.second },
-                        { it.third },
-                        { -commonPrefixLength(lower, it.first.lowercase()) }
+                        { it.dist },
+                        { it.kind },
+                        { -it.prefixLen }
                     )
                 )
-                .map { it.first }
+                .map { it.word }
                 .take(3 - prefix.size)
                 .toList()
         } else {
@@ -467,8 +475,8 @@ object SuggestionEngine {
      *  ব্যবহার হয়: জানা শব্দ বোল্ড, অজানা নরমাল। */
     fun isKnownWord(word: String): Boolean {
         val lower = word.lowercase()
-        return englishWords.any { it.lowercase() == lower } ||
-            banglaWords.any { it.lowercase() == lower }
+        return englishPairs.any { it.second == lower } ||
+            banglaPairs.any { it.second == lower }
     }
 }
 
