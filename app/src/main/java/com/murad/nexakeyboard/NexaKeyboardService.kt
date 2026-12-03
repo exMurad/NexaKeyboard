@@ -1548,15 +1548,18 @@ class NexaKeyboardService : InputMethodService() {
      *  v2.7.3 — গ্লিফ বাটন (Grammar/Ask AI/Rewrite/Undo/Redo) আগে
      *  15f ছিল — 24dp ভেক্টর আইকনের (যেমন ক্লিপবোর্ড) চেয়ে অনেক
      *  ছোটো দেখাত; এখন 24f — আইকন বাটনগুলোর সমান বড়ো। */
-    // v2.7.28 (৬) — টুলবার আইকনের ট্যাপ-ফিডব্যাক: চাপলে
-    // আইকনের পেছনে সংক্ষিপ্ত ধূসর গোল ripple (Gboard-ধাঁচে)।
-    // মাইক বাদ — মাইক স্পেশাল, ripple=false দিয়ে বানানো হয়।
-    private fun toolbarRippleBg(oval: Boolean): android.graphics.drawable.RippleDrawable {
+    // v2.7.34 (4) — টুলবার ট্যাপ-ফিডব্যাকের শেপ সেটিংসের keyShape
+    // মানে (Rounded → 10dp গোল কোণা, Square → 0 — কিবোর্ডের
+    // কি-প্রেসের ব্যাকগ্রাউন্ডের মতোই)। আগের oval মাস্ক চওড়া
+    // বাটন সেলে টেনে ডিম্বাকার হতো (মুরাদ, 4 Dec 03:52) — oval
+    // পুরো তোলা হলো। মাইক বাদ — মাইক স্পেশাল, ripple=false দিয়ে
+    // বানানো হয়।
+    private fun toolbarRippleBg(): android.graphics.drawable.RippleDrawable {
         val color = if (darkTheme) Color.argb(0x66, 0x9A, 0xA0, 0xA6)
             else Color.argb(0x55, 0x5F, 0x63, 0x68)
         val mask = GradientDrawable().apply {
-            shape = if (oval) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
-            if (!oval) cornerRadius = dp(10).toFloat()
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = if (keyShape == "square") 0f else dp(10).toFloat()
             setColor(Color.WHITE)
         }
         return android.graphics.drawable.RippleDrawable(
@@ -1571,7 +1574,7 @@ class NexaKeyboardService : InputMethodService() {
             isAllCaps = false
             minimumHeight = 0
             setTextColor(textColor())
-            background = if (ripple) toolbarRippleBg(oval = false) else null
+            background = if (ripple) toolbarRippleBg() else null
             setPadding(0, 0, 0, 0)
             setOnClickListener { onClick() }
         }
@@ -1596,7 +1599,7 @@ class NexaKeyboardService : InputMethodService() {
             setImageResource(iconRes)
             setColorFilter(textColor())
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            background = if (ripple) toolbarRippleBg(oval = true) else null
+            background = if (ripple) toolbarRippleBg() else null
             setPadding(dp(iconPaddingDp), dp(iconPaddingDp), dp(iconPaddingDp), dp(iconPaddingDp))
             setOnClickListener { onClick() }
         }
@@ -2715,6 +2718,9 @@ class NexaKeyboardService : InputMethodService() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(4), dp(10), dp(4), dp(10))
+            // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড (keyShape
+            // অনুযায়ী রাউন্ড/স্কয়ার), টুলবার আইকনের মতোই।
+            background = toolbarRippleBg()
         }
         card.addView(toolbarItemIconView(item))
         card.addView(TextView(this).apply {
@@ -3399,6 +3405,8 @@ class NexaKeyboardService : InputMethodService() {
                 textSize = 15f
                 setTextColor(textColor())
                 setPadding(dp(10), dp(8), dp(10), dp(8))
+                // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড।
+                background = toolbarRippleBg()
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -3424,6 +3432,8 @@ class NexaKeyboardService : InputMethodService() {
             textSize = 18f
             setTextColor(textColor())
             setPadding(dp(14), dp(8), dp(14), dp(8))
+            // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড, তারপর ক্লোজ।
+            background = toolbarRippleBg()
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -3891,9 +3901,14 @@ class NexaKeyboardService : InputMethodService() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         })
-        // v2.7.32 (4) — চিকন মনোক্রোম সুইচ (ডিফল্ট Switch মোটা আর
-        // নীল — বাদ): ছোট ট্র্যাক (আউটলাইন) + ভরা বৃত্ত থাম্ব,
-        // রানটাইমের টেক্সট রঙে — ডার্ক/লাইট দুটোতেই মানায়।
+        // v2.7.34 (6b) — "Clipboard" লেখা আর সুইচের মাঝে ফাঁক
+        // (আগে একবারে লেগে থাকত)।
+        header.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(10), 0)
+        })
+        // v2.7.34 (6a) — দাগের মতো চিকন সুইচ (মুরাদ, 4 Dec 03:59):
+        // ট্র্যাক ৪৪×৪dp (আগে ৩৬×২০dp মোটা ছিল), বল ১৪dp (আগে
+        // ১৮dp); অন করলে বল দাগের ডানে, অফ করলে বামে যায়।
         header.addView(Switch(this).apply {
             isChecked = SettingsStore.isClipboardEnabled(this@NexaKeyboardService)
             val onFill = Color.argb(
@@ -3904,29 +3919,29 @@ class NexaKeyboardService : InputMethodService() {
                     intArrayOf(android.R.attr.state_checked),
                     GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(10).toFloat()
+                        cornerRadius = dp(2).toFloat()
                         setColor(onFill)
                         setStroke(dp(1), textColor())
-                        setSize(dp(36), dp(20))
+                        setSize(dp(44), dp(4))
                     }
                 )
                 addState(
                     intArrayOf(),
                     GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(10).toFloat()
+                        cornerRadius = dp(2).toFloat()
                         setColor(Color.TRANSPARENT)
                         setStroke(dp(1), textColor())
-                        setSize(dp(36), dp(20))
+                        setSize(dp(44), dp(4))
                     }
                 )
             }
             thumbDrawable = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(textColor())
-                setSize(dp(18), dp(18))
+                setSize(dp(14), dp(14))
             }
-            switchMinWidth = dp(36)
+            switchMinWidth = dp(44)
             setPadding(0, 0, 0, 0)
             setOnCheckedChangeListener { _, checked ->
                 SettingsStore.setClipboardEnabled(this@NexaKeyboardService, checked)
@@ -3946,16 +3961,22 @@ class NexaKeyboardService : InputMethodService() {
             textSize = 14f
             setTextColor(textColor())
             setPadding(dp(10), dp(8), dp(10), dp(8))
+            // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড।
+            background = toolbarRippleBg()
             setOnClickListener { clearClipboardHistoryFromPanel() }
         })
-        // Edit: ক্লিপবোর্ড + পেনসিল আইকন (মুরাদের বাছাই); এডিট
-        // মোডে আগের মতোই "Done" লেখা।
-        header.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_clipboard_pencil)
-            setColorFilter(textColor())
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+        // v2.7.34 (7) — Edit এখন "Edit" লেখা (Sample 3, মুরাদের
+        // বাছাই, 4 Dec 04:05) — আইকন নয়। আগের ক্লিপবোর্ড+পেনসিল
+        // ImageView অদৃশ্য ছিল (২৮×২৮dp ভিউ + ১৪dp প্যাডিং =
+        // আইকনের জায়গা ০dp) — এই বদলে বাগটাও গেল। "Done" (এডিট
+        // মোডে) একই জায়গায় আসে।
+        header.addView(TextView(this).apply {
+            text = "Edit"
+            textSize = 14f
+            setTextColor(textColor())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড।
+            background = toolbarRippleBg()
             visibility = if (clipboardEditMode) View.GONE else View.VISIBLE
             setOnClickListener {
                 clipboardEditMode = !clipboardEditMode
@@ -3967,6 +3988,8 @@ class NexaKeyboardService : InputMethodService() {
             textSize = 18f
             setTextColor(textColor())
             setPadding(dp(14), dp(8), dp(14), dp(8))
+            // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড।
+            background = toolbarRippleBg()
             visibility = if (clipboardEditMode) View.VISIBLE else View.GONE
             setOnClickListener {
                 clipboardEditMode = !clipboardEditMode
@@ -3980,6 +4003,8 @@ class NexaKeyboardService : InputMethodService() {
             textSize = 18f
             setTextColor(textColor())
             setPadding(dp(14), dp(8), dp(14), dp(8))
+            // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড, তারপর ক্লোজ।
+            background = toolbarRippleBg()
             setOnClickListener {
                 mode = lastLangMode
                 clipboardEditMode = false

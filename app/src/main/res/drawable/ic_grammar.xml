@@ -16,28 +16,32 @@
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:pathData="M3.5,1.5H18.5Q20.5,1.5 20.5,3.5V8.5Q20.5,10.5 18.5,10.5H8L6,12.5L5,10.5H3.5Q1.5,10.5 1.5,8.5V3.5Q1.5,1.5 3.5,1.5Z" />
+    <!-- v2.7.34 (2) — ABC thinner (1.7 -> 1.3) and smaller (height
+         6.2 -> 5), ending at x=13.8: the magnifier ring used to
+         crowd/overlap the B and C (Murad, 4 Dec 03:47 — the ABC
+         could not be read). Bubble, magnifier and check unchanged. -->
     <!-- ABC letters (stroke style, like the reference) -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="1.7"
+        android:strokeWidth="1.3"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M3.6,9.2L5.6,3L7.6,9.2M4.4,7.3H6.8" />
+        android:pathData="M4,8.5L5.5,3.5 7,8.5M4.6,6.8H6.4" />
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="1.7"
+        android:strokeWidth="1.3"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M8.8,9.2V3H10.6A1.5,1.5 0 0,1 10.6,6.1H8.8M10.6,6.1A1.5,1.5 0 0,1 10.6,9.2H8.8" />
+        android:pathData="M8,8.5V3.5H9.6A1.25,1.25 0 0,1 9.6,6H8M9.6,6A1.25,1.25 0 0,1 9.6,8.5H8" />
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="1.7"
+        android:strokeWidth="1.3"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M15.4,4.9A1.9,1.9 0 1,0 15.4,7.3" />
+        android:pathData="M13.8,4.6A1.6,1.6 0 1,0 13.8,7.4" />
     <!-- Magnifier: circle + handle (drawn after ABC, so the ring
          passes over the bubble's right edge like in the reference) -->
     <path
