@@ -126,10 +126,15 @@ class NexaKeyboardService : InputMethodService() {
     // রেজিস্ট্রি: কেস বদলাতে সারি না বানিয়ে এই ভিউগুলোর
     // text জায়গাতেই বদলানো হয় (refreshLetterLabelsInPlace)।
     private val letterKeyViews = mutableListOf<Pair<TextView, KeyDef>>()
-    private var lastShownShiftState: Boolean? = null
-    // v2.7.7 (১৫) — অক্ষরের লেবেল কোন শিফট-অবস্থায় বানানো
-    // হয়েছে (null = এখনো বানানো হয়নি)।
-    private var lastLabelShiftState: Boolean? = null
+    // v2.7.31-SHIFT-REWRITE — Shift-এর চেহারার একটাই দাগ
+    // (তীর + লেবেল একই মুহূর্তের একই হিসাবে দেখানো হয়েছে
+    // কিনা)। আলাদা ক্যাশে (তীরেরটা, লেবেলেরটা) ছিল বলেই দুটো
+    // আলাদা মুহূর্তের হিসাব দেখাত — v2.7.29/v2.7.30-এর
+    // প্যাচেও দুই দিকের গরমিল গেল না, তাই পুরো মেকানিজম
+    // নতুন করে লেখা হলো। null = এখনো দেখানো হয়নি / ভিউ বদলেছে।
+    private var lastShiftVisual: ShiftVisual? = null
+
+    private data class ShiftVisual(val active: Boolean, val locked: Boolean, val labelShift: Boolean)
     // v2.7.5 — ক্যাপস লক (Gboard-ধাঁচে): Shift ডাবল-ক্লিকে চালু;
     // lastShiftTapTime = শেষ Shift ট্যাপের সময় (ডাবল-ক্লিক ধরতে,
     // ৩৫০ms-এর ভেতরে দ্বিতীয় ট্যাপ)। shiftIconView = Shift কি-র
@@ -137,7 +142,6 @@ class NexaKeyboardService : InputMethodService() {
     private var capsLock = false
     private var lastShiftTapTime = 0L
     private var shiftIconView: ImageView? = null
-    private var lastShownCapsLock: Boolean? = null
     // v2.7.5 — ভয়েস ক্যান্সেল (v2.7.6-এ সাজেশন বারের বাটন
     // তুলে দেওয়া হয়েছে — মাইক চেপে ধরলে (লং-প্রেস) ক্যান্সেল
     // হয়); voiceCommitSession = ভয়েস কমিটের সেশন নম্বর —
@@ -654,43 +658,69 @@ class NexaKeyboardService : InputMethodService() {
         pendingNoticeMsg?.let { showNoticeBanner(it) }
     }
 
-    /** v2.7.30 (২) — ফিল্ড/কার্সর বদলালেই শিফটের চেহারা
-     *  আবার হিসাব করো: তীর, কি-র লেবেল আর টাইপ — তিনটেই
-     *  একই effectiveShift() থেকে আসে, কিন্তু আলাদা মুহূর্তে
-     *  হিসাব হলে ফিল্ডের উত্তর (null → "" → লেখা) মাঝখানে
-     *  বদলে যায় — তীর ভরাট অথচ অক্ষর ছোট, বা উল্টোটা হয়।
-     *  সিলেকশন বদল (কার্সর নাড়ানো, লেখা বদল) এতদিন তীর
-     *  আবার হিসাব করতই না — onUpdateSelection ছিল না।
-     *  শুধু শিফটের চেহারা + লেবেল — স্ট্রিপ/latch/
-     *  সাজেশনে হাত নেই, updateSuggestions() ডাকা হয় না। */
+    /** v2.7.31 — ফিল্ড/কার্সর বদলালেই শিফটের চেহারা
+     *  (তীর + কি-র লেবেল) একটাই ফাংশন থেকে আবার হিসাব করো
+     *  (refreshShiftVisual)। সিলেকশন বদল (কার্সর নাড়ানো,
+     *  লেখা বদল) এতদিন তীর আবার হিসাব করতই না — v2.7.30-এ
+     *  onUpdateSelection যোগ হয়েছে। শুধু শিফটের চেহারা +
+     *  লেবেল — স্ট্রিপ/latch/সাজেশনে হাত নেই,
+     *  updateSuggestions() ডাকা হয় না। */
     override fun onUpdateSelection(
         oldSelStart: Int, oldSelEnd: Int,
         newSelStart: Int, newSelEnd: Int,
         candidatesStart: Int, candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        refreshShiftVisualIfChanged()
+        refreshShiftVisual()
     }
 
-    /** v2.7.30 (২) — শিফটের চেহারা + কি-র লেবেল এক
-     *  জায়গা থেকে আবার হিসাব করো (updateSuggestions()-এর
-     *  লেজের লেবেল-ব্লকটাই — ডুপ্লিকেট লজিক নয়, শেয়ার্ড
-     *  হেলপার)। সস্তা আর idempotent: updateShiftKeyVisual()
-     *  অবস্থা না বদলালে আগেই ফেরে; লেবেলও বদলালেই বদলায়।
-     *  input connection ছোঁয়া হয় না বলে লুপ হয় না।
-     *  v2.7.7 (১৫)-এর কারণ: শিফটের অবস্থা বদলালে অক্ষরের
-     *  লেবেলও জায়গাতেই বদলাবে (Gboard-ধাঁচে বড়/ছোট হাতের
-     *  দেখানো)। v2.7.8 (৫): সারি নতুন করে বানানো নয় —
-     *  ইংরেজিতে লেবেলের text জায়গাতেই বদলাও, নইলে দ্রুত
-     *  দ্বিতীয় ট্যাপ হারিয়ে যায়; বাংলায় rebuild-ই লাগে। */
-    private fun refreshShiftVisualIfChanged() {
-        updateShiftKeyVisual()
+    /** v2.7.31-SHIFT-REWRITE — Shift-এর তীর + কি-র লেবেল —
+     *  একটাই ফাংশন, একটাই হিসাব, একটাই দাগ (lastShiftVisual)।
+     *  মুরাদ ৩ ডিসেম্বর ১৮:৩৭-এ পুরো নতুন করে লিখতে বললেন:
+     *  v2.7.29 (খোলার সময় শুধু তীর) আর v2.7.30 (আলাদা
+     *  ক্যাশে) — প্যাচের পর প্যাচেও দুই দিকের গরমিল গেল না
+     *  (একবার তীর ভরাট + লেবেল ছোট, আরেকবার লেবেল বড় +
+     *  তীর খালি) — কারণ তীর আর লেবেল আলাদা ফাংশনে, আলাদা
+     *  ক্যাশে, আলাদা মুহূর্তে হিসাব হতো। এখন effectiveShift()
+     *  আর labelShiftActive() একবার পড়ে একই মান থেকে তীর
+     *  আর লেবেল দুটোই বদলায় — একই সিঙ্ক্রোনাস কলে, ফিল্ডের
+     *  উত্তর মাঝখানে বদলানোর সুযোগ নেই। সস্তা আর idempotent:
+     *  তিনটে মান (active/locked/labelShift) না বদলালে কিছুই
+     *  করে না। স্ট্রিপ/latch/সাজেশনে হাত নেই,
+     *  updateSuggestions() ডাকে না। fromRowRebuild = সারি
+     *  এইমাত্র নতুন করে বানানো হয়েছে — লেবেল বিল্ডেই ঠিক
+     *  আছে, শুধু নতুন ভিউয়ে তীর বসাও (নইলে বাংলায়
+     *  rebuild-এর লুপ হতো)। */
+    private fun refreshShiftVisual(fromRowRebuild: Boolean = false) {
+        val active = effectiveShift()
+        val locked = capsLock
         val labelShift = labelShiftActive()
-        if (lastLabelShiftState == null) {
-            lastLabelShiftState = labelShift
-        } else if (lastLabelShiftState != labelShift) {
-            if (mode == Mode.BANGLA) requestRowsRefresh() else refreshLetterLabelsInPlace()
-        }
+        val shown = lastShiftVisual
+        if (!fromRowRebuild && shown != null &&
+            shown.active == active && shown.locked == locked && shown.labelShift == labelShift) return
+        lastShiftVisual = ShiftVisual(active, locked, labelShift)
+        // তীর — v2.7.19-এর ডিজাইন অপরিবর্তিত: একটাই তীর,
+        // চিকন আউটলাইন, ফাঁকা মাঝখান; চালু থাকলে শুধু ফাঁকাটা
+        // ধূসর ভরে (ic_shift_filled — একই পাথের ফিল + আউটলাইন
+        // একসাথে; লাইটে ic_shift_filled_light), বন্ধ থাকলে শুধু
+        // আউটলাইন; ক্যাপস লকে লক-আইকন। ফিলের রঙ বেক করা বলে
+        // চালু অবস্থায় আইকনের tint সরাতে হয় (নইলে ধূসর ফিলও
+        // textColor হয়ে যেত); বন্ধ/লক অবস্থায় textColor tint।
+        // v2.7.28 (৭) — Shift চেপে ধরে থাকলে ব্যাকগ্রাউন্ড
+        // রিসেট করো না — চাপের shade মুছে যেত।
+        if (!shiftKeyPressedVisual) shiftKeyView?.background = shiftKeyBackground(active)
+        shiftIconView?.setImageResource(
+            if (locked) R.drawable.ic_shift_lock
+            else if (active) (if (darkTheme) R.drawable.ic_shift_filled else R.drawable.ic_shift_filled_light)
+            else R.drawable.ic_shift_outline
+        )
+        if (active && !locked) shiftIconView?.clearColorFilter()
+        else shiftIconView?.setColorFilter(textColor())
+        // লেবেল — একই labelShift মান থেকে। fromRowRebuild-এ
+        // লেবেল বিল্ডেই ঠিক মান দিয়ে বানানো হয়েছে — এখানে
+        // আবার বদলাতে গেলে বাংলায় rebuild-এর লুপ হতো।
+        if (fromRowRebuild) return
+        if (mode == Mode.BANGLA) requestRowsRefresh() else refreshLetterLabelsInPlace(labelShift)
     }
 
     // v2.7.0 — alt পপআপ এখন non-focusable, তাই ব্যাক চাপলে
@@ -1100,10 +1130,8 @@ class NexaKeyboardService : InputMethodService() {
         rowsContainerView = null
         toolbarView = null
         shiftKeyView = null
-        lastShownShiftState = null
-        lastLabelShiftState = null
+        lastShiftVisual = null
         shiftIconView = null
-        lastShownCapsLock = null
         // v2.7.9 (৬) — রিবিল্ডে পুরনো "কোন ভয়েস ইনপুট পাওয়া
         // যায়নি" লেখার দাগ থাকবে না (শুধু দেখানোর অবস্থা —
         // গেট নয়); পুরো রিবিল্ড হলে স্থগিত রিফ্রেশও বাতিল।
@@ -1587,7 +1615,7 @@ class NexaKeyboardService : InputMethodService() {
     // v2.7.29 (৩) — preview বাবল ডিলিট: কি-প্রেসের ধূসর
     // shade-ই ফিডব্যাক (বাবলের পপআপ/ভিউ/ফাংশন সব তোলা)।
     // v2.7.28 (৭) — Shift চেপে ধরে অন্য কি টাইপ করলে
-    // updateShiftKeyVisual() শিফটের ব্যাকগ্রাউন্ড রিসেট করে
+    // refreshShiftVisual() শিফটের ব্যাকগ্রাউন্ড রিসেট করে
     // — চেপে থাকা Shift-এর pressed shade মুছে যেত। এই
     // ফ্ল্যাগ থাকলে রিসেটটা চাপের সময় হয় না।
     private var shiftKeyPressedVisual: Boolean = false
@@ -2433,7 +2461,7 @@ class NexaKeyboardService : InputMethodService() {
                         }
                         // v2.7.8 (১) — Shift: কোনো বর্ডার নেই,
                         // ব্যাকগ্রাউন্ড সবসময় স্বচ্ছ; শুধু তীরের
-                        // আইকন বদলায় (updateShiftKeyVisual)।
+                        // আইকন বদলায় (refreshShiftVisual)।
                         SpecialKey.SHIFT -> shiftKeyBackground(effectiveShift())
                         // v2.7.19 (৪) — সব কি-র বর্ডার তোলা হলো:
                         // Enter/?123-এর হেয়ারলাইন বর্ডার আর নেই —
@@ -3670,7 +3698,7 @@ class NexaKeyboardService : InputMethodService() {
         }
         if (effShift && !capsLock) {
             shift = false
-            if (dictAddLang == Mode.BANGLA) requestRowsRefresh() else refreshLetterLabelsInPlace()
+            if (dictAddLang == Mode.BANGLA) requestRowsRefresh() else refreshShiftVisual()
         }
         updateSuggestions()
     }
@@ -4642,7 +4670,7 @@ class NexaKeyboardService : InputMethodService() {
      *  (ইনফিল), বন্ধ থাকলে ট্রান্সপারেন্ট। */
     /** v2.7.8 (১) — Shift বাটন সবসময় স্বচ্ছ (অন্য অক্ষরের
      *  কি-র মতো): কোনো বর্ডার নেই, চালু থাকলেও ধূসর ভরাট
-     *  নেই। শুধু তীরের আইকন বদলায় (updateShiftKeyVisual) —
+     *  নেই। শুধু তীরের আইকন বদলায় (refreshShiftVisual) —
      *  চালু থাকলে ভরা তীর, না থাকলে আউটলাইন তীর। `active`
      *  প্যারামিটারটা কল-সাইট অপরিবর্তিত রাখতে রাখা হয়েছে।
      *  (v2.7.5-এর বর্ডার আর v2.7.6-এর "চালু থাকলে ভেতরটা
@@ -4668,47 +4696,9 @@ class NexaKeyboardService : InputMethodService() {
     // (enterBorderBackground / padKeyBorderBackground /
     // enterBorderWidthPx): কোনো কি-তেই আর বর্ডার নেই।
 
-    /** v2.7.4 — Shift কি-র ভরা/খালি অবস্থা জায়গাতেই বদলাও
-     *  (পুরো ভিউ rebuild না করে): বাক্যের শুরুতে অটো-শিফট
-     *  চালু দেখাবে, অক্ষর বসলে বা Shift অফ করলে খালি হবে।
-     *  updateSuggestions() থেকে ডাকা হয় — প্রতিটা কমিট/
-     *  ডিলিটের পরেই চলে। v2.7.5 — ক্যাপস লক থাকলে তীর
-     *  আইকনটাও বদলে লক-আইকন হয় (নিচে দাগসহ তীর)। */
-    private fun updateShiftKeyVisual() {
-        // v2.7.19 (৯) — ফিল দেখানোর শর্ত effectiveShift():
-        // পরের অক্ষর ক্যাপিটাল হবে — এমন যেকোনো অবস্থায়
-        // (হাতে Shift / ক্যাপস লক / বাক্যের শুরুতে অটো-শিফট)
-        // তীর ভরা দেখাবে। v2.7.10-এ শুধু হাতে Shift/ক্যাপস
-        // লক করা হয়েছিল — তাতে অটো-শিফটে অক্ষর বড় হাতের
-        // হলেও তীর খালি থাকত (মুরাদ ২ ডিসেম্বর ১৫:২২-এ
-        // স্ক্রিনশটসহ জানালেন)। updateSuggestions() থেকে
-        // প্রতিটা কমিট/ডিলিটের পরেই ডাকা হয় বলে DELETE-এ
-        // বাক্যের শুরুতে ফিরলেও ফিল জায়গাতেই বদলায়।
-        val active = effectiveShift()
-        val locked = capsLock
-        if (lastShownShiftState == active && lastShownCapsLock == locked) return
-        lastShownShiftState = active
-        lastShownCapsLock = locked
-        // v2.7.28 (৭) — Shift চেপে ধরে থাকলে ব্যাকগ্রাউন্ড
-        // রিসেট করো না — চাপের shade মুছে যেত।
-        if (!shiftKeyPressedVisual) shiftKeyView?.background = shiftKeyBackground(active)
-        // v2.7.11 (২) — আলাদা ফিলের ভিউ (shiftFillView /
-        // ic_shift_fill) আর নেই: চালু অবস্থায় একটাই drawable
-        // (ic_shift_filled — একই পাথের ধূসর ফিল + চিকন
-        // আউটলাইন একসাথে; লাইট থিমে ic_shift_filled_light),
-        // বন্ধ অবস্থায় শুধু আউটলাইন — তাই তীরের ভেতরে
-        // আরেকটা তীরের মতো দেখায় না। ফিলের রঙ বেক করা বলে
-        // চালু অবস্থায় আইকনের tint সরাতে হয় (নইলে ধূসর
-        // ফিলও textColor হয়ে যেত); বন্ধ/লক অবস্থায় আগের
-        // মতো textColor tint। ক্যাপস লকে লক-আইকন।
-        shiftIconView?.setImageResource(
-            if (locked) R.drawable.ic_shift_lock
-            else if (active) (if (darkTheme) R.drawable.ic_shift_filled else R.drawable.ic_shift_filled_light)
-            else R.drawable.ic_shift_outline
-        )
-        if (active && !locked) shiftIconView?.clearColorFilter()
-        else shiftIconView?.setColorFilter(textColor())
-    }
+    // v2.7.31 — এখানে শুধু-তীরের ফাংশনটা ছিল (নিজের আলাদা
+    // ক্যাশে ছিল) — তোলা হলো। তীর+লেবেলের একটাই ফাংশন এখন
+    // refreshShiftVisual() (onUpdateSelection-এর ঠিক নিচে)।
 
     /** v2.7.8 (৫) — কি-র লেবেলের হিসাব এক জায়গায়: addRow-এ
      *  নতুন কি বানানোর সময় আর refreshLetterLabelsInPlace()-এ
@@ -4724,15 +4714,18 @@ class NexaKeyboardService : InputMethodService() {
     private fun labelShiftActive(): Boolean =
         if (dictAddMode && (mode == Mode.DICTIONARY || mode == dictAddLang)) (shift || capsLock) else effectiveShift()
 
-    private fun labelForKey(def: KeyDef): String =
+    // v2.7.31 — লেবেলের মানটা কলার থেকে আসে (refreshShiftVisual
+    // একই মুহূর্তের একই হিসাব পাঠায়); সারি বানানোর সময়
+    // (addRow) ওই মুহূর্তের হিসাবে লেবেল — নিচের wrapper।
+    private fun labelForKey(def: KeyDef, labelShift: Boolean): String =
         if (isDigitKey(def)) {
             def.output
         } else if (mode == Mode.BANGLA) {
             // v2.7.18 (৫) — কার-রো-র সেলের লেবেল পুরো রূপ
             // ("কি", "কা") — output শুধু কার-চিহ্ন ("ি", "া")।
             // সাধারণ বাংলা কি-তে label == output, তাই ফল একই।
-            if (labelShiftActive()) def.shiftLabel ?: def.label else def.label
-        } else if (labelShiftActive() && def.shiftLabel != null) {
+            if (labelShift) def.shiftLabel ?: def.label else def.label
+        } else if (labelShift && def.shiftLabel != null) {
             def.shiftLabel
         } else if (def.output.length == 1 && def.output[0] in 'a'..'z') {
             def.label
@@ -4740,17 +4733,21 @@ class NexaKeyboardService : InputMethodService() {
             def.label.uppercase()
         }
 
+    private fun labelForKey(def: KeyDef): String = labelForKey(def, labelShiftActive())
+
     /** v2.7.8 (৫) — অক্ষরের লেবেল জায়গাতেই বদলাও, সারি নতুন
      *  করে না বানিয়ে: removeAllViews() করলে ঠিক সেই মুহূর্তে
      *  আসা দ্রুত দ্বিতীয় ট্যাপের ভিউটা নষ্ট হয়ে ট্যাপটা হারিয়ে
      *  যায় (v2.7.7-এর ১৫ নম্বর কাজের বাগ — 'HI'-তে I ওঠে না)।
      *  শুধু ইংরেজি/চিহ্নের সারিতে চলে — বাংলায় Shift-সারি
      *  আলাদা KeyDef দিয়ে বানানো বলে rebuild-ই লাগে। */
-    private fun refreshLetterLabelsInPlace() {
+    // v2.7.31 — লেবেলের মানটা refreshShiftVisual() থেকে আসে
+    // (একই মুহূর্তের একই হিসাব); এখানে আর নিজে হিসাব হয় না,
+    // ক্যাশেও লেখা হয় না — ক্যাশে শুধু refreshShiftVisual()-এ।
+    private fun refreshLetterLabelsInPlace(labelShift: Boolean) {
         for ((labelView, def) in letterKeyViews) {
-            labelView.text = labelForKey(def)
+            labelView.text = labelForKey(def, labelShift)
         }
-        lastLabelShiftState = labelShiftActive()
     }
 
     /** v2.7.6 — শুধু অক্ষরের সারিগুলো জায়গাতেই নতুন করে
@@ -4764,12 +4761,9 @@ class NexaKeyboardService : InputMethodService() {
         // মুছবে — নইলে নষ্ট ভিউয়ের text বদলাতে গিয়ে ভুল হবে।
         letterKeyViews.clear()
         keyViewDefs.clear()
-        // v2.7.7 (১৫) — সারি আবার বানালে Shift কি-ও নতুন ভিউ
-        // হয়, তাই পুরনো "দেখানো হয়েছে" দাগ মুছে ফেলো — নইলে
-        // শেষের updateShiftKeyVisual() নতুন কি-তে চেহারা
-        // বসাবে না।
-        lastShownShiftState = null
-        lastShownCapsLock = null
+        // v2.7.31 — সারি আবার বানালে Shift কি-ও নতুন ভিউ হয়;
+        // লেজের refreshShiftVisual(fromRowRebuild = true) নতুন
+        // ভিউয়ে তীর বসিয়ে দেবে (লেবেল বিল্ডেই ঠিক আছে)।
         container.removeAllViews()
         when (mode) {
             Mode.BANGLA, Mode.ENGLISH -> addLetterRows(container)
@@ -4779,9 +4773,10 @@ class NexaKeyboardService : InputMethodService() {
             Mode.DICTIONARY -> addDictionaryRows(container)
             Mode.PHRASES -> addPhraseRows(container)
         }
-        updateShiftKeyVisual()
-        // v2.7.7 (১৫) — সারি এই শিফট-অবস্থায় বানানো হলো।
-        lastLabelShiftState = labelShiftActive()
+        // v2.7.31 — নতুন ভিউয়ে তীর বসাও (লেবেল বিল্ডের সময়েই
+        // ঠিক মান দিয়ে বানানো হয়েছে — এখানে আবার বদলাতে গেলে
+        // বাংলায় rebuild-এর লুপ হতো)।
+        refreshShiftVisual(fromRowRebuild = true)
     }
 
     private fun onCharKey(def: KeyDef) {
@@ -4879,7 +4874,7 @@ class NexaKeyboardService : InputMethodService() {
             // না): ইংরেজিতে লেবেল জায়গাতেই বদলাও (v2.7.6-এর
             // HH/HI ফিক্সের ধারাবাহিকতা); বাংলায় Shift-সারি
             // আলাদা বলে rebuild-ই লাগে।
-            if (mode == Mode.BANGLA) requestRowsRefresh() else refreshLetterLabelsInPlace()
+            if (mode == Mode.BANGLA) requestRowsRefresh() else refreshShiftVisual()
         }
         updateSuggestions()
     }
@@ -6679,12 +6674,13 @@ class NexaKeyboardService : InputMethodService() {
         // (v2.7.27-এর S1-এ ভাঙা)। পেস্ট-করা লেখা ফেরে না —
         // updateClipboardChip() নিজেই pasted-দাগ দেখে।
         updateClipboardChip()
-        // v2.7.29 (২) — শিফটের চেহারা latch-এর আগেই হিসাব
-        // করো (v2.7.28-এর চিপ-প্যাটার্ন): খোলার সময় L4
-        // early-return-এ updateShiftKeyVisual() না চললে তীর
-        // ডিফল্ট/পুরনো চেহারা দেখায়, অথচ টাইপ ক্যাপিটাল হয়
-        // — তীর আর টাইপ মেলে না। স্ট্রিপ/latch-এ হাত নেই।
-        updateShiftKeyVisual()
+        // v2.7.29 (২) / v2.7.31 — শিফটের চেহারা (তীর+লেবেল)
+        // latch-এর আগেই হিসাব করো (v2.7.28-এর চিপ-প্যাটার্ন):
+        // খোলার সময় L4 early-return-এ refreshShiftVisual()
+        // না চললে তীর/লেবেল ডিফল্ট/পুরনো চেহারা দেখায়, অথচ
+        // টাইপ ক্যাপিটাল হয় — তীর, লেবেল আর টাইপ মেলে না।
+        // স্ট্রিপ/latch-এ হাত নেই।
+        refreshShiftVisual()
         // v2.7.24 (৩) — ফিল্ডের লেখা পড়া না গেলে (WhatsApp
         // সার্চ: getTextBeforeCursor null) সাজেশন কখনোই
         // আসতে পারে না — তবু stripTypingActive=true স্ট্রিপকে
@@ -6835,10 +6831,10 @@ class NexaKeyboardService : InputMethodService() {
         }
         updateClipboardChip()
         updateStripState()
-        // v2.7.30 (২) — শিফটের চেহারা + লেবেল এক জায়গা
-        // থেকে (refreshShiftVisualIfChanged) — onUpdateSelection-ও
-        // একই হেলপার ডাকে, তাই তীর/লেবেল/টাইপ সবসময় মেলে।
-        refreshShiftVisualIfChanged()
+        // v2.7.31 — শিফটের চেহারা (তীর+লেবেল) একটাই
+        // ফাংশন থেকে (refreshShiftVisual) — onUpdateSelection-ও
+        // একই ফাংশন ডাকে, তাই তীর/লেবেল/টাইপ সবসময় মেলে।
+        refreshShiftVisual()
     }
 
     /** v2.7.7 — ইউনিফায়েড স্ট্রিপের অবস্থা (৩/৪/৫ নম্বর):
