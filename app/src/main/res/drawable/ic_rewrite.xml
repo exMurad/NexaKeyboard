@@ -3,23 +3,29 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- v2.7.32 (2) — Rewrite: pencil + circular arrow (Murad's pick).
-         Replaces the two opposing arrows. Monochrome #000000,
-         tinted at runtime like the other toolbar icons. -->
+    <!-- v2.7.33 (3) — Rewrite: pencil + circular arrow, full-frame
+         (Murad's reference picture, 3 Dec 21:12). The v2.7.32 icon
+         was the same composition shrunk to 0.55 — small and sparse.
+         Now: the circular arrow at full 24dp scale, the pencil at
+         0.8 with its tip inside the ring and eraser sticking out
+         top-right, like the reference. MONOCHROME — the reference is
+         colourful (green arrow, blue pencil, pink eraser) but the app
+         version is monochrome #000000, tinted at runtime like the
+         other toolbar icons. The two writing lines from the reference
+         are left out: at 24dp they would cross the ring and read as
+         clutter, not as writing. -->
+    <!-- Circular arrow (Material refresh), full frame -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,.69 4.22,1.78L13,11h7V4l-2.35,2.35z" />
+    <!-- Pencil (Material edit), tip inside the ring, eraser out top-right -->
     <group
-        android:scaleX="0.55"
-        android:scaleY="0.55">
+        android:scaleX="0.8"
+        android:scaleY="0.8"
+        android:translateX="6.5"
+        android:translateY="0.5">
         <path
             android:fillColor="#000000"
             android:pathData="M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c.39,-.39.39,-1.02 0,-1.41l-2.34,-2.34c-.39,-.39 -1.02,-.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z" />
-    </group>
-    <group
-        android:scaleX="0.55"
-        android:scaleY="0.55"
-        android:translateX="10.8"
-        android:translateY="10.8">
-        <path
-            android:fillColor="#000000"
-            android:pathData="M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,.69 4.22,1.78L13,11h7V4l-2.35,2.35z" />
     </group>
 </vector>

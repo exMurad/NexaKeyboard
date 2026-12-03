@@ -3,13 +3,15 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- v2.7.32 (2) — Tone: magic wand (Murad's pick).
-         Replaces the sliders icon. Monochrome #000000,
-         tinted at runtime like the other toolbar icons. -->
+    <!-- v2.7.33 (2) — Tone: magic wand, bolder (Murad, 3 Dec 21:10).
+         Stick 2.2 -> 3.0, stars 2 -> 4. The stars are the ✨ ঝিলিক
+         (four-pointed sparkle + small star) — NO shine/gloss effect
+         (Murad's correction, 21:17). Monochrome #000000, tinted at
+         runtime like the other toolbar icons. -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="2.2"
+        android:strokeWidth="3"
         android:strokeLineCap="round"
         android:pathData="M4.5,19.5L14.5,9.5" />
     <path
@@ -18,4 +20,11 @@
     <path
         android:fillColor="#000000"
         android:pathData="M20.5,9.5L21.1,11 22.5,11.6 21.1,12.2 20.5,13.7 19.9,12.2 18.5,11.6 19.9,11Z" />
+    <!-- v2.7.33 — two more ঝিলিক stars (medium + small) -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M7,2.7L7.7,3.8 8.8,4.5 7.7,5.2 7,6.3 6.3,5.2 5.2,4.5 6.3,3.8Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M6,10.2L6.5,11 7.3,11.5 6.5,12 6,12.8 5.5,12 4.7,11.5 5.5,11Z" />
 </vector>

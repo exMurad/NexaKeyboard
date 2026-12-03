@@ -5,11 +5,12 @@
     android:viewportHeight="24">
     <!-- v2.7.12 (৩) — মেনু/গ্রিড বাটনের তিন-লাইনের (☰ হ্যামবার্গার)
          আইকন: তিনটা সমান অনুভূমিক লাইন; stroke #000000, tint
-         runtime-এ বসে (অন্য টুলবার আইকনের মতো ধূসর)। -->
+         runtime-এ বসে (অন্য টুলবার আইকনের মতো ধূসর)।
+         v2.7.33 — strokes 2 -> 2.2, bold like all toolbar icons. -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="2"
+        android:strokeWidth="2.2"
         android:strokeLineCap="round"
         android:pathData="M4,6h16M4,12h16M4,18h16" />
 </vector>

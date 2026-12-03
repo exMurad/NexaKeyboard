@@ -4,27 +4,27 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <!-- v2.7.4 — Paste: clipboard with a down arrow inside.
-         The old icon was a download arrow (file_download), which
-         read as "download", not "paste". Stroke style, bold 2dp,
+         stroke 2.2dp (v2.7.33: was 2 — bolded to match the
+         Clipboard/Paste standard like all toolbar icons),
          tinted at runtime like the other toolbar icons. -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="2"
+        android:strokeWidth="2.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:pathData="M16,4h2a2,2 0 0,1 2,2v14a2,2 0 0,1 -2,2H6a2,2 0 0,1 -2,-2V6a2,2 0 0,1 2,-2h2" />
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="2"
+        android:strokeWidth="2.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:pathData="M8,2h8v4H8z" />
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="2"
+        android:strokeWidth="2.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:pathData="M12,9v6M9,12.5l3,3 3,-3" />

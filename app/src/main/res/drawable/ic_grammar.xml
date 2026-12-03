@@ -3,26 +3,61 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- v2.7.32 (2) — Grammar: pencil + lines (Murad's pick).
-         Monochrome #000000, tinted at runtime like the other toolbar icons. -->
-    <group
-        android:scaleX="0.62"
-        android:scaleY="0.62"
-        android:translateX="2">
-        <path
-            android:fillColor="#000000"
-            android:pathData="M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c.39,-.39.39,-1.02 0,-1.41l-2.34,-2.34c-.39,-.39 -1.02,-.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z" />
-    </group>
+    <!-- v2.7.33 (1) — Grammar: ABC speech bubble + magnifier with
+         checkmark (Murad's reference picture, 3 Dec 21:03).
+         Replaces the pencil + lines (v2.7.32). Bold outlines,
+         fills the frame. Monochrome #000000, tinted at runtime
+         like the other toolbar icons. -->
+    <!-- Speech bubble (small tail bottom-left) -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
         android:strokeWidth="2"
         android:strokeLineCap="round"
-        android:pathData="M4,17.5H20" />
+        android:strokeLineJoin="round"
+        android:pathData="M3.5,1.5H18.5Q20.5,1.5 20.5,3.5V8.5Q20.5,10.5 18.5,10.5H8L6,12.5L5,10.5H3.5Q1.5,10.5 1.5,8.5V3.5Q1.5,1.5 3.5,1.5Z" />
+    <!-- ABC letters (stroke style, like the reference) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M3.6,9.2L5.6,3L7.6,9.2M4.4,7.3H6.8" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M8.8,9.2V3H10.6A1.5,1.5 0 0,1 10.6,6.1H8.8M10.6,6.1A1.5,1.5 0 0,1 10.6,9.2H8.8" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M15.4,4.9A1.9,1.9 0 1,0 15.4,7.3" />
+    <!-- Magnifier: circle + handle (drawn after ABC, so the ring
+         passes over the bubble's right edge like in the reference) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M11.6,13.6a5.6,5.6 0 1,0 11.2,0a5.6,5.6 0 1,0 -11.2,0" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:pathData="M13.2,17.6L8.3,22.5" />
+    <!-- Checkmark inside the magnifier -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
         android:strokeWidth="2"
         android:strokeLineCap="round"
-        android:pathData="M4,21H13" />
+        android:strokeLineJoin="round"
+        android:pathData="M14.8,13.8L16.8,15.8L20.2,12.2" />
 </vector>

@@ -4,19 +4,20 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <!-- v2.7.5 — Select All: corner brackets (text selection) + three
-         text lines in the middle. Stroke style, bold 2dp, tinted at
+         text lines in the middle. Stroke style, bold 2.2dp
+         (v2.7.33: was 2 — bolded like all toolbar icons), tinted at
          runtime like the other toolbar icons. -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="2"
+        android:strokeWidth="2.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:pathData="M4,9V5a1,1 0 0,1 1,-1h4 M15,4h4a1,1 0 0,1 1,1v4 M20,15v4a1,1 0 0,1 -1,1h-4 M9,20H5a1,1 0 0,1 -1,-1v-4" />
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="2"
+        android:strokeWidth="2.2"
         android:strokeLineCap="round"
         android:pathData="M8,9h8 M8,12h8 M8,15h5" />
 </vector>
