@@ -277,7 +277,7 @@ class NexaKeyboardService : InputMethodService() {
     // slots' real values + kinds (what a tap does).
     private var learnedDictionaryEntries: List<String> = emptyList()
     private var dictTab = 0 // 0 = Dictionary (manual), 1 = Learned Dictionary
-    private enum class SuggestionSlotKind { NORMAL, SAVE_CANDIDATE, LEARNED, DICT }
+    private enum class SuggestionSlotKind { NORMAL, LEARNED, DICT }
     private data class SuggestionSlot(val display: String, val value: String, val kind: SuggestionSlotKind)
     private var suggestionSlots: List<SuggestionSlot> = emptyList()
     // v2.7.21 (4) — ভয়েস স্ট্যাটাসের শব্দ ("শুনছি"/"লিখছি"):
@@ -718,8 +718,6 @@ class NexaKeyboardService : InputMethodService() {
         for (v in suggestionViews) v.text = ""
         dictCenterSlot = null
         dictCenterView?.text = ""
-        // v2.7.28 (৭) — চাপের preview বাবল থাকলে সরাও।
-        hideKeyPreviewPopup()
         // v2.7.9 (৬) — কীবোর্ড লুকানো/ফিল্ড বদল: "কোন ভয়েস
         // ইনপুট পাওয়া যায়নি" কখনো আসবে না — গেট বন্ধ +
         // চলমান মেসেজ সরাও, তারপর মাইক থামাও।
@@ -1076,13 +1074,16 @@ class NexaKeyboardService : InputMethodService() {
                     setTextColor(suggestionColor())
                     setPadding(dp(4), dp(6), dp(4), dp(6))
                     // v2.7.20 (3) — index-based click: a
-                    // save-candidate ("-marked) or a Learned entry
-                    // is NOT a normal commit (see
+                    // Learned entry is NOT a normal commit (see
                     // onSuggestionSlotClicked) — and the view text
                     // may hold a newline (two-line display), so
                     // the real value comes from suggestionSlots,
                     // not from the text.
                     setOnClickListener { onSuggestionSlotClicked(i, it) }
+                    // v2.7.29 (১) — long-press: ডিকশনারিতে নেই
+                    // এমন শব্দ সেভ + কমিট (পপআপসহ); থাকলে শুধু
+                    // কমিট। true ফেরে — ট্যাপ চলে না।
+                    setOnLongClickListener { onSuggestionSlotLongClicked(i, it) }
                 }
                 suggestionViews.add(tv)
                 suggestionsBox.addView(
@@ -1126,6 +1127,14 @@ class NexaKeyboardService : InputMethodService() {
                     // v2.7.25 (F5) — ডিকশনারি স্লট না থাকলে
                     // নীরবে ফিরো না — জোর করে মেনুতে ফেরাও।
                     if (idx >= 0) onSuggestionSlotClicked(idx, it) else forceStripToMenus()
+                }
+                // v2.7.29 (১) — সেন্টার-ভিউ long-press: এন্ট্রি
+                // ডিকশনারিতে আছেই, তাই শুধু কমিট (সেভ নয়)।
+                setOnLongClickListener {
+                    val idx = suggestionSlots.indexOfFirst {
+                        it.kind == SuggestionSlotKind.DICT || it.kind == SuggestionSlotKind.LEARNED
+                    }
+                    if (idx >= 0) onSuggestionSlotLongClicked(idx, it) else { forceStripToMenus(); true }
                 }
             }
             dictCenterView = dictTextView
@@ -1412,9 +1421,8 @@ class NexaKeyboardService : InputMethodService() {
     // v2.7.28 (৭) — কি-প্রেস preview বাবল: একটাই PopupWindow,
     // বারবার বানানো নয় (দ্রুত টাইপিংয়ে ভারী হতো); টেক্সট/
     // আইকন কন্টেন্ট চাপের কি অনুযায়ী বদলায়।
-    private var keyPreviewPopup: PopupWindow? = null
-    private var keyPreviewTextView: TextView? = null
-    private var keyPreviewIconView: ImageView? = null
+    // v2.7.29 (৩) — preview বাবল ডিলিট: কি-প্রেসের ধূসর
+    // shade-ই ফিডব্যাক (বাবলের পপআপ/ভিউ/ফাংশন সব তোলা)।
     // v2.7.28 (৭) — Shift চেপে ধরে অন্য কি টাইপ করলে
     // updateShiftKeyVisual() শিফটের ব্যাকগ্রাউন্ড রিসেট করে
     // — চেপে থাকা Shift-এর pressed shade মুছে যেত। এই
@@ -1430,94 +1438,6 @@ class NexaKeyboardService : InputMethodService() {
         hasPillBg -> if (darkTheme) Color.parseColor("#80868B") else Color.parseColor("#BDC1C6")
         darkTheme -> Color.parseColor("#5F6368")
         else -> Color.parseColor("#D0D0D0")
-    }
-
-    private fun keyPreviewBubbleBg(): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(12).toFloat()
-        setColor(keyBg())
-    }
-
-    private fun showKeyPreviewPopup(anchor: View, label: String, iconRes: Int?) {
-        try {
-            if (keyPreviewPopup == null) {
-                val bubble = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER
-                    background = keyPreviewBubbleBg()
-                    setPadding(dp(14), dp(8), dp(14), dp(8))
-                }
-                val tv = TextView(this).apply {
-                    textSize = 40f
-                    setTypeface(null, Typeface.BOLD)
-                    gravity = Gravity.CENTER
-                }
-                val iv = ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.CENTER_INSIDE
-                    visibility = View.GONE
-                }
-                bubble.addView(
-                    tv,
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    )
-                )
-                bubble.addView(iv, LinearLayout.LayoutParams(dp(44), dp(44)))
-                val popup = PopupWindow(
-                    bubble,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    false
-                )
-                popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                popup.elevation = dp(8).toFloat()
-                keyPreviewPopup = popup
-                keyPreviewTextView = tv
-                keyPreviewIconView = iv
-            }
-            val popup = keyPreviewPopup ?: return
-            // থিম বদলে বাবলের রং পুরনো হতে পারে — প্রতিবার তাজা করো।
-            popup.contentView.background = keyPreviewBubbleBg()
-            if (iconRes != null) {
-                keyPreviewTextView?.visibility = View.GONE
-                keyPreviewIconView?.apply {
-                    visibility = View.VISIBLE
-                    setImageResource(iconRes)
-                    setColorFilter(keyTextColor())
-                }
-            } else {
-                keyPreviewIconView?.visibility = View.GONE
-                keyPreviewTextView?.apply {
-                    visibility = View.VISIBLE
-                    text = label
-                    setTextColor(keyTextColor())
-                }
-            }
-            val content = popup.contentView
-            content.measure(
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-            )
-            val loc = IntArray(2)
-            anchor.getLocationOnScreen(loc)
-            val w = content.measuredWidth
-            val h = content.measuredHeight
-            val screenW = resources.displayMetrics.widthPixels
-            val x = (loc[0] + anchor.width / 2 - w / 2).coerceIn(0, (screenW - w).coerceAtLeast(0))
-            val y = loc[1] - h - dp(6)
-            if (popup.isShowing) popup.update(x, y, w, h)
-            else popup.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y)
-        } catch (_: Exception) {
-            // preview শুধু চোখের ফিডব্যাক — না উঠলেও টাইপিং চলবে।
-        }
-    }
-
-    private fun hideKeyPreviewPopup() {
-        try {
-            keyPreviewPopup?.dismiss()
-        } catch (_: Exception) {
-        }
     }
 
     private fun makeKeyView(
@@ -1546,10 +1466,6 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.15 (৪) — প্যাডের ".:?"-এর অক্ষরগুলোর মাঝে
         // ফাঁক (glyphSpacing, em এককে) — চাপানো দেখাত।
         glyphSpacing: Float = 0f,
-        // v2.7.28 (৭) — স্পেসবারে preview বাবল নয়: লেবেল
-        // পুরো ভাষার নাম ("বাংলা (বাংলাদেশ)") — বাবলে
-        // বিশাল লেখা উঠত; shade-টা স্পেসবারেও থাকবে।
-        showKeyPreview: Boolean = true
     ): View {
         // v2.5.17 — Gboard-এর মতো overlap লেআউট: ছোট বিকল্প চিহ্ন
         // (৯sp, আগের সাইজই) কি-র উপরের ডান কোণে, আর মূল অক্ষর
@@ -1564,12 +1480,12 @@ class NexaKeyboardService : InputMethodService() {
             isClickable = true
             isFocusable = false
         }
-        // v2.7.28 (৭) — চাপা কি-র shade + preview: DOWN-এ
-        // কি-র রং বদলায় আর উপরে বড় অক্ষরের বাবল ওঠে; UP/
-        // CANCEL-এ দুটোই সরে যায়। তিনটে টাচ-পথেই (hold-repeat,
-        // glide, plain) একই হুক — কোনো কি বাদ যায় না।
-        // long-press ফুটলে (alt পপআপ খুললে) shade/preview
+        // v2.7.28 (৭) — চাপা কি-র shade: DOWN-এ কি-র রং
+        // বদলায়; UP/CANCEL-এ সরে যায়। তিনটে টাচ-পথেই
+        // (hold-repeat, glide, plain) একই হুক — কোনো কি বাদ
+        // যায় না। long-press ফুটলে (alt পপআপ খুললে) shade
         // সরে যায় — পপআপের হাইলাইটই তখন ফিডব্যাক।
+        // v2.7.29 (৩) — preview বাবল ডিলিট: shade-ই যথেষ্ট।
         val keyNormalBg: android.graphics.drawable.Drawable? = bg
         val keyHasPillBg = bg != null && keyColour != "white"
         val keyPressedBg = GradientDrawable().apply {
@@ -1577,16 +1493,15 @@ class NexaKeyboardService : InputMethodService() {
             cornerRadius = keyCornerRadius()
             setColor(keyPressedColor(keyHasPillBg))
         }
+        // v2.7.29 (৩) — বাবল নেই: চাপের ফিডব্যাক শুধু shade।
         fun setKeyPressedVisual(pressed: Boolean) {
             if (pressed) {
                 key.background = keyPressedBg
                 if (iconRes == R.drawable.ic_shift_outline) shiftKeyPressedVisual = true
-                if (showKeyPreview) showKeyPreviewPopup(key, label, iconRes)
             } else {
                 if (keyNormalBg != null) key.background = keyNormalBg
                 else key.setBackgroundColor(Color.TRANSPARENT)
                 if (iconRes == R.drawable.ic_shift_outline) shiftKeyPressedVisual = false
-                hideKeyPreviewPopup()
             }
         }
         // v2.5.18 — alt চিহ্ন হাইড: কি-তে অক্ষর ছাড়া আর কিছু
@@ -2406,8 +2321,7 @@ class NexaKeyboardService : InputMethodService() {
                             pillBg, textOverride, holdRepeat,
                             iconRes, rowKeyHeight, iconSizeDp,
                             sideMarginDp = if (tight && k.type != SpecialKey.SPACE) 1 else 2,
-                            rowHeightPx = rowHeightPx,
-                            showKeyPreview = k.type != SpecialKey.SPACE
+                            rowHeightPx = rowHeightPx
                         )
                     if (k.type == SpecialKey.SHIFT) {
                         shiftKeyView = keyView
@@ -6602,6 +6516,12 @@ class NexaKeyboardService : InputMethodService() {
         // (v2.7.27-এর S1-এ ভাঙা)। পেস্ট-করা লেখা ফেরে না —
         // updateClipboardChip() নিজেই pasted-দাগ দেখে।
         updateClipboardChip()
+        // v2.7.29 (২) — শিফটের চেহারা latch-এর আগেই হিসাব
+        // করো (v2.7.28-এর চিপ-প্যাটার্ন): খোলার সময় L4
+        // early-return-এ updateShiftKeyVisual() না চললে তীর
+        // ডিফল্ট/পুরনো চেহারা দেখায়, অথচ টাইপ ক্যাপিটাল হয়
+        // — তীর আর টাইপ মেলে না। স্ট্রিপ/latch-এ হাত নেই।
+        updateShiftKeyVisual()
         // v2.7.24 (৩) — ফিল্ডের লেখা পড়া না গেলে (WhatsApp
         // সার্চ: getTextBeforeCursor null) সাজেশন কখনোই
         // আসতে পারে না — তবু stripTypingActive=true স্ট্রিপকে
@@ -6661,39 +6581,22 @@ class NexaKeyboardService : InputMethodService() {
         } else {
             emptyList()
         }
-        // v2.7.20 (3) — Learned Dictionary (CleverType-style):
-        // the whole token before the cursor (dots/@ included —
-        // currentWord() splits on '.' so a full email is never
-        // one currentWord). If it is worth saving (email / 7+
-        // digit phone / token not in the built-in lists) show it
-        // in the first slot with a " mark; tapping saves it to
-        // the Learned Dictionary (nothing is committed — the
-        // text is already in the field). No marker if already
-        // saved (manual or Learned), or if the token is a prefix
-        // of a saved entry (then the Learned suggestion itself
-        // shows). Learning switch off disables both the marker
-        // and Learned suggestions.
+        // v2.7.29 (১) — ইনভার্টেড কমার save-candidate আর
+        // নেই: পুরো টোকেন শুধু Learned সাজেশনের prefix-মিলে
+        // লাগে (নিচে learnedEntry)। সেভ এখন শুধু সাজেশন
+        // long-press-এ (onSuggestionSlotLongClicked)।
         val fullToken = fullTokenBeforeCursor()
-        val saveCandidate: String? = if (learnOn && fullToken.isNotEmpty() &&
-            !dictionaryEntries.any { it.word.equals(fullToken, ignoreCase = true) || it.shortcut.equals(fullToken, ignoreCase = true) } &&
-            !learnedDictionaryEntries.any { it.equals(fullToken, ignoreCase = true) } &&
-            !learnedDictionaryEntries.any { it.startsWith(fullToken, ignoreCase = true) && !it.equals(fullToken, ignoreCase = true) } &&
-            isSaveWorthyToken(fullToken) { SuggestionEngine.isKnownWord(it) }
-        ) fullToken else null
         // Prefix typed: a matching Learned entry shows whole
         // (in the slot after the manual expansion).
         val learnedEntry: String? = if (learnOn) learnedSuggestionFor(fullToken, learnedDictionaryEntries) else null
-        // v2.7.18 — ৩ স্লট ভরার ক্রম (v2.7.20 (3)-এ বাড়ানো):
-        // সেভ-ক্যান্ডিডেট (প্রথম স্লট), ডিকশনারি এক্সপ্যানশন,
+        // v2.7.18 — ৩ স্লট ভরার ক্রম (v2.7.29 (১)-এ
+        // save-candidate তোলা): ডিকশনারি এক্সপ্যানশন,
         // Learned এন্ট্রি, টাইপ করা শব্দ, prefix কমপ্লিশন,
         // fuzzy সংশোধন, শেখা শব্দ। বাম স্লটে টাইপ করা শব্দ
         // আগের মতোই — মিল না থাকলেও শুধু সেটাই দেখায় (খালি
         // স্ট্রিপ নয়)। next-word প্রেডিকশন অফ (৮ বাতিল)।
         val merged = (engineList + learnedPrefix).distinctBy { it.lowercase() }
         val slotList = mutableListOf<SuggestionSlot>()
-        // v2.7.21 (2) — the display text is the raw token now;
-        // learnedDisplay adds the " marks on both sides.
-        if (saveCandidate != null) slotList.add(SuggestionSlot(saveCandidate, saveCandidate, SuggestionSlotKind.SAVE_CANDIDATE))
         if (dictExpansion != null) slotList.add(SuggestionSlot(dictExpansion, dictExpansion, SuggestionSlotKind.DICT))
         if (learnedEntry != null) slotList.add(SuggestionSlot(learnedEntry, learnedEntry, SuggestionSlotKind.LEARNED))
         if (word.isNotEmpty()) slotList.add(SuggestionSlot(word, word, SuggestionSlotKind.NORMAL))
@@ -6711,23 +6614,24 @@ class NexaKeyboardService : InputMethodService() {
             dictCenterView?.text = centerText
             dictCenterView?.textSize = centerSize
         } ?: run { dictCenterView?.text = "" }
+        // v2.7.29 (১) — মাঝের স্লট সেরাই থাকে (অবস্থান
+        // দিয়ে); বোল্ড আর এর উপর নির্ভর করে না।
         val middleIsBest = slots.size >= 2 && word.isNotEmpty()
         // v2.7.23 (৯) — দুই লাইনের স্লট আছে কিনা (নিচে
         // স্ট্রিপের উচ্চতা বাড়ানোর জন্য)।
         var twoLineSlot = false
         for (i in suggestionViews.indices) {
             val slot = slots.getOrNull(i)
-            // v2.7.21 (2) — Learned / save-candidate slots get the
-            // two-line + shrink + dots display. v2.7.23 (৯) —
-            // normal slots get the same fit-display (no quotes):
-            // a long manual expansion (exmurad@gmail.com) now
-            // splits + shrinks instead of clipping. textSize is
-            // set for EVERY slot so a shrunk size never leaks
-            // into the next word.
+            // v2.7.21 (2) — Learned slots get the two-line +
+            // shrink + dots display. v2.7.23 (৯) — normal slots
+            // get the same fit-display: a long manual expansion
+            // (exmurad@gmail.com) now splits + shrinks instead
+            // of clipping. textSize is set for EVERY slot so a
+            // shrunk size never leaks into the next word.
+            // v2.7.29 (১) — ইনভার্টেড কমা কোথাও নেই আর।
             val (slotText, slotSize) = slot?.let {
                 when (it.kind) {
-                    SuggestionSlotKind.SAVE_CANDIDATE -> learnedDisplay(it.display, quoted = true, slotView = suggestionViews[i])
-                    SuggestionSlotKind.LEARNED -> learnedDisplay(it.display, quoted = false, slotView = suggestionViews[i])
+                    SuggestionSlotKind.LEARNED -> learnedDisplay(it.display, slotView = suggestionViews[i])
                     else -> normalSlotDisplay(it.display, suggestionViews[i])
                 }
             } ?: ("" to 16f)
@@ -6738,7 +6642,11 @@ class NexaKeyboardService : InputMethodService() {
             suggestionViews[i].maxLines = if (slotText.contains('\n')) 2 else 1
             if (slotText.contains('\n')) twoLineSlot = true
             suggestionViews[i].visibility = if (slotText.isNotEmpty()) View.VISIBLE else View.GONE
-            suggestionViews[i].setTypeface(null, if (i == 1 && middleIsBest) Typeface.BOLD else Typeface.NORMAL)
+            // v2.7.29 (১) — বোল্ড মানে ডিকশনারিতে আছে
+            // (বিল্ট-ইন / ম্যানুয়াল / Learned / অটো-শেখা);
+            // না থাকলে নরমাল। মাঝের স্লট সেরাই থাকে —
+            // অবস্থান দিয়ে, বোল্ড দিয়ে নয়।
+            suggestionViews[i].setTypeface(null, if (slot != null && isInAnyDictionary(slot.value)) Typeface.BOLD else Typeface.NORMAL)
         }
         // v2.7.23 (৯) — দুই লাইনের স্লট দেখা গেলে স্ট্রিপের
         // মাঝের কন্টেইনারের ৩২dp ছাদ তুলে দাও (WRAP_CONTENT),
@@ -7177,8 +7085,8 @@ class NexaKeyboardService : InputMethodService() {
      *  learnedDisplay-এর মতোই — @-এর আগে বা মাঝের স্পেসে
      *  ভেঙে দুই লাইন, ফন্ট ১৬→১৪→১২sp ছোট হয়ে আঁটে; দুই
      *  লাইনেও না ধরলে শুধু তখন মাঝখানে ছোটকরণ (প্রথম ৩ +
-     *  ".." + শেষের ৪)। পার্থক্য: ইনভার্টেড কমা নেই (কমা
-     *  শুধু Learned save-candidate-এ)। আসল value বদলায়
+     *  ".." + শেষের ৪)। ইনভার্টেড কমা কোথাও নেই (v2.7.29
+     *  (১))। আসল value বদলায়
      *  না — ক্লিকে suggestionSlots-এর value-ই বসে। */
     private fun normalSlotDisplay(value: String, slotView: TextView): Pair<String, Float> {
         val slotWidth = slotView.width.takeIf { it > 0 }
@@ -7211,17 +7119,17 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     /** v2.7.21 (2) — Learned Dictionary display. Rule, in
-     *  order: (a) small entries show WHOLE inside " on both
-     *  sides (save candidate only), within two lines — split
-     *  before @, or at a space near the middle; font shrinks
-     *  16 -> 14 -> 12sp if needed, NO truncation; (b) only a
-     *  big entry that cannot fit in two lines even at 12sp is
-     *  shortened in the middle: first 3 + ".." + last 4, quotes
-     *  kept (e.g. "exm...com"); (c) the whole thing is tried
+     *  order: (a) small entries show WHOLE, within two lines
+     *  — split before @, or at a space near the middle; font
+     *  shrinks 16 -> 14 -> 12sp if needed, NO truncation;
+     *  (b) only a big entry that cannot fit in two lines even
+     *  at 12sp is shortened in the middle: first 3 + ".." +
+     *  last 4 (e.g. exm...com); (c) the whole thing is tried
      *  first — dots only when it cannot fit. Returns the display
-     *  text and the text size to use. */
-    private fun learnedDisplay(value: String, quoted: Boolean, slotView: TextView): Pair<String, Float> {
-        val full = if (quoted) "\"$value\"" else value
+     *  text and the text size to use. v2.7.29 (১) — ইনভার্টেড
+     *  কমা আর কোথাও নেই (quoted প্যারামিটার তোলা)। */
+    private fun learnedDisplay(value: String, slotView: TextView): Pair<String, Float> {
+        val full = value
         val slotWidth = slotView.width.takeIf { it > 0 }
             ?: (resources.displayMetrics.widthPixels / 3 - dp(16))
         // Measure with a BOLD paint: the middle slot is bold, so
@@ -7248,8 +7156,7 @@ class NexaKeyboardService : InputMethodService() {
             size -= 2f
         }
         val core = if (value.length > 9) value.take(3) + ".." + value.takeLast(4) else value
-        val shown = if (quoted) "\"$core\"" else core
-        return shown to 14f
+        return core to 14f
     }
 
     /** v2.7.20 (3) — whole token before the cursor: up to the
@@ -7260,10 +7167,10 @@ class NexaKeyboardService : InputMethodService() {
         return extractFullToken(text)
     }
 
-    /** v2.7.20 (3) — strip slot tap: a save-candidate saves
-     *  to the Learned Dictionary (nothing is committed); a
-     *  Learned entry replaces the current token with the whole
-     *  entry; a normal slot commits as before. */
+    /** v2.7.20 (3) — strip slot tap: a Learned entry replaces
+     *  the current token with the whole entry; a normal slot
+     *  commits as before. v2.7.29 (১) — সিঙ্গেল ট্যাপে শুধু
+     *  কমিট, কখনো সেভ নয় (সেভ শুধু long-press-এ)। */
     private fun onSuggestionSlotClicked(index: Int, tappedView: View? = null) {
         // v2.7.28 (৫) — ট্যাপ করা ভিউ থাকলে ধূসর ফ্ল্যাশ
         // দেখিয়ে তারপর কমিট; ফ্ল্যাশ ছাড়া ডাকলে আগের
@@ -7279,26 +7186,61 @@ class NexaKeyboardService : InputMethodService() {
         forceStripToMenus()
         if (slot == null) return
         when (slot.kind) {
-            SuggestionSlotKind.SAVE_CANDIDATE -> saveLearnedToken(slot.value)
             SuggestionSlotKind.LEARNED -> commitLearnedEntry(slot.value)
             SuggestionSlotKind.DICT -> onSuggestionClicked(slot.value)
             SuggestionSlotKind.NORMAL -> onSuggestionClicked(slot.value)
         }
     }
 
-    /** v2.7.20 (3) — "-marked candidate tapped: save the token
-     *  to the Learned Dictionary + toast. The text is already
-     *  in the field, so nothing is committed. */
-    private fun saveLearnedToken(token: String) {
-        if (token.isEmpty()) return
+    /** v2.7.29 (১) — ডিকশনারিতে আছে কিনা: বিল্ট-ইন
+     *  শব্দতালিকা, ম্যানুয়াল Dictionary, Learned
+     *  Dictionary বা অটো-শেখা শব্দ — যেকোনো একটায়
+     *  থাকলেই সাজেশন বোল্ড হবে। */
+    private fun isInAnyDictionary(word: String): Boolean {
+        if (word.isEmpty()) return false
+        if (SuggestionEngine.isKnownWord(word)) return true
+        if (dictionaryEntries.any { it.word.equals(word, ignoreCase = true) || it.shortcut.equals(word, ignoreCase = true) }) return true
+        if (learnedDictionaryEntries.any { it.equals(word, ignoreCase = true) }) return true
+        ensureLearnedLoaded()
+        return learnedWordsCache?.containsKey(word.lowercase()) == true
+    }
+
+    /** v2.7.29 (১) — Learned Dictionary-তে যোগ করো
+     *  (চুপচাপ — টোস্ট/আপডেট কলার করবে)। নতুন যোগ
+     *  হলে true ফেরে। */
+    private fun addToLearnedDictionary(token: String): Boolean {
+        if (token.isEmpty()) return false
         val current = SettingsStore.learnedDictionaryEntries(this).toMutableList()
-        if (current.none { it.equals(token, ignoreCase = true) }) {
-            current.add(token)
-            SettingsStore.saveLearnedDictionaryEntries(this, current)
-            learnedDictionaryEntries = current
+        if (current.any { it.equals(token, ignoreCase = true) }) return false
+        current.add(token)
+        SettingsStore.saveLearnedDictionaryEntries(this, current)
+        learnedDictionaryEntries = current
+        return true
+    }
+
+    /** v2.7.29 (১) — সাজেশন long-press: ডিকশনারিতে নেই
+     *  এমন শব্দ Learned Dictionary-তে সেভ হয় + টেক্সট
+     *  বক্সেও বসে + পপআপ জানায়। ডিকশনারিতে থাকলে শুধু
+     *  বসে (সেভ নয়, পপআপ নয়)। সিঙ্গেল ট্যাপে কখনো সেভ
+     *  হয় না। true ফেরে — ট্যাপ-হ্যান্ডলার চলে না। */
+    private fun onSuggestionSlotLongClicked(index: Int, view: View?): Boolean {
+        val slot = suggestionSlots.getOrNull(index)
+        if (slot == null) {
+            forceStripToMenus()
+            return true
         }
-        toast("Saved to Learned Dictionary")
-        updateSuggestions()
+        val value = slot.value
+        forceStripToMenus()
+        if (!isInAnyDictionary(value)) {
+            addToLearnedDictionary(value)
+            toast("ডিকশনারিতে সেভ করা হয়েছে")
+        }
+        when (slot.kind) {
+            SuggestionSlotKind.LEARNED -> commitLearnedEntry(value)
+            SuggestionSlotKind.DICT -> onSuggestionClicked(value)
+            SuggestionSlotKind.NORMAL -> onSuggestionClicked(value)
+        }
+        return true
     }
 
     /** v2.7.20 (3) — Learned entry tapped: the whole entry

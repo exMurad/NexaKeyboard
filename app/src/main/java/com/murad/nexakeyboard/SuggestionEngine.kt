@@ -463,8 +463,8 @@ object SuggestionEngine {
     }
 
     /** v2.7.20 (3) — is this token a built-in dictionary word
-     *  (English or Bangla)? Ordinary words get no Learned
-     *  save-marker. */
+     *  (English or Bangla)? v2.7.29 (১) — বোল্ড নিয়মে
+     *  ব্যবহার হয়: জানা শব্দ বোল্ড, অজানা নরমাল। */
     fun isKnownWord(word: String): Boolean {
         val lower = word.lowercase()
         return englishWords.any { it.lowercase() == lower } ||
@@ -482,21 +482,6 @@ object SuggestionEngine {
 fun extractFullToken(textBeforeCursor: String): String {
     val idx = textBeforeCursor.indexOfLast { it == ' ' || it == '\n' || it == '\t' }
     return if (idx >= 0) textBeforeCursor.substring(idx + 1) else textBeforeCursor
-}
-
-/** Is this token worth offering to save? Email (@ plus a dot
- *  after it), a long digit string (phone number, 7+ digits),
- *  or a token not in the built-in word lists (at least 3
- *  chars, at least one letter). Ordinary dictionary words
- *  return false — no marker. */
-fun isSaveWorthyToken(token: String, isKnownWord: (String) -> Boolean): Boolean {
-    if (token.isEmpty()) return false
-    val at = token.indexOf('@')
-    if (at > 0 && token.indexOf('.', at) > at + 1) return true
-    val digits = token.count { it.isDigit() }
-    if (digits >= 7 && token.all { it.isDigit() || it in "+-()" }) return true
-    if (token.length >= 3 && token.any { it.isLetter() } && !isKnownWord(token)) return true
-    return false
 }
 
 /** If a Learned Dictionary entry matches this prefix (prefix
