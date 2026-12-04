@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- v2.7.40 (2) — Copy: two overlapping SOLID rounded rectangles
+         (Murad's reference image, 4 Dec 2026) — front page lower-left,
+         back page upper-right, 1dp transparent gap between them (the
+         back page is cut as a step so the gap reads in both themes).
+         Monochrome #000000, tinted at runtime like the other icons. -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M10,4 H16.5 A1.5,1.5 0 0,1 18,5.5 V13 A1.5,1.5 0 0,1 16.5,14.5 H15.5 V9 H8.5 V5.5 A1.5,1.5 0 0,1 10,4 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M6.5,10 H13 A1.5,1.5 0 0,1 14.5,11.5 V19 A1.5,1.5 0 0,1 13,20.5 H6.5 A1.5,1.5 0 0,1 5,19 V11.5 A1.5,1.5 0 0,1 6.5,10 Z" />
+</vector>

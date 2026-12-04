@@ -69,7 +69,7 @@ sealed class UiKey {
 
 enum class SpecialKey {
     SHIFT, DELETE, LANG, SYMBOLS, SYMBOLS_PAGE, ABC, EMOJI, SPACE, ENTER, DOT,
-    MIC, GRAMMAR, TONE, REWRITE, ASKAI, PASTE, UNDO, REDO, SELECT_ALL, CLIPBOARD, PHRASES, SETTINGS, DICTIONARY, TRANSLATE,
+    MIC, GRAMMAR, TONE, REWRITE, ASKAI, PASTE, COPY, CUT, UNDO, REDO, SELECT_ALL, CLIPBOARD, PHRASES, SETTINGS, DICTIONARY, TRANSLATE,
     // v2.7.18 (৫) — কার-রো বাতিল (বাংলা বটম রো-র "✕" বাটন
     // আর কার-রো-র প্রথম সেল — খালি ব্যঞ্জন — একই কাজ)।
     KAR_CANCEL
@@ -1210,8 +1210,9 @@ class NexaKeyboardService : InputMethodService() {
             // v2.7.12 (৩) — গ্রিড আইকনের জায়গায় তিন
             // লাইনের (☰) আইকন (মুরাদ বেছে নিয়েছেন)।
             // v2.7.12 (৩) — মেনু বাটন: তিন লাইনের (☰) আইকন
-            // + স্পেশাল লুক — একটু বড় (ওজন ১.২৫, মাইকের মতো),
-            // যাতে বোঝা যায় এটা বাকি সব টুলবার মেনুর "মা"।
+            // + স্পেশাল লুক — একটু বড় (মাইকের মতো), যাতে বোঝা
+            // যায় এটা বাকি সব টুলবার মেনুর "মা"। (v2.7.40 (3) —
+            // "একটু বড়" এখন ফিক্সড ১/৬ চওড়া, ওজন নয়।)
             // v2.7.13 (৩) — গোল ব্যাকগ্রাউন্ড তোলা (মুরাদ
             // ১৭:৪০): আইকন এমনিতেই বড় বলে স্পষ্ট দেখা যায় —
             // পেছনের হালকা স্লেট-ধূসর গোল রঙ আর নেই, বাটন
@@ -1220,6 +1221,16 @@ class NexaKeyboardService : InputMethodService() {
             // v2.7.35 (6) — মেনু বাটনের ক্লিক ভয়েস-সচেতন:
             // ভয়েস চালু থাকলে বাটনটা ✕ হয়ে যায় (refreshMenuButton)
             // আর চাপলে ভয়েস ক্যানসেল হয়; নইলে প্যানেল খোলে/বন্ধ হয়।
+            // v2.7.40 (3) — মেনু/মাইক স্ট্যাটিক: দুটোই সবসময়
+            // স্ক্রিনের ১/৬ চওড়া (ফিক্সড px, ওজন নয়) — টুল
+            // কমালে/বাড়ালে ওদের মাপ/অবস্থান একটুও নড়ে না।
+            // আগে ওজন ১.২৫ ছিল বলে টুল কমলে মোট ওজন কমে
+            // মেনু/মাইক চওড়া হয়ে ভেতরের দিকে আসত। মাঝের
+            // জায়গা (টুল + সেন্টার) বাকি ২/৩ — টুলগুলো ওজন
+            // ১f করে সমান ভাগে ভাগ করে নেয়, তাই যেকোনো
+            // সংখ্যায় (২/৪/৬) সমান দূরত্বে থাকে; সেন্টারও
+            // সবসময় ২/৩ (সাজেশনের ফিট-হিসেব অপরিবর্তিত)।
+            val stripSideW = resources.displayMetrics.widthPixels / 6
             val menuButton = makeToolbarIconButton(
                 if (toolbarPanelOpen) R.drawable.ic_close else R.drawable.ic_menu_hamburger, 4
             ) {
@@ -1228,7 +1239,7 @@ class NexaKeyboardService : InputMethodService() {
             menuButtonView = menuButton
             toolbar.addView(
                 menuButton,
-                LinearLayout.LayoutParams(0, dp(32), 1.25f)
+                LinearLayout.LayoutParams(stripSideW, dp(32))
             )
             for (item in toolbarOrder) {
                 val type = toolbarItemType(item) ?: continue
@@ -1256,9 +1267,9 @@ class NexaKeyboardService : InputMethodService() {
             // অনুযায়ী এতে ওয়ার্ড সাজেশন, ভয়েস স্ট্যাটাস
             // ("এখনই বলুন"/"লেখা হচ্ছে"), বা কপি-চিপ দেখায়;
             // মেনু অবস্থায় লুকানো থাকে আর টুলবারের আইটেমগুলোই
-            // দেখায়। প্রস্থ = টুলবার আইটেমগুলোর মোট ওজন, তাই
-            // স্ট্রিপের মোট প্রস্থ/উচ্চতা (৩২dp) সব অবস্থায়
-            // একই থাকে।
+            // দেখায়। প্রস্থ = মাঝের পুরো ২/৩ (মেনু/মাইক
+            // ফিক্সড ১/৬ করে, v2.7.40 (3)), তাই স্ট্রিপের মোট
+            // প্রস্থ/উচ্চতা (৩২dp) সব অবস্থায় একই থাকে।
             val center = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1448,7 +1459,12 @@ class NexaKeyboardService : InputMethodService() {
             )
             toolbar.addView(
                 center,
-                LinearLayout.LayoutParams(0, dp(32), toolbarOrder.size.toFloat().coerceAtLeast(1f))
+                // v2.7.40 (3) — সেন্টার ওজন ১f: টুল দেখা গেলে
+                // সেন্টার GONE, আর সেন্টার দেখা গেলে টুলগুলো
+                // GONE — তাই দেখা অবস্থায় সেন্টারই একমাত্র
+                // ওজন-ভিউ, মাঝের পুরো ২/৩ চওড়া পায় (ওজনের
+                // মানের উপর নির্ভর করে না)।
+                LinearLayout.LayoutParams(0, dp(32), 1f)
             )
             center.setOnDragListener { v, event -> onToolbarDrag(event, v.x) }
             // v2.7.35 (6) — পুরনো ভয়েস Cancel ইউনিট ("শুনছি/
@@ -1500,7 +1516,7 @@ class NexaKeyboardService : InputMethodService() {
             aiBusyKey?.let { startAiBusy(it) }
             toolbar.addView(
                 micButton,
-                LinearLayout.LayoutParams(0, dp(32), 1.25f)
+                LinearLayout.LayoutParams(stripSideW, dp(32))
             )
             toolbarView = toolbar
             toolbar.setOnDragListener { _, event -> onToolbarDrag(event) }
@@ -2623,6 +2639,8 @@ class NexaKeyboardService : InputMethodService() {
         "rewrite" to "Rewrite",
         "clipboard" to "Clipboard",
         "paste" to "Paste",
+        "copy" to "Copy",
+        "cut" to "Cut",
         "undo" to "Undo",
         "redo" to "Redo",
         "selectall" to "Select All",
@@ -2638,6 +2656,8 @@ class NexaKeyboardService : InputMethodService() {
         "rewrite" -> SpecialKey.REWRITE
         "clipboard" -> SpecialKey.CLIPBOARD
         "paste" -> SpecialKey.PASTE
+        "copy" -> SpecialKey.COPY
+        "cut" -> SpecialKey.CUT
         "undo" -> SpecialKey.UNDO
         "redo" -> SpecialKey.REDO
         "selectall" -> SpecialKey.SELECT_ALL
@@ -2653,6 +2673,8 @@ class NexaKeyboardService : InputMethodService() {
         "askai" -> R.drawable.ic_askai
         "clipboard" -> R.drawable.ic_clipboard
         "paste" -> R.drawable.ic_paste
+        "copy" -> R.drawable.ic_copy
+        "cut" -> R.drawable.ic_cut
         "settings" -> R.drawable.ic_settings
         // v2.7.4 — Rewrite/Undo/Redo আগে টেক্সট গ্লিফ (↻/↩/↪)
         // ছিল — ছোট আর চিকন দেখাত; এখন মোটা vector আইকন।
@@ -2929,8 +2951,9 @@ class NexaKeyboardService : InputMethodService() {
                 // থেকে নতুন আইটেম (আগে ছিল না) যোগ হবে না —
                 // টোস্ট দেখাবে; ভেতরে রিঅর্ডার (আগে থেকে থাকা
                 // আইটেম) বাধা পাবে না।
+                // v2.7.40 (2) — সর্বোচ্চ এখন ৬টা।
                 if (itemKey !in toolbarOrder && toolbarOrder.size >= SettingsStore.MAX_VISIBLE_TOOLBAR_ITEMS) {
-                    toast("Max 5 tools allowed")
+                    toast("Max 6 tools allowed")
                     return true
                 }
                 val newOrder = toolbarOrder.toMutableList()
@@ -3019,8 +3042,9 @@ class NexaKeyboardService : InputMethodService() {
                     // v2.7.13 (৬) — টুলবারে সর্বোচ্চ ৫টা টুল:
                     // নতুন আইটেম যোগ হবে না, টোস্ট দেখাবে;
                     // ভেতরে রিঅর্ডার বাধা পাবে না।
+                    // v2.7.40 (2) — সর্বোচ্চ এখন ৬টা।
                     if (itemKey !in toolbarOrder && toolbarOrder.size >= SettingsStore.MAX_VISIBLE_TOOLBAR_ITEMS) {
-                        toast("Max 5 tools allowed")
+                        toast("Max 6 tools allowed")
                         return true
                     }
                     val newOrder = toolbarOrder.toMutableList()
@@ -5485,6 +5509,8 @@ class NexaKeyboardService : InputMethodService() {
             SpecialKey.TRANSLATE -> runTranslate()
             SpecialKey.SETTINGS -> openSettings()
             SpecialKey.PASTE -> doPaste()
+            SpecialKey.COPY -> doCopy()
+            SpecialKey.CUT -> doCut()
             SpecialKey.UNDO -> doUndo()
             SpecialKey.REDO -> doRedo()
             SpecialKey.SELECT_ALL -> selectAllText()
@@ -5634,6 +5660,69 @@ class NexaKeyboardService : InputMethodService() {
         lastPastedClipboardText = text
         clipboardChipDirty = true
         updateSuggestions()
+    }
+
+    /** v2.7.40 (2) — Copy: সিলেকশন থাকলে সিলেক্ট করা অংশ,
+     *  না থাকলে ফিল্ডের পুরো লেখা (Copy All); ফিল্ড খালি
+     *  থাকলে কপি করার কিছু নেই। ক্লিপবোর্ডে বসানো হয় —
+     *  clipboardListener নিজে থেকে চিপ + হিস্ট্রি আপডেট
+     *  করে। নোটিশ: উপরের ব্যানারে (toast), সাজেশন বারে নয়। */
+    private fun doCopy() {
+        val target = readCopyCutTarget()
+        if (target == null) {
+            toast("কপি করার মতো কিছু নেই")
+            return
+        }
+        copyToClipboard(target.text)
+        toast("কপি করা হয়েছে")
+    }
+
+    /** v2.7.40 (2) — Cut: সিলেকশন থাকলে সিলেক্ট করা অংশ
+     *  কপি করে মুছে ফেলো; না থাকলে ফিল্ডের পুরো লেখা কপি
+     *  করে এক ক্লিকে মুছে ফেলো (Cut All — Select All +
+     *  Backspace লাগে না)। মোছার আগে undo-স্ন্যাপশট, যাতে
+     *  Undo-তে ফেরানো যায়। ফিল্ড খালি থাকলে কাট করার
+     *  কিছু নেই। নোটিশ: উপরের ব্যানারে (toast)। */
+    private fun doCut() {
+        val target = readCopyCutTarget()
+        if (target == null) {
+            toast("কাট করার মতো কিছু নেই")
+            return
+        }
+        pushUndoSnapshot()
+        copyToClipboard(target.text)
+        val ic = currentInputConnection
+        if (target.isWholeField) {
+            // পুরো ফিল্ড: সিলেকশন না করে সরাসরি মোছো (কিছু
+            // ফিল্ডে setSelection কাজ করে না) — পড়া লেখার
+            // দৈর্ঘ্য দিয়েই মোছো।
+            val before = ic?.getTextBeforeCursor(100000, 0)?.length ?: 0
+            val after = ic?.getTextAfterCursor(100000, 0)?.length ?: 0
+            ic?.deleteSurroundingText(before, after)
+        } else {
+            // সিলেকশন: খালি কমিট করলেই সিলেকশন মুছে যায়।
+            ic?.commitText("", 1)
+        }
+        toast("কাট করা হয়েছে")
+        updateSuggestions()
+    }
+
+    /** v2.7.40 (2) — ক্লিপবোর্ডে লেখা বসাও (Copy/Cut-এর
+     *  ভাগ করা অংশ)। */
+    private fun copyToClipboard(text: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("NexaKeyboard", text))
+    }
+
+    /** v2.7.40 (2) — ফিল্ড থেকে Copy/Cut-এর লক্ষ্য পড়ো:
+     *  সিলেকশন → সেটাই; না থাকলে পুরো ফিল্ড; ফিল্ড খালি
+     *  থাকলে null। সিদ্ধান্তটা pure copyCutTarget()-এ। */
+    private fun readCopyCutTarget(): CopyCutTarget? {
+        val ic = currentInputConnection ?: return null
+        val selected = try { ic.getSelectedText(0)?.toString() } catch (e: Exception) { null }
+        val before = try { ic.getTextBeforeCursor(100000, 0)?.toString() ?: "" } catch (e: Exception) { "" }
+        val after = try { ic.getTextAfterCursor(100000, 0)?.toString() ?: "" } catch (e: Exception) { "" }
+        return copyCutTarget(selected, before, after)
     }
 
     // ---------- Voice typing ----------
@@ -7371,8 +7460,8 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.24 (১) — v2.7.23-এর weight-1f বদলটা তুলে দেওয়া
         // হলো: no-input মেসেজ আর ভয়েস ইউনিটে নয় — center-এর
         // voiceNoInputView-এ এক লাইনে, মাঝখানে দেখায়; মেনু/
-        // মাইকের ওজন (১.২৫/১.২৫) সব অবস্থায় এক — বাটন দুটো
-        // আর নড়ে না। no-input অবস্থায় ভয়েস ইউনিট GONE
+        // মাইক ফিক্সড ১/৬ করে (v2.7.40 (3)) — বাটন দুটো আর
+        // নড়ে না। no-input অবস্থায় ভয়েস ইউনিট GONE
         // (ক্যানসেল করার কিছু নেই — সেশন শেষ)।
         center.visibility = if (showCenter) View.VISIBLE else View.GONE
         suggestionsContainerView?.visibility =
@@ -7695,13 +7784,12 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     /** v2.7.24 (১/২) — সেন্টার কন্টেইনারের চওড়া (px):
-     *  মাপা থাকলে সেটা, নইলে ওজন থেকে হিসেব (মেনু ১.২৫ +
-     *  সেন্টার toolbarOrder.size + মাইক ১.২৫)। */
+     *  মাপা থাকলে সেটা, নইলে স্ক্রিনের ২/৩ (v2.7.40 (3) —
+     *  মেনু/মাইক ফিক্সড ১/৬ করে, তাই সেন্টার সবসময় ২/৩ —
+     *  টুলের সংখ্যা যাই হোক)। */
     private fun centerWidthPx(): Int {
         toolbarCenterView?.width?.takeIf { it > 0 }?.let { return it }
-        val centerW = toolbarOrder.size.toFloat().coerceAtLeast(1f)
-        val total = 1.25f + centerW + 1.25f
-        return (resources.displayMetrics.widthPixels * centerW / total).toInt()
+        return (resources.displayMetrics.widthPixels * 2 / 3)
     }
 
     /** v2.7.24 (২) — ডিকশনারি এন্ট্রির সেন্টার-ডিসপ্লে: পুরো
@@ -7904,4 +7992,22 @@ class NexaKeyboardService : InputMethodService() {
         stripTypingActive = false
         updateSuggestions()
     }
+}
+
+/** v2.7.40 (2) — Copy/Cut-এর লক্ষ্য (pure, টেস্টযোগ্য — কোনো
+ *  Android/InputConnection ছোঁয় না):
+ *  - সিলেকশন থাকলে (খালি নয়) → সিলেক্ট করা অংশই।
+ *  - সিলেকশন না থাকলে → ফিল্ডের পুরো লেখা (before + after)।
+ *  - ফিল্ড খালি থাকলে → null (কপি/কাট করার কিছু নেই)।
+ *  isWholeField = সিলেকশন নয়, পুরো ফিল্ড (Cut-এ মোছার
+ *  পদ্ধতি আলাদা: পুরো ফিল্ড deleteSurroundingText-এ,
+ *  সিলেকশন খালি commitText-এ)। */
+data class CopyCutTarget(val text: String, val isWholeField: Boolean)
+
+fun copyCutTarget(selected: String?, before: String, after: String): CopyCutTarget? {
+    val sel = selected?.takeIf { it.isNotEmpty() }
+    if (sel != null) return CopyCutTarget(sel, false)
+    val whole = before + after
+    if (whole.isEmpty()) return null
+    return CopyCutTarget(whole, true)
 }

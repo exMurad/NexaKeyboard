@@ -61,12 +61,14 @@ object SettingsStore {
     // বাদ পড়বে। quick_phrases ডেটা অক্ষত (শুধু টুলবার থেকে সরানো)।
     val TOOLBAR_ITEMS = listOf(
         "grammar", "tone", "askai", "rewrite", "translate", "clipboard",
-        "paste", "undo", "redo", "selectall", "dictionary", "settings"
+        "paste", "copy", "cut", "undo", "redo", "selectall", "dictionary", "settings"
     )
     /** v2.7.13 (৬) — টুলবারে সর্বোচ্চ ৫টা টুল (মেনু বাটন ☰ আর
      *  মাইক ফিক্সড — এই গণনায় আসে না, সরানোও যায় না)। ৫টার
-     *  কম রাখা যাবে (০–৫), বেশির সুযোগ নেই। */
-    const val MAX_VISIBLE_TOOLBAR_ITEMS = 5
+     *  কম রাখা যাবে (০–৫), বেশির সুযোগ নেই।
+     *  v2.7.40 (2) — সর্বোচ্চ ৬টা টুল (মেনু ☰ + মাইক আগের
+     *  মতোই ফিক্সড, গণনায় আসে না); Copy/Cut যোগ হলো। */
+    const val MAX_VISIBLE_TOOLBAR_ITEMS = 6
     // v2.5 default visible order (6 shortcuts): Grammar, Tone,
     // Ask AI, Rewrite, Clipboard, Settings. The older items
     // (phrases, paste, undo, redo) stay available in Settings —

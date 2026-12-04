@@ -1,0 +1,39 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- v2.7.40 (2) — Cut: SOLID scissors (Murad's reference image,
+         4 Dec 2026) — two tapered blades crossing at the pivot, stems
+         down to two ring handles. Monochrome #000000, tinted at runtime.
+         Rings are stroked circles (band 2.2dp) so the hole stays empty
+         in both themes; stems end at the rings' top edge, never crossing
+         the holes. Blades 3.5dp wide at the pivot, stems 2.8dp — the
+         reference scissors are chunky, not thin. -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M7,3 L10.49,12.39 L13.51,10.61 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M17,3 L10.49,10.61 L13.51,12.39 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M11.11,10.42 L7.11,13.72 L8.89,15.88 L12.89,12.58 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M11.11,12.58 L15.11,15.88 L16.89,13.72 L12.89,10.42 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M5.4,17.8 a2.6,2.6 0 0,0 5.2,0 a2.6,2.6 0 0,0 -5.2,0" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M13.4,17.8 a2.6,2.6 0 0,0 5.2,0 a2.6,2.6 0 0,0 -5.2,0" />
+</vector>
