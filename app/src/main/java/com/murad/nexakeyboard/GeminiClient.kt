@@ -80,68 +80,24 @@ object GeminiClient {
         }.start()
     }
 
-    /** v2.7.13 (৪) — Refine ভয়েসের প্রম্পট (দুটো পাথেই):
-     *  কথা গুছিয়ে সুন্দর করে দেবে — পুনরাবৃত্তি/ফিলার সরাবে,
-     *  ভাঙা ক্রম ঠিক করবে — কিন্তু যে ভাষায়/ঢঙে বলা হয়েছে
-     *  সেই ভাষাই থাকবে (চলতি → চলতি, সাধু → সাধু); ফরমাল
-     *  বানাবে না। Professional-এর প্রম্পট আলাদা (নিচে)। */
-    /** v2.7.22 (1) — বাংলা ভয়েসে ভুল শোনা শব্দ ঠিক করা:
-     *  শুধু "fix words that were misheard using the context"
-     *  বললে মডেল শোনা শব্দটাই রেখে দিত — বাংলা বলায় ছ/স,
-     *  ব/ম, খ/ফ/ঙ, জ/য, ট/ত, ড়/র গুলিয়ে যায় (শুনছি→শুনসি,
-     *  লিখছি→লিঙসী, বিল→মিল, মাসসহ→মাশরুম, তারিখ→তারিফু)।
-     *  অবাস্তব (non-word) শব্দ আর প্রসঙ্গে না-মানানো আসল
-     *  শব্দ — দুটোই ধরা। Original/verbatim প্রম্পটে এটা নেই
-     *  (হুবহু থাকতে হবে)। */
-    private const val BENGALI_MISHEARD_GUIDANCE =
-        "Bengali speech is often misheard in predictable ways, so " +
-        "correct it carefully: sounds that are easily confused are " +
-        "ছ/স, ব/ম, খ/ফ/ঙ, জ/য, ট/ত, ড়/র — for example 'শুনছি' may " +
-        "be heard as 'শুনসি', 'লিখছি' as 'লিঙসী', 'বিল' as 'মিল', " +
-        "'মাসসহ' as 'মাশরুম', 'তারিখ' as 'তারিফু'. If a heard word " +
-        "is not a real Bengali word (for example 'শুনসি', 'লিঙসী', " +
-        "'তারিফু'), replace it with the nearest plausible real " +
-        "Bengali word that fits the sentence. If the heard word IS a " +
-        "real word but makes no sense in the sentence's context, " +
-        "prefer the word that fits the context — for example " +
-        "'মাশরুম' in a sentence about dates or months is " +
-        "implausible, so 'মাসসহ' is the right word; 'মিল' where a " +
-        "bill is meant should be 'বিল'. "
+    /** v2.7.39 (3) — Murad's OWN voice prompts (4 Dec 2026, his
+     *  words, VERBATIM — do NOT edit, do NOT add safeguards.
+     *  The old three voice prompts (Original/Refine/Professional)
+     *  were deleted completely (old guidance constant included).
+     *  If a problem appears, Murad himself will decide about editing.
+     *  Audio path: the prompt is sent as-is with the audio (the audio
+     *  IS the input — no transcript appended). Recognizer path: the raw
+     *  transcript is appended after the prompt ("Transcript:\n" + raw)
+     *  — that is input delivery, not an edit to his prompt. */
+    private const val MURAD_VOICE_PROMPT_ORIGINAL =
+        "You are a strict verbatim transcription formatter. Preserve the exact words, phrasing, and sentence structure of the dictated input. If the speaker uses both Bengali and English, keep Bengali words in Bengali script and English words in English script exactly as spoken. Do not add, remove, translate, or rephrase any words. Only insert accurate punctuation (such as ।, commas, question marks, and periods) based on natural speech pauses, and fix obvious spelling typos. Output ONLY the final punctuated text without any introductory remarks, labels, or explanations."
+    private const val MURAD_VOICE_PROMPT_REFINE =
+        "You are an expert bilingual (Bengali and English) speech-to-text editor. Refine and polish the raw dictated text. Remove all verbal fillers (e.g., এ, অ, মানে, ইয়ে, um, uh, like), false starts, and accidental word repetitions. Fix awkward phrasing, broken sentences, grammar, spelling, and punctuation so the text flows smoothly and naturally. Strictly preserve code-switching: keep Bengali words in Bengali script and keep any spoken English words in standard English script (do NOT transliterate English words into Bengali or translate them). Maintain the speaker's natural tone and intent without making it overly formal. Output ONLY the final refined text with no commentary or preamble."
+    private const val MURAD_VOICE_PROMPT_PROFESSIONAL =
+        "You are an executive Bengali communication editor. Transform the raw dictated input (which may contain a mix of Bengali and English words) into a polished, formal, and professional message written entirely in official Bengali (Bengali script). Translate any spoken English words or phrases into their appropriate formal Bengali equivalents, unless an English acronym or technical term has no standard Bengali usage. Eliminate all filler words, redundancies, and casual expressions. Restructure disjointed thoughts into clear, concise, and grammatically flawless sentences while retaining the exact core message. Output ONLY the final professional Bengali text without any introductory text, labels, or explanations."
 
     private fun refineVoicePrompt(raw: String): String =
-        "You are cleaning up a voice-typing transcript into clear, " +
-        "natural written text. First fix the transcript: remove repeated " +
-        "words and phrases, but only accidental repeats — if the speaker " +
-        "said the same word twice by mistake (a stumble, for example " +
-        "'বাজারে বাজারে যেতে চাই'), keep it only once ('বাজারে যেতে " +
-        "চাই'). Never remove legitimate Bengali reduplication, which " +
-        "must stay exactly as spoken (for example 'বারবার', 'বার বার', " +
-        "'ধীরে ধীরে', 'আস্তে আস্তে', 'একটু একটু', 'অল্প অল্প'). Drop " +
-        "filler words like 'um' and 'uh' and " +
-        "repeated self-corrections, and reorder broken fragments into " +
-        "natural, well-ordered sentences. Fix words that were misheard, " +
-        "using the context to choose the right word. " + BENGALI_MISHEARD_GUIDANCE +
-        "Then add correct " +
-        "punctuation: end each sentence with a full stop ('।' for Bengali " +
-        "text, '.' for English text), and add commas, question marks and " +
-        "exclamation marks wherever they fit. IMPORTANT: if a sentence is " +
-        "a question (for example in Bengali 'কেমন আছেন', 'কি খবর', " +
-        "'কবে আসবে', or in English a sentence starting with what/where/" +
-        "when/why/how), end it with a question mark '?', NOT with a full " +
-        "stop '।' or '.'. Only ordinary statements end with '।' (Bengali) " +
-        "or '.' (English). IMPORTANT: keep the speaker's own register — if " +
-        "they spoke in colloquial everyday language, keep it colloquial; " +
-        "if they spoke formally, keep it formal. Do NOT make the text " +
-        "formal. Keep the meaning exactly and keep the same language as " +
-        "the transcript (use Bengali punctuation for Bengali text). If the " +
-        "transcript is Bengali written in Latin (Roman) letters, rewrite " +
-        "those Bengali words in Bengali script — but genuine English words " +
-        "must stay in Latin letters (for example 'I love you' must stay " +
-        "'I love you', never 'আই লাভ ইউ'). Write every word in the script " +
-        "of the language it was spoken in: Bengali words in Bengali " +
-        "script, English words in Latin letters. " + "Never write Bengali words in Devanagari (Hindi) script — Bengali speech must always be written in Bengali script, never in Devanagari. " + "Return ONLY the refined " +
-        "text, with no explanation and no quotes around it.\n\n" +
-        "Transcript:\n$raw"
+        MURAD_VOICE_PROMPT_REFINE + "\n\nTranscript:\n$raw"
 
     fun refineVoiceText(raw: String, apiKey: String, callback: (String?) -> Unit) {
         val prompt = refineVoicePrompt(raw)
@@ -168,43 +124,8 @@ object GeminiClient {
         apiKey: String,
         callback: (GeminiResult) -> Unit
     ) {
-        // v2.7.13 (৪) — Professional: ফরমাল রিরাইটই মূল কাজ
-        // (শুরুতেই নির্দেশ — আগের প্রম্পট Refine-এর হুবহু কপি +
-        // শেষে এক লাইন 'formal' ছিল বলে মডেল প্রায় কিছুই বদলাত না)।
-        val prompt = "You are rewriting a voice-typing transcript in a " +
-            "professional, formal tone. This is the main task: no matter " +
-            "how casual or colloquial the speaker was, the output MUST be " +
-            "formal and polite written language — rewrite every sentence " +
-            "formally, even short casual ones; do not return the input " +
-            "unchanged. Even if a sentence already looks formal or correct, " +
-            "you MUST still rewrite it with different words and a different " +
-            "sentence structure — never return the input unchanged. First " +
-            "clean the transcript: remove repeated words and phrases, but " +
-            "only accidental repeats — if the speaker said the same word " +
-            "twice by mistake (a stumble, for example 'বাজারে বাজারে যেতে " +
-            "চাই'), keep it only once. Never remove legitimate Bengali " +
-            "reduplication, which must stay exactly as spoken (for example " +
-            "'বারবার', 'বার বার', 'ধীরে ধীরে', 'আস্তে আস্তে'). Drop " +
-            "filler words like 'um' and 'uh' and repeated " +
-            "self-corrections, reorder broken fragments into natural " +
-            "sentences, and fix words that were misheard using the context. " + BENGALI_MISHEARD_GUIDANCE +
-            "Then write it in a professional, formal tone, keeping the " +
-            "meaning exactly and the same language (Bengali stays Bengali, " +
-            "English stays English). Add correct punctuation: end each " +
-            "sentence with a full stop ('।' for Bengali text, '.' for " +
-            "English text), and add commas, question marks and exclamation " +
-            "marks wherever they fit. A question (for example in Bengali " +
-            "'কেমন আছেন', 'কি খবর', 'কবে আসবে', or in English a sentence " +
-            "starting with what/where/when/why/how) ends with '?', NOT with " +
-            "a full stop. If the transcript is Bengali written in Latin " +
-            "(Roman) letters, rewrite those Bengali words in Bengali script " +
-            "— but genuine English words must stay in Latin letters (for " +
-            "example 'I love you' must stay 'I love you', never 'আই লাভ ইউ'). " +
-            "Write every word in the script of the language it was spoken " +
-            "in: Bengali words in Bengali script, English words in Latin " +
-            "letters. " + "Never write Bengali words in Devanagari (Hindi) script — Bengali speech must always be written in Bengali script, never in Devanagari. " + "Return ONLY the rewritten text, with no explanation " +
-            "and no quotes around it.\n\n" +
-            "Transcript:\n$raw"
+        // v2.7.39 (3) — Murad's own Professional prompt (verbatim).
+        val prompt = MURAD_VOICE_PROMPT_PROFESSIONAL + "\n\nTranscript:\n$raw"
         generateDetailed(prompt, apiKey, callback)
     }
 
@@ -320,78 +241,14 @@ object GeminiClient {
      *  পরিষ্কার করে শুধু লেখাটা ফেরত দেয়। */
     private fun postAudio(audioBytes: ByteArray, apiKey: String, verbatim: Boolean = false, professional: Boolean = false): GeminiResult {
         val prompt = if (verbatim) {
-            // v2.7.13 (৪) — Original: হুবহু শব্দ, শুধু দাঁড়ি-কমা বসবে।
-            "Transcribe the speech in this audio exactly as spoken, " +
-                "word for word. Do not correct grammar, do not change, " +
-                "drop or reorder any word. ONLY add punctuation: end " +
-                "sentences with '।' (Bengali) or '.' (English), end " +
-                "questions with '?', and add commas where they fit " +
-                "naturally. Write every word in the script of the language " +
-                "it was spoken in: Bengali words in Bengali script, " +
-                "English words in Latin letters (for example 'I love you' " +
-                "stays 'I love you'). Roman-letter Bengali words should " +
-                "be written in Bengali script. " + "Never write Bengali words in Devanagari (Hindi) script — Bengali speech must always be written in Bengali script, never in Devanagari. " + "Return ONLY the " +
-                "transcription, with no explanation and no quotes " +
-                "around it."
+            // v2.7.39 (3) — Murad's own Original prompt (verbatim).
+            MURAD_VOICE_PROMPT_ORIGINAL
         } else if (professional) {
-            // v2.7.13 (৪) — Professional: ফরমাল রিরাইটই মূল কাজ
-            // (শুরুতেই নির্দেশ — আগের 'Transcribe exactly' শুরু
-            // + শেষে এক লাইন 'formal' ছিল বলে মডেল বদলাত না)।
-            "Listen to the speech in this audio and rewrite it in a " +
-                "professional, formal tone — this is the main task: no " +
-                "matter how casual or colloquial the speaker was, the " +
-                "output MUST be formal and polite written language; do " +
-                "not return the transcription unchanged; even short casual " +
-                "sentences must become formal and polite. Even if a " +
-                "sentence already sounds formal or correct, rewrite it " +
-                "anyway with different words and a different sentence " +
-                "structure — never return the transcription unchanged. " +
-                "First clean up " +
-                "the speech: remove repeated words and phrases, but only " +
-                "accidental repeats — a word said twice by mistake (a " +
-                "stumble, for example 'বাজারে বাজারে যেতে চাই') stays " +
-                "only once; legitimate Bengali reduplication ('বারবার', " +
-                "'বার বার', 'ধীরে ধীরে', 'আস্তে আস্তে') must stay " +
-                "exactly as spoken. Remove filler " +
-                "words, fix broken word order into natural sentences. Fix " +
-                "words that were misheard using the context. " + BENGALI_MISHEARD_GUIDANCE +
-                "Keep " +
-                "the meaning and the language exactly the same (Bengali " +
-                "stays Bengali, English stays English). Write every word " +
-                "in the script of the language it was spoken in: Bengali " +
-                "words in Bengali script, English words in Latin letters " +
-                "(for example 'I love you' stays 'I love you'). Bengali " +
-                "words spoken in Roman letters should be written in Bengali " +
-                "script. " + "Never write Bengali words in Devanagari (Hindi) script — Bengali speech must always be written in Bengali script, never in Devanagari. " + "Add proper punctuation: a question ends with '?', " +
-                "a statement ends with '।' (Bengali) or '.' (English), and " +
-                "add commas where they fit naturally. Return ONLY the " +
-                "rewritten text, with no explanation and no quotes " +
-                "around it."
+            // v2.7.39 (3) — Murad's own Professional prompt (verbatim).
+            MURAD_VOICE_PROMPT_PROFESSIONAL
         } else {
-            // v2.7.13 (৪) — Refine: গুছিয়ে সুন্দর করবে, ভাষা/ঢঙ
-            // একই থাকবে (চলতি → চলতি, সাধু → সাধু); ফরমাল নয়।
-            "Transcribe the speech in this audio, then clean it up into " +
-                "clear, natural written text: remove repeated words and " +
-                "phrases, but only accidental repeats — a word said twice " +
-                "by mistake (a stumble, for example 'বাজারে বাজারে যেতে " +
-                "চাই') stays only once; legitimate Bengali reduplication " +
-                "('বারবার', 'বার বার', 'ধীরে ধীরে', 'আস্তে আস্তে', " +
-                "'একটু একটু', 'অল্প অল্প') must stay exactly as spoken. " +
-                "Remove filler words, fix broken word order into " +
-                "natural sentences, fix words that were misheard using the " +
-                "context. " + BENGALI_MISHEARD_GUIDANCE +
-                "Keep the speaker's own register — if they spoke " +
-                "in colloquial everyday language, keep it colloquial; if " +
-                "they spoke formally, keep it formal. Do NOT make the text " +
-                "formal. Keep the meaning exactly. Write every word in the " +
-                "script of the language it was spoken in: Bengali words in " +
-                "Bengali script, English words in Latin letters (for " +
-                "example 'I love you' stays 'I love you'). Bengali words " +
-                "spoken in Roman letters should be written in Bengali " +
-                "script. " + "Never write Bengali words in Devanagari (Hindi) script — Bengali speech must always be written in Bengali script, never in Devanagari. " + "Add proper punctuation: a question ends with '?', " +
-                "a statement ends with '।' (Bengali) or '.' (English), and " +
-                "add commas where they fit naturally. Return ONLY the " +
-                "transcription, with no explanation and no quotes around it."
+            // v2.7.39 (3) — Murad's own Refine prompt (verbatim).
+            MURAD_VOICE_PROMPT_REFINE
         }
         val audioBase64 = android.util.Base64.encodeToString(audioBytes, android.util.Base64.NO_WRAP)
         val parts = org.json.JSONArray()

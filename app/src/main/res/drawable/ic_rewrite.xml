@@ -3,46 +3,63 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- v2.7.34 (2) — Rewrite: PAPER + PENCIL (Murad's pick,
-         Sample 1, 4 Dec 03:49). Replaces the pencil + circular
-         arrow (v2.7.33): at 24dp the pencil and the ring merged
-         into one black mass. A document page (outline + folded
-         corner) with a filled pencil lying diagonally across it.
-         Monochrome #000000, tinted at runtime like the other
-         toolbar icons. Pencil path reused from ic_clipboard_pencil.
-         v2.7.38 (3) — পেন্সিল আর ভাঁজ আলাদা (মুরাদ,
-         ৪ ডিসেম্বর ১২:১৮): পেন্সিলের উপরের প্রান্ত
-         ভাঁজের লাইনের সাথে লেগে যেত (মাপা: ৪৮০px রেন্ডারে
-         y=৬–৭ সারিতে একটাই রান)। পেন্সিলটা নিচে-বামে
-         সরিয়ে (translate ৩.৫,৪.৫ → ২.০,৭.০) আর একটু
-         ছোট করে (scale ০.৬২ → ০.৫৮) ভাঁজ থেকে আলাদা
-         করা হলো — পেন্সিলের সবচেয়ে উপরের বিন্দু এখন
-         y≈৮.৯ (ভাঁজের নিচের কিনারা y≈৭.১), ফাঁক ~১.৮dp;
-         পেন্সিলের নিচের প্রান্ত y≈১৯.২ (পাতার নিচের
-         কিনারা y≈২০.৯ থেকে ফাঁক আছে)। -->
-    <!-- Page (outline + folded top-right corner) -->
+    <!-- v2.7.39 (1) — Rewrite: CIRCULAR ARROWS + TEXT LINES
+         (Murad's reference image, 4 Dec 13:26). Replaces the
+         paper + pencil (v2.7.34 / v2.7.38). Two curved arrows
+         forming a circle (top arc left-over-top-to-right with
+         arrowhead, bottom arc right-under-bottom-to-left with
+         arrowhead) + three horizontal text lines in the middle.
+         Lines: top two SAME length, bottom one shorter (~2/3)
+         — measured from the reference (top two ~63px, bottom
+         ~43px), corrected by Murad 13:27 (NOT a gradual
+         decrease). All three lines left-aligned. Monochrome
+         #000000, tinted at runtime like the other toolbar
+         icons. The reference's light-grey rounded tile is
+         presentation only — NOT part of the icon. 24dp,
+         frame-filling, visual weight matched to the Clipboard
+         icon (arcs stroke 2.2, lines stroke 2 — like Grammar's
+         text lines). -->
+    <!-- Top arc: from ~9.7 o'clock over the top to ~2 o'clock -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
         android:strokeWidth="2.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M4,2H15L19,6V22H4Z" />
+        android:pathData="M3.92,9.06 A8.6,8.6 0 0 1 19.45,7.7" />
+    <!-- Top arrowhead (filled triangle, tip down-right) -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M21.05,10.47 L21.18,6.7 L17.72,8.7 Z" />
+    <!-- Bottom arc: from ~3.7 o'clock under the bottom to ~8.3 o'clock -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
         android:strokeWidth="2.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M15,2V6H19" />
-    <!-- Pencil (Material edit), diagonal across the page -->
-    <group
-        android:scaleX="0.58"
-        android:scaleY="0.58"
-        android:translateX="2.0"
-        android:translateY="7.0">
-        <path
-            android:fillColor="#000000"
-            android:pathData="M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c.39,-.39.39,-1.02 0,-1.41l-2.34,-2.34c-.39,-.39 -1.02,-.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z" />
-    </group>
+        android:pathData="M20.08,14.94 A8.6,8.6 0 0 1 3.92,14.94" />
+    <!-- Bottom arrowhead (filled triangle, tip up-left) -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M2.83,11.93 L5.8,15.62 L2.04,14.26 Z" />
+    <!-- Three text lines (left-aligned; top two equal, bottom shorter) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M8.4,9.5 H15.8" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M8.4,12 H15.8" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M8.4,14.5 H13.4" />
 </vector>

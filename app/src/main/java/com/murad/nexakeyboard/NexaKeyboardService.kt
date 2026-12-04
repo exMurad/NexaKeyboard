@@ -1085,6 +1085,13 @@ class NexaKeyboardService : InputMethodService() {
 
     private var holdRepeatTick = false
 
+    // v2.7.39 (2) — ব্যাকস্পেস সোয়াইপে ওয়ার্ড ডিলিট: DELETE কি-তে
+    // আঙুল বামে টানলে ওয়ার্ড মোড চালু হয় — তখন hold-repeat-এর
+    // টিক আর MOVE-এর ধাপগুলো অক্ষরের বদলে পুরো শব্দ মোছে।
+    // কি-র উপরে হোল্ড = অক্ষর অটো-ডিলিট; বামে টেনে হোল্ড =
+    // ওয়ার্ড অটো-ডিলিট। DOWN/UP-এ মোড রিসেট হয়।
+    private var deleteWordSwipeMode = false
+
     /**
      * Hold-to-delete: run the action once now, then repeat it with
      * an ACCELERATING interval until stopHoldRepeat() is called
@@ -1671,6 +1678,10 @@ class NexaKeyboardService : InputMethodService() {
         glyphSpacing: Float = 0f,
         // v2.7.36 (2) — bold: লেবেল বোল্ড (↺ কার-বাতিল)।
         bold: Boolean = false,
+        // v2.7.39 (2) — সোয়াইপে ওয়ার্ড ডিলিট: শুধু DELETE কি-তে
+        // (অক্ষরের কীবোর্ড + চিহ্নের পেজ); প্যাডের ⌫-এ নয়।
+        swipeWordDelete: Boolean = false,
+        // শেষ প্যারামিটার — আগের positional কলগুলো না ভাঙতে।
     ): View {
         // v2.5.17 — Gboard-এর মতো overlap লেআউট: ছোট বিকল্প চিহ্ন
         // (৯sp, আগের সাইজই) কি-র উপরের ডান কোণে, আর মূল অক্ষর
@@ -1773,10 +1784,15 @@ class NexaKeyboardService : InputMethodService() {
             // v2.7.9 (১) — মাল্টি-টাচ: শুধু এই কি-তে নামা
             // pointer-ই ট্র্যাক করো (actionMasked + pointerId)।
             var holdPointerId = -1
+            // v2.7.39 (2) — সোয়াইপ-ড্র্যাগের শুরু/শেষ ধাপের x।
+            var holdDownX = 0f
+            var deleteWordSwipeLastX = 0f
             key.setOnTouchListener { _, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         holdPointerId = event.getPointerId(0)
+                        holdDownX = event.getX(0)
+                        deleteWordSwipeMode = false
                         noteTouchDown(holdPointerId)
                         startHoldRepeat(holdRepeat)
                         setKeyPressedVisual(true)
@@ -1789,9 +1805,36 @@ class NexaKeyboardService : InputMethodService() {
                             event.getY(idx) in 0f..key.height.toFloat()
                         ) {
                             holdPointerId = event.getPointerId(idx)
+                            holdDownX = event.getX(idx)
+                            deleteWordSwipeMode = false
                             noteTouchDown(holdPointerId)
                             startHoldRepeat(holdRepeat)
                             setKeyPressedVisual(true)
+                        }
+                        true
+                    }
+                    // v2.7.39 (2) — বামে সোয়াইপ: ২৪dp টানলে
+                    // ওয়ার্ড মোড চালু (এক শব্দ মোছে); তারপর
+                    // প্রতি আরও ২৪dp বামে আরেক শব্দ। বামে টেনে
+                    // থেমে থাকলে hold-repeat-এর টিকগুলো শব্দ
+                    // মুছতেই থাকে (ওয়ার্ড অটো-ডিলিট)। ডানে
+                    // সরলে কিছু হয় না (অক্ষর মোডই থাকে)।
+                    MotionEvent.ACTION_MOVE -> {
+                        if (swipeWordDelete && holdPointerId != -1) {
+                            val idx = event.findPointerIndex(holdPointerId)
+                            if (idx >= 0) {
+                                val x = event.getX(idx)
+                                if (!deleteWordSwipeMode) {
+                                    if (x <= holdDownX - dp(24)) {
+                                        deleteWordSwipeMode = true
+                                        deleteWordSwipeLastX = x
+                                        deleteWordBeforeCursor()
+                                    }
+                                } else if (x <= deleteWordSwipeLastX - dp(24)) {
+                                    deleteWordSwipeLastX = x
+                                    deleteWordBeforeCursor()
+                                }
+                            }
                         }
                         true
                     }
@@ -1800,6 +1843,7 @@ class NexaKeyboardService : InputMethodService() {
                             noteTouchUp(holdPointerId)
                             holdPointerId = -1
                         }
+                        deleteWordSwipeMode = false
                         stopHoldRepeat()
                         setKeyPressedVisual(false)
                         true
@@ -1808,6 +1852,7 @@ class NexaKeyboardService : InputMethodService() {
                         if (event.getPointerId(event.actionIndex) == holdPointerId) {
                             noteTouchUp(holdPointerId)
                             holdPointerId = -1
+                            deleteWordSwipeMode = false
                             stopHoldRepeat()
                             setKeyPressedVisual(false)
                         }
@@ -2486,9 +2531,13 @@ class NexaKeyboardService : InputMethodService() {
                     }
                     val textOverride =
                         if (k.type == SpecialKey.ENTER) enterTextColor() else null
+                    // v2.7.39 (2) — DELETE hold-repeat মোড-সচেতন:
+                    // সোয়াইপ মোডে থাকলে টিকগুলো অক্ষরের বদলে
+                    // পুরো শব্দ মোছে (বামে টেনে হোল্ড = ওয়ার্ড
+                    // অটো-ডিলিট)।
                     val holdRepeat: (() -> Unit)? =
                         if (k.type == SpecialKey.DELETE) {
-                            { onSpecialKey(SpecialKey.DELETE) }
+                            { if (deleteWordSwipeMode) deleteWordBeforeCursor() else onSpecialKey(SpecialKey.DELETE) }
                         } else {
                             null
                         }
@@ -2530,7 +2579,8 @@ class NexaKeyboardService : InputMethodService() {
                             sideMarginDp = if (tight && k.type != SpecialKey.SPACE) 1 else 2,
                             rowHeightPx = rowHeightPx,
                             // v2.7.36 (2) — ↺ বোল্ড (অক্ষরের মতো মোটা)।
-                            bold = k.type == SpecialKey.KAR_CANCEL
+                            bold = k.type == SpecialKey.KAR_CANCEL,
+                            swipeWordDelete = k.type == SpecialKey.DELETE
                         )
                     if (k.type == SpecialKey.SHIFT) {
                         shiftKeyView = keyView
@@ -6891,6 +6941,43 @@ class NexaKeyboardService : InputMethodService() {
             null
         } ?: return ""
         return currentWordFrom(text)
+    }
+
+    /** v2.7.39 (2) — ব্যাকস্পেস সোয়াইপে ওয়ার্ড ডিলিট: কার্সরের
+     *  আগের পুরো শব্দ মোছে (শব্দের পরের স্পেস থাকলে সেটাও যায়,
+     *  তাই একটার পর একটা সোয়াইপে শব্দ-স্পেস-শব্দ মুছতে থাকে,
+     *  Gboard-ধাঁচে)। সিলেকশন থাকলে সিলেকশন মোছে (DELETE-এর
+     *  মতো); pendingPreBase থাকলে composing শেষ করে (অক্ষর
+     *  মোছে না — পরের ধাপে শব্দ মুছবে)। undo snapshot নিজে
+     *  নেয় না — DOWN-এর snapshot-ই পুরো জেসচারটা ধরে (এক
+     *  জেসচার = এক undo ধাপ)। */
+    private fun deleteWordBeforeCursor() {
+        val ic = currentInputConnection ?: return
+        if (pendingPreBase != null) {
+            pendingPreBase = null
+            ic.finishComposingText()
+            return
+        }
+        val selected = ic.getSelectedText(0)?.toString()
+        if (!selected.isNullOrEmpty()) {
+            ic.finishComposingText()
+            ic.commitText("", 1)
+            autoShiftSuppressed = false
+            updateSuggestions()
+            return
+        }
+        val text = textBeforeCursor()
+        if (text.isEmpty()) return
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty()) {
+            ic.deleteSurroundingText(text.length, 0)
+        } else {
+            val idx = trimmed.indexOfLast { it == ' ' || it == '\n' || it == '\t' }
+            ic.deleteSurroundingText(text.length - (idx + 1), 0)
+        }
+        autoShiftSuppressed = false
+        if (currentWord().isEmpty()) stripTypingActive = false
+        updateSuggestions()
     }
 
     // v2.7.32 (1) - ফিল্ডের লেখা থেকে চলতি শব্দ: updateSuggestions()
