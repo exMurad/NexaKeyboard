@@ -11,8 +11,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Point
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -443,11 +445,20 @@ class NexaKeyboardService : InputMethodService() {
     private var micButtonView: ImageButton? = null
     // v2.7.3 — মাইক বাটনের অ্যানিমেশন (স্ট্যাটাস লেখার বদলে):
     // micAnimState 0 = বন্ধ, 1 = শুনছে (ধীর পালস), 2 = লিখছে
-    // (এদিক-ওদিক দোলা)। থামলে বন্ধ হয়ে বাটন আগের মতো স্থির থাকে।
+    // (v2.7.37 (9) — লেখার সময়ও পালস, দোলা নয়)। থামলে বন্ধ
+    // হয়ে বাটন আগের মতো স্থির থাকে।
     // v2.7.23 (৩) — v2.7.21-এ তোলা পালস/দোলা ফিরছে (মুরাদের
     // কথায়); ডট অ্যানিমেশন ফিরছে না (তোলাই থাকবে)।
     private var micAnimator: ObjectAnimator? = null
     private var micAnimState = 0
+    // v2.7.37 (7) — প্যানেল ড্র্যাগের ইনসারশন গাইড (দাঁড়ির মতো
+    // খাড়া দাগ) আর ভাসমান টুল: ইন্ডিকেটর ভিউ + শেষ দেখানো
+    // টার্গেট (একই জায়গায় বারবার লেআউট না করতে)।
+    private var panelDragIndicatorView: View? = null
+    private var panelDragLastTarget: Pair<String, Int>? = null
+    // v2.7.37 (7) — প্যানেল গ্রিডের কলাম সংখ্যা (featureGrid-এও
+    // এই মানই — ৫ কলাম, v2.7.36 (3))।
+    private val PANEL_GRID_COLUMNS = 5
     // v2.7.4 — AI বাটনের busy ইন্ডিকেটর (Rewrite/Ask AI/Grammar/
     // Tone): চাপার পর Gemini উত্তর দেওয়া পর্যন্ত বাটনটাই পালস
     // করে; aiBusyKey rebuild-এও অ্যানিমেশন চালু রাখে।
@@ -1270,8 +1281,8 @@ class NexaKeyboardService : InputMethodService() {
                 }
                 val tv = TextView(this).apply {
                     gravity = Gravity.CENTER
-                    // v2.7.36 (6) — সাজেশন স্লট 14sp ফিক্সড।
-                    textSize = 14f
+                    // v2.7.37 (5) — সাজেশন স্লট 16sp ফিক্সড।
+                    textSize = 16f
                     setTextColor(suggestionColor())
                     setPadding(dp(4), dp(6), dp(4), dp(6))
                     // v2.7.20 (3) — index-based click: a
@@ -1297,13 +1308,13 @@ class NexaKeyboardService : InputMethodService() {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
             // v2.7.24 (১) — no-input মেসেজের সেন্টার-ভিউ: এক
-            // লাইনে, মাঝখানে, 14sp ("এখনই বলুন"/"লেখা হচ্ছে"-র
-            // সমান, v2.7.36 (6))। নরমাল (v2.7.36 (7) — বোল্ড
+            // লাইনে, মাঝখানে, 16sp ("এখনই বলুন"/"লেখা হচ্ছে"-র
+            // সমান, v2.7.37 (5))। নরমাল (v2.7.36 (7) — বোল্ড
             // শুধু ডিকশনারিতে থাকা সাজেশন শব্দে)। শুধু no-input
             // অবস্থায় দৃশ্যমান (updateStripState)।
             val noInputTextView = TextView(this).apply {
                 gravity = Gravity.CENTER
-                textSize = 14f
+                textSize = 16f
                 setTypeface(null, Typeface.NORMAL)
                 setTextColor(textColor())
                 // v2.7.36 (6) — এক লাইনেই থাকবে (সাইজ এখন
@@ -1320,10 +1331,10 @@ class NexaKeyboardService : InputMethodService() {
             // "লেখা হচ্ছে"): center-এর মাঝখানে — ✕ (মেনু বাটন)
             // আর মাইকের ঠিক মাঝে। শুধু নির্দেশক — ক্লিক করা
             // যায় না, ✕ নেই। পুরনো Cancel ইউনিটের জায়গায়।
-            // v2.7.36 (6/7) — 14sp ফিক্সড, নরমাল।
+            // v2.7.37 (5) — 16sp ফিক্সড, নরমাল।
             val voiceStatusText = TextView(this).apply {
                 gravity = Gravity.CENTER
-                textSize = 14f
+                textSize = 16f
                 setTypeface(null, Typeface.NORMAL)
                 setTextColor(textColor())
                 isSingleLine = true
@@ -1339,8 +1350,8 @@ class NexaKeyboardService : InputMethodService() {
             // বক্স তখন লুকানো)। ট্যাপে ওই স্লটের কমিট চলে।
             val dictTextView = TextView(this).apply {
                 gravity = Gravity.CENTER
-                // v2.7.36 (6) — ডিকশনারি সেন্টার 14sp ফিক্সড।
-                textSize = 14f
+                // v2.7.37 (5) — ডিকশনারি সেন্টার 16sp ফিক্সড।
+                textSize = 16f
                 setTextColor(suggestionColor())
                 setPadding(dp(4), dp(6), dp(4), dp(6))
                 visibility = View.GONE
@@ -1380,7 +1391,7 @@ class NexaKeyboardService : InputMethodService() {
             // মাঝে ফাঁকা জায়গা — মুরাদের ০৯:১৯-এর ছবি)।
             // লেখা বোল্ড (৭) — setTypeface(null, BOLD)।
             val chipText = TextView(this).apply {
-                textSize = 14f
+                textSize = 16f
                 // v2.7.36 (7) — চিপ নরমাল (বোল্ড শুধু
                 // ডিকশনারিতে থাকা সাজেশন শব্দে)।
                 setTypeface(null, Typeface.NORMAL)
@@ -1467,7 +1478,8 @@ class NexaKeyboardService : InputMethodService() {
             // v2.7.3 — rebuild-এ মাইক বাটন নতুন ভিউ হয়; ভয়েস
             // চলতে থাকলে অ্যানিমেশন আবার চালাও (পুরনো animator
             // পুরনো ভিউকে ধরে থাকে, তাই আগে ছেড়ে দিতে হয়)।
-            // v2.7.23 (৩) — v2.7.21-এ তোলা পালস/দোলা ফিরছে।
+            // v2.7.23 (৩) — v2.7.21-এ তোলা পালস ফিরছে
+            // (দোলা v2.7.37 (9)-এ তোলা)।
             val animState = micAnimState
             micAnimator?.cancel()
             micAnimator = null
@@ -2652,6 +2664,28 @@ class NexaKeyboardService : InputMethodService() {
             panel.addView(featureGrid(hidden, "hidden"))
         }
         panel.setOnDragListener { v, event -> onPanelDrag(v, event) }
+        // v2.7.37 (7) — ইনসারশন গাইড: প্যানেলের ওপরে ভাসমান
+        // খাড়া দাগ (দাঁড়ির মতো) — FrameLayout-এ প্যানেলের
+        // ওপরে বসে, প্যানেলের লেআউট নাড়ে না; শুরুতে লুকানো।
+        val indicator = View(this).apply {
+            setBackgroundColor(textColor())
+            visibility = View.GONE
+        }
+        panelDragIndicatorView = indicator
+        val panelFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(
+                panel,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            addView(indicator)
+        }
         // v2.7.1 — প্যানেল কীবোর্ড এরিয়ার ভেতরেই খুলবে: নির্দিষ্ট
         // উচ্চতার ScrollView (অক্ষরের ৫ সারির সমান) — খুললে মোট
         // উচ্চতা বাড়ে না, তাই উইন্ডো উপরে (অ্যাপের কনটেন্টের
@@ -2662,7 +2696,7 @@ class NexaKeyboardService : InputMethodService() {
                 dp(5 * (keyHeightDp + 6))
             )
             visibility = if (toolbarPanelOpen) View.VISIBLE else View.GONE
-            addView(panel)
+            addView(panelFrame)
         }
     }
 
@@ -2684,7 +2718,7 @@ class NexaKeyboardService : InputMethodService() {
             orientation = LinearLayout.VERTICAL
             tag = section
         }
-        for (chunk in items.chunked(5)) {
+        for (chunk in items.chunked(PANEL_GRID_COLUMNS)) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
@@ -2697,7 +2731,7 @@ class NexaKeyboardService : InputMethodService() {
                 )
             }
             // শেষ সারি ৫-এর কম হলে ফাঁকা জায়গা পূরণ (কার্ড সমান থাকে)।
-            repeat(5 - chunk.size) {
+            repeat(PANEL_GRID_COLUMNS - chunk.size) {
                 row.addView(
                     View(this),
                     LinearLayout.LayoutParams(0, 0, 1f)
@@ -2766,9 +2800,36 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     /** টুলবার আইটেমের ড্র্যাগ শুরু (long-press থেকে)। */
+    // v2.7.37 (7) — ভাসমান ড্র্যাগ-ছায়া (LiftedDragShadowBuilder):
+    // কার্ডটা আঙুলের একটু ওপরে ভাসে — ডিফল্ট ছায়া আঙুলের
+    // নিচে চাপা পড়ে দেখা যেত না।
     private fun startToolbarDrag(view: View, itemKey: String): Boolean {
         val data = ClipData.newPlainText("toolbar-item", itemKey)
-        return view.startDragAndDrop(data, View.DragShadowBuilder(view), null, 0)
+        return view.startDragAndDrop(data, LiftedDragShadowBuilder(view), null, 0)
+    }
+
+    /** v2.7.37 (7) — ভাসমান ড্র্যাগ-ছায়া: ছায়া কার্ডের
+     *  ০.৯২×, টাচ-পয়েন্ট ছায়ার নিচে ১২dp — কার্ডটা
+     *  আঙুলের ওপরে ভাসে (আঙুলের নিচে চাপা পড়ে না),
+     *  একটু ছোট দেখায় — সিলেক্ট হয়েছে আর মুভ হচ্ছে
+     *  বোঝা যায়। বেশি উপরে নয় (মুরাদ, 4 Dec 10:57 —
+     *  অল্প লিফটই যথেষ্ট)। */
+    private inner class LiftedDragShadowBuilder(view: View) : View.DragShadowBuilder(view) {
+        private val liftPx = dp(12)
+        override fun onProvideShadowMetrics(size: Point, touch: Point) {
+            val v = this.view ?: return
+            val w = (v.width * 0.92f).toInt()
+            val h = (v.height * 0.92f).toInt()
+            size.set(w, h)
+            touch.set(w / 2, h + liftPx)
+        }
+        override fun onDrawShadow(canvas: Canvas) {
+            val v = this.view ?: return
+            canvas.save()
+            canvas.scale(0.92f, 0.92f)
+            v.draw(canvas)
+            canvas.restore()
+        }
     }
 
     /** টুলবারের উপরে ড্রপ: প্যানেল থেকে টানা আইটেম বারে যোগ হয়
@@ -2846,13 +2907,41 @@ class NexaKeyboardService : InputMethodService() {
      *  In Toolbar-এর ভেতরে রিঅর্ডার করলে টুলবারের বাম-ডান
      *  ক্রম বদলায়, More Features-এর ভেতরে রিঅর্ডার করলে
      *  প্যানেলের ক্রম বদলায় (সেভ হয়)। ড্রপের জায়গা থেকে
-     *  কোন ভাগ + কোন অবস্থান (panelDropTarget) বের করা হয়। */
+     *  কোন ভাগ + কোন অবস্থান (panelDropTarget) বের করা হয়।
+     *  v2.7.37 (7) — টানার সময় ইনসারশন গাইড (দাঁড়ির মতো
+     *  খাড়া দাগ) দেখায় — ACTION_DRAG_LOCATION-এ
+     *  panelDropTarget-এর হিসাবেই জায়গা বের করে, তাই দাগ
+     *  আর আসল ড্রপ একই জায়গায় থাকে। */
     private fun onPanelDrag(panelView: View, event: android.view.DragEvent): Boolean {
         when (event.action) {
             android.view.DragEvent.ACTION_DRAG_STARTED -> {
+                panelDragLastTarget = null
                 return event.clipDescription?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true
             }
+            android.view.DragEvent.ACTION_DRAG_LOCATION -> {
+                // v2.7.37 (7) — আঙুলের সাথে সাথে ইনসারশন
+                // গাইড সরাও — panelDropTarget-এর হিসাবেই,
+                // তাই দাগের জায়গা = ড্রপের জায়গা। একই
+                // টার্গেটে বারবার লেআউট করো না।
+                val target = panelDropTarget(panelView, event.x, event.y)
+                if (target == null) {
+                    hidePanelDragIndicator()
+                } else if (target != panelDragLastTarget) {
+                    panelDragLastTarget = target
+                    showPanelDragIndicator(panelView, target.first, target.second)
+                }
+                return true
+            }
+            android.view.DragEvent.ACTION_DRAG_EXITED -> {
+                hidePanelDragIndicator()
+                return true
+            }
+            android.view.DragEvent.ACTION_DRAG_ENDED -> {
+                hidePanelDragIndicator()
+                return true
+            }
             android.view.DragEvent.ACTION_DROP -> {
+                hidePanelDragIndicator()
                 val itemKey = event.clipData?.getItemAt(0)?.text?.toString() ?: return true
                 if (itemKey !in SettingsStore.TOOLBAR_ITEMS) return true
                 val target = panelDropTarget(panelView, event.x, event.y)
@@ -2869,6 +2958,10 @@ class NexaKeyboardService : InputMethodService() {
                     return true
                 }
                 val (section, index) = target
+                // v2.7.37 (7) — forward-ড্র্যাগের এক-ঘর ভুল ঠিক
+                // করো (panelDropFinalIndex দেখো): remove()-এর
+                // পর তালিকা এক ঘর ছোট হয়।
+                val finalIndex = panelDropFinalIndex(section, index, itemKey)
                 if (section == "visible") {
                     // v2.7.13 (৬) — টুলবারে সর্বোচ্চ ৫টা টুল:
                     // নতুন আইটেম যোগ হবে না, টোস্ট দেখাবে;
@@ -2879,13 +2972,13 @@ class NexaKeyboardService : InputMethodService() {
                     }
                     val newOrder = toolbarOrder.toMutableList()
                     newOrder.remove(itemKey)
-                    newOrder.add(index.coerceIn(0, newOrder.size), itemKey)
+                    newOrder.add(finalIndex.coerceIn(0, newOrder.size), itemKey)
                     toolbarOrder = newOrder
                     SettingsStore.saveToolbarOrder(this, newOrder)
                 } else {
                     val hidden = SettingsStore.hiddenToolbarOrder(this, toolbarOrder).toMutableList()
                     hidden.remove(itemKey)
-                    hidden.add(index.coerceIn(0, hidden.size), itemKey)
+                    hidden.add(finalIndex.coerceIn(0, hidden.size), itemKey)
                     SettingsStore.saveHiddenToolbarOrder(this, hidden)
                     if (itemKey in toolbarOrder) {
                         val newOrder = toolbarOrder.toMutableList()
@@ -2902,10 +2995,74 @@ class NexaKeyboardService : InputMethodService() {
         }
     }
 
+    /** v2.7.37 (7) — ড্রপের আসল ইনসারশন ইনডেক্স: rawIndex
+     *  হলো পয়েন্টার-জায়গার সীমানা (টানা আইটেমসহ তালিকায়
+     *  গণনা); টানা আইটেমটা একই ভাগে থাকলে আর সীমানার আগে
+     *  থাকলে remove()-এর পর তালিকা এক ঘর ছোট হয় — তাই
+     *  final = raw - 1। ইন্ডিকেটর raw সীমানায় দেখায়,
+     *  আইটেম final জায়গায় বসে — দুটো একই সীমানা।
+     *  (আগে forward-ড্র্যাগে আইটেম দেখানো জায়গার এক ঘর
+     *  পরে বসত।) */
+    private fun panelDropFinalIndex(section: String, rawIndex: Int, itemKey: String): Int {
+        val list = if (section == "visible") toolbarOrder
+            else SettingsStore.hiddenToolbarOrder(this, toolbarOrder)
+        val cur = list.indexOf(itemKey)
+        return if (cur >= 0 && cur < rawIndex) rawIndex - 1 else rawIndex
+    }
+
+    /** v2.7.37 (7) — ইনসারশন গাইডের জায়গা: (x, y, height)
+     *  — প্যানেল-কোঅর্ডিনেটে (FrameLayout-এ প্যানেল 0,0-তে
+     *  থাকে বলে একই)। rawIndex-এর সীমানায় খাড়া দাগ:
+     *  শুরুতে, দুই কার্ডের মাঝে, বা একদম শেষে। খালি ভাগে
+     *  (size 0) বা মাপ না হলে null — দাগ দেখানো যায় না। */
+    private fun panelIndicatorPosition(panelView: View, section: String, rawIndex: Int): Triple<Int, Int, Int>? {
+        val panel = panelView as? ViewGroup ?: return null
+        var grid: ViewGroup? = null
+        for (i in 0 until panel.childCount) {
+            val child = panel.getChildAt(i)
+            if ((child.tag as? String) == section) { grid = child as? ViewGroup; break }
+        }
+        val g = grid ?: return null
+        val size = if (section == "visible") toolbarOrder.size
+            else SettingsStore.hiddenToolbarOrder(this, toolbarOrder).size
+        if (size == 0 || g.childCount == 0) return null
+        val cols = PANEL_GRID_COLUMNS
+        var row = rawIndex / cols
+        var col = rawIndex % cols
+        if (rawIndex >= size && col == 0) { row -= 1; col = cols }
+        if (row < 0) { row = 0; col = 0 }
+        if (row >= g.childCount) { row = g.childCount - 1; col = cols }
+        val rowView = g.getChildAt(row) ?: return null
+        if (rowView.width <= 0) return null
+        val x = g.left + col * (rowView.width / cols)
+        val y = g.top + rowView.top
+        return Triple(x, y, rowView.height)
+    }
+
+    /** v2.7.37 (7) — ইনসারশন গাইড দেখাও (৩dp চওড়া,
+     *  textColor() — কালো/সাদা দুই ব্যাকগ্রাউন্ডেই চোখে
+     *  পড়ে); লুকানো = GONE + টার্গেট রিসেট। */
+    private fun showPanelDragIndicator(panelView: View, section: String, rawIndex: Int) {
+        val pos = panelIndicatorPosition(panelView, section, rawIndex) ?: return
+        val (x, y, h) = pos
+        val v = panelDragIndicatorView ?: return
+        v.layoutParams = FrameLayout.LayoutParams(dp(3), h).apply {
+            leftMargin = x - dp(1)
+            topMargin = y
+        }
+        v.visibility = View.VISIBLE
+    }
+    private fun hidePanelDragIndicator() {
+        panelDragIndicatorView?.visibility = View.GONE
+        panelDragLastTarget = null
+    }
+
     /** v2.7.12 (৪) — প্যানেলের ড্রপ-জায়গা থেকে কোন ভাগ
      *  ("visible" = In toolbar, "hidden" = More features)
      *  আর সেই ভাগের কোন অবস্থানে (index) বসবে বের করো।
-     *  grid-এর সারি/কলাম থেকে হিসাব (৪ কলামের গ্রিড) —
+     *  grid-এর সারি/কলাম থেকে হিসাব (৫ কলামের গ্রিড,
+     *  v2.7.37 (7) — v2.7.36-এর ৫ কলামে panelDropTarget
+     *  ৪ কলামেই আটকে ছিল — এটাই ঠিক করা হলো) —
      *  হেডার/খালি জায়গায় পড়লে সবচেয়ে কাছের ভাগের
      *  শেষে বসে। */
     private fun panelDropTarget(panelView: View, x: Float, y: Float): Pair<String, Int>? {
@@ -2944,8 +3101,8 @@ class NexaKeyboardService : InputMethodService() {
             return targetSection to size
         }
         val row = grid.getChildAt(rowIndex)
-        val col = if (row.width > 0) ((gx / row.width.toFloat()) * 4).toInt().coerceIn(0, 3) else 0
-        return targetSection to (rowIndex * 4 + col).coerceIn(0, size)
+        val col = if (row.width > 0) ((gx / row.width.toFloat()) * PANEL_GRID_COLUMNS).toInt().coerceIn(0, PANEL_GRID_COLUMNS - 1) else 0
+        return targetSection to (rowIndex * PANEL_GRID_COLUMNS + col).coerceIn(0, size)
     }
 
     // ---------- v2.5.17 — নিচের ন্যাভিগেশন বার কীবোর্ডের রঙে ----------
@@ -3907,20 +4064,20 @@ class NexaKeyboardService : InputMethodService() {
         // দাগের মতো লাইন + বল — Switch উইজেট নয় (সেটা
         // ট্র্যাককে ১dp স্ট্রোকের বক্স হিসেবে আঁকে, বল বক্সের
         // ভেতরে থাকে — ফোনে বক্সই দেখা যেত)।
-        // v2.7.36 (4) — সুইচ আরও ছোট: কনটেইনার ৩৬×২৮dp,
-        // লাইন ৩৬×৪dp (পুরুত্ব ৪dp একই), বল ১২dp — লাইনের
+        // v2.7.37 (3a) — সুইচ আরও ছোট: কনটেইনার ২৮×২৮dp,
+        // লাইন ২৮×৪dp (পুরুত্ব ৪dp একই), বল ১২dp — লাইনের
         // উপর-নিচে ৪dp করে বাইরে থাকে। চেহারা একই (প্লেইন
         // চিকন লাইন + বল বাইরে)।
         val switchOn = SettingsStore.isClipboardEnabled(this)
         header.addView(FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(28))
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
             addView(View(this@NexaKeyboardService).apply {
                 setBackgroundColor(
                     Color.argb(
                         64, Color.red(textColor()), Color.green(textColor()), Color.blue(textColor())
                     )
                 )
-                layoutParams = FrameLayout.LayoutParams(dp(36), dp(4), Gravity.CENTER_VERTICAL)
+                layoutParams = FrameLayout.LayoutParams(dp(28), dp(4), Gravity.CENTER_VERTICAL)
             })
             addView(View(this@NexaKeyboardService).apply {
                 background = GradientDrawable().apply {
@@ -3941,26 +4098,29 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.7 (১১) — প্যানেলেই 'Clear clipboard history':
         // এক চাপে আনপিন করা হিস্ট্রি মুছে যাবে (পিন করা
         // আইটেম থাকবে); Undo বারে ফেরানো যাবে।
-        // v2.7.35 (3) — Clear সুইচের পরপরই, একটু দূরে
-        // (মুরাদ, 4 Dec 04:37 — আগের "Clear ঠিক মাঝখানে"
-        // নির্দেশ বাতিল; স্পেসারে দূরে সরে যেত)।
+        // v2.7.37 (3b) — সুইচের পর Clear-এর আগের ফাঁক
+        // ৮→১৬dp (মুরাদ, 4 Dec 10:41 — ফাঁক আরও বড়)।
         header.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(dp(16), 0)
         })
         header.addView(TextView(this).apply {
             text = "Clear"
             textSize = 14f
             setTextColor(textColor())
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            // v2.7.37 (3c) — সমান সেল (weight 1): Clear/
+            // Edit/Done/✕-এর সেন্টার-থেকে-সেন্টার দূরত্ব ঠিক
+            // সমান থাকে; লেখা সেলের মাঝখানে।
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+            setPadding(dp(6), dp(8), dp(6), dp(8))
             // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড।
             background = toolbarRippleBg()
             setOnClickListener { clearClipboardHistoryFromPanel() }
         })
-        // v2.7.35 (3) — Clear আর ✕-এর মাঝে দুটো সমান
-        // স্পেসার — Edit ঠিক মাঝামাঝি থাকে।
-        header.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, 0, 1f)
-        })
+        // v2.7.37 (3c) — দুটো সমান স্পেসার তোলা হলো:
+        // Clear/Edit/Done/✕ এখন নিজেরাই সমান ওজনের সেল।
         // v2.7.34 (7) — Edit এখন "Edit" লেখা (Sample 3, মুরাদের
         // বাছাই, 4 Dec 04:05) — আইকন নয়। আগের ক্লিপবোর্ড+পেনসিল
         // ImageView অদৃশ্য ছিল (২৮×২৮dp ভিউ + ১৪dp প্যাডিং =
@@ -3970,7 +4130,12 @@ class NexaKeyboardService : InputMethodService() {
             text = "Edit"
             textSize = 14f
             setTextColor(textColor())
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            // v2.7.37 (3c) — সমান সেল (weight 1)।
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+            setPadding(dp(6), dp(8), dp(6), dp(8))
             // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড।
             background = toolbarRippleBg()
             visibility = if (clipboardEditMode) View.GONE else View.VISIBLE
@@ -3983,7 +4148,17 @@ class NexaKeyboardService : InputMethodService() {
             text = "Done"
             textSize = 18f
             setTextColor(textColor())
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            // v2.7.37 (3c) — সমান সেল (weight 1); এডিট মোডে
+            // Edit-এর জায়গাতেই আসে, তাই সেলের হিসাব একই।
+            // প্যাডিং dp(2): "Done" ১৮sp-ই ৩২০dp ফোনের সেলে
+            // (৫১.৮dp, Noto Bold মাপে) ধরে — dp(6) হলে
+            // ৪.৪dp কম পড়ত; লেখা মাঝখানে থাকে বলে দেখতে
+            // কোনো ফারাক নেই (ripple পুরো সেল জুড়ে)।
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+            setPadding(dp(2), dp(8), dp(2), dp(8))
             // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড।
             background = toolbarRippleBg()
             visibility = if (clipboardEditMode) View.VISIBLE else View.GONE
@@ -3992,17 +4167,19 @@ class NexaKeyboardService : InputMethodService() {
                 refreshKeyboard()
             }
         })
-        // v2.7.35 (3) — দ্বিতীয় সমান স্পেসার (Edit-এর ডানে)।
-        header.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, 0, 1f)
-        })
+
         // ✕ — ক্লোজ উইন্ডো (v2.7.32 (4)): প্যানেল বন্ধ করে মেইন
         // কীবোর্ডে ফিরে (আগের ←-এর কাজটাই করে)।
         header.addView(TextView(this).apply {
             text = "✕"
             textSize = 18f
             setTextColor(textColor())
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            // v2.7.37 (3c) — সমান সেল (weight 1)।
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+            setPadding(dp(6), dp(8), dp(6), dp(8))
             // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড, তারপর ক্লোজ।
             background = toolbarRippleBg()
             setOnClickListener {
@@ -5639,12 +5816,16 @@ class NexaKeyboardService : InputMethodService() {
 
     /** v2.7.3 — মাইক বাটনের অ্যানিমেশন, সাজেশন বারের
      *  "Listening…"/"Writing…" লেখার বদলে: শোনার সময় বাটন
-     *  ধীরে পালস করে (বড়-ছোট হয়), লেখার/ঠিক করার সময়
-     *  অন্য রকম — এদিক-ওদিক দোলে। দেখলেই বোঝা যাবে মাইক
-     *  শুনছে নাকি লিখছে। থামলে বন্ধ হয়ে বাটন আগের মতো
+     *  ধীরে পালস করে (বড়-ছোট হয়), লেখার সময়ও একই
+     *  পালস — শুধু রং ধূসর/মনোক্রোম, দোলা নয় (v2.7.37
+     *  (9), মুরাদ — দোলা "ঝাকাজাকি" লাগে)। শোনার সময়
+     *  লাল + পালস, লেখার সময় ধূসর + পালস — রং দিয়েই
+     *  বোঝা যাবে কোন পর্যায়ে আছে। থামলে বন্ধ হয়ে বাটন
+     *  আগের মতো
      *  স্থির থাকে। দুই ভয়েস পথেই (recognizer + Gemini-অডিও)
      *  একই অ্যানিমেশন। v2.7.23 (৩) — v2.7.21-এ তোলা
-     *  পালস/দোলা ফিরছে; ডট অ্যানিমেশন ফিরছে না। */
+     *  পালস ফিরছে; দোলা v2.7.37 (9)-এ তোলা হলো; ডট
+     *  অ্যানিমেশন ফিরছে না। */
     private fun startMicAnimationListening() {
         if (micAnimState == 1 && micAnimator != null) return
         micAnimState = 1
@@ -5662,13 +5843,25 @@ class NexaKeyboardService : InputMethodService() {
         updateStripState()
     }
 
+    // v2.7.37 (9) — লেখার সময়ও পালস (শোনার মতোই
+    // ১.০↔১.৩, ৯০০ms) — দোলা (rotation sway) নয়, মুরাদ
+    // "ঝাকাজাকি" বলেছেন। আর updateMicIcon() এখানেই ডাকা
+    // হয় — লেখার পর্যায়ে ঢোকামাত্র মাইক ধূসর/মনোক্রোম
+    // হয় (আগে শুধু থামার পথের caller-এর উপর ভরসা ছিল,
+    // তাই ফোনে লাল থেকে যেত); রিবিল্ডেও এই ফাংশনই
+    // চলে, তাই ধূসর রিবিল্ড পেরিয়েও থাকে।
     private fun startMicAnimationWriting() {
         if (micAnimState == 2 && micAnimator != null) return
         micAnimState = 2
         val view = micButtonView ?: return
         stopMicAnimatorOnly()
-        micAnimator = ObjectAnimator.ofFloat(view, "rotation", 0f, -18f, 18f, -18f, 18f, 0f).apply {
-            duration = 700
+        updateMicIcon()
+        micAnimator = ObjectAnimator.ofPropertyValuesHolder(
+            view,
+            PropertyValuesHolder.ofFloat("scaleX", 1f, 1.3f, 1f),
+            PropertyValuesHolder.ofFloat("scaleY", 1f, 1.3f, 1f)
+        ).apply {
+            duration = 900
             repeatCount = ObjectAnimator.INFINITE
             start()
         }
@@ -5686,6 +5879,8 @@ class NexaKeyboardService : InputMethodService() {
     private fun stopMicAnimation() {
         micAnimState = 0
         stopMicAnimatorOnly()
+        // v2.7.37 (9) — শেষ অবস্থা স্পষ্ট: স্থির + ধূসর।
+        updateMicIcon()
         updateSuggestions()
     }
 
@@ -6937,7 +7132,7 @@ class NexaKeyboardService : InputMethodService() {
                     SuggestionSlotKind.LEARNED -> learnedDisplay(it.display, slotView = suggestionViews[i], addPlus = addable)
                     else -> normalSlotDisplay(it.display, suggestionViews[i], addPlus = addable)
                 }
-            } ?: ("" to 14f)
+            } ?: ("" to 16f)
             // '+' সুপারস্ক্রিপ্ট (ছোট করে, উপরে) — শুধু ডিসপ্লেতে।
             val displayText: CharSequence = if (addable && slotText.isNotEmpty()) {
                 SpannableStringBuilder(slotText).apply {
@@ -7155,14 +7350,14 @@ class NexaKeyboardService : InputMethodService() {
         updateStripState()
         // v2.7.35 (7) — লেখাটা এখন center-এর voiceNoInputView-এ
         // (ভয়েস ইউনিটে নয়): এক লাইনে, মাঝখানে; তিন ডট বাদ
-        // গেল ("কোনো ভয়েস ইনপুট পাওয়া যায়নি"), সাইজ 14sp
-        // ফিক্সড (v2.7.36 (6)) — "এখনই বলুন"/"লেখা হচ্ছে"-র
-        // সমান। ডট বাদে লেখাটা ৩৬০dp ফোনের সেন্টারে (২৪০dp)
-        // 14sp-তে ধরে (মাপা: ~২০১dp); ৩২০dp ফোনে (২১৩dp)-ও
-        // ধরে — v2.7.35-এর কাটা-পড়ার সতর্কতা এতে মিটে যায়।
-        val noInputText = "কোনো ভয়েস ইনপুট পাওয়া যায়নি"
+        // গেল ("কোনো ভয়েস পাওয়া যায়নি"), সাইজ 16sp
+        // ফিক্সড (v2.7.37 (4)(5)) — "এখনই বলুন"/"লেখা হচ্ছে"-র
+        // সমান। ছোট লেখাটা ৩৬০dp ফোনের সেন্টারে (২৪০dp)
+        // 16sp-তে ধরে (মাপা: ~১৭৩–১৮৫dp); ৩২০dp ফোনে (২১৩dp)-ও
+        // ধরে।
+        val noInputText = "কোনো ভয়েস পাওয়া যায়নি"
         voiceNoInputView?.text = noInputText
-        voiceNoInputView?.textSize = 14f
+        voiceNoInputView?.textSize = 16f
         val r = Runnable {
             voiceNoInputActive = false
             voiceNoInputRunnable = null
@@ -7387,24 +7582,24 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     /** v2.7.24 (২) — ডিকশনারি এন্ট্রির সেন্টার-ডিসপ্লে: পুরো
-     *  লেখা এক লাইনে, সেন্টারের পুরো চওড়ায়; v2.7.36 (6) —
-     *  14sp ফিক্সড (ছোট হয় না); এক লাইনে না ধরলে শুধু তখন
+     *  লেখা এক লাইনে, সেন্টারের পুরো চওড়ায়; v2.7.37 (5) —
+     *  16sp ফিক্সড (ছোট হয় না); এক লাইনে না ধরলে শুধু তখন
      *  ডট-ছোটকরণ (প্রথম ৩ + ".." + শেষের ৪)। */
     private fun dictCenterDisplay(value: String): Pair<String, Float> {
         val paint = Paint().apply {
             typeface = Typeface.DEFAULT
             isAntiAlias = true
         }
-        paint.textSize = 14f * resources.displayMetrics.scaledDensity
-        if (paint.measureText(value) <= centerWidthPx()) return value to 14f
+        paint.textSize = 16f * resources.displayMetrics.scaledDensity
+        if (paint.measureText(value) <= centerWidthPx()) return value to 16f
         val core = if (value.length > 9) value.take(3) + ".." + value.takeLast(4) else value
-        return core to 14f
+        return core to 16f
     }
 
     /** v2.7.23 (৯) — লম্বা NORMAL স্লটের (ম্যানুয়াল ডিকশনারি
      *  এক্সপ্যানশন, যেমন exmurad@gmail.com) ফিট-ডিসপ্লে:
      *  learnedDisplay-এর মতোই — @-এর আগে বা মাঝের স্পেসে
-     *  ভেঙে দুই লাইন, v2.7.36 (6) — 14sp ফিক্সড (ছোট হয়
+     *  ভেঙে দুই লাইন, v2.7.37 (5) — 16sp ফিক্সড (ছোট হয়
      *  না); দুই লাইনেও না ধরলে শুধু তখন মাঝখানে ছোটকরণ
      *  (প্রথম ৩ + ".." + শেষের ৪)। ইনভার্টেড কমা কোথাও
      *  নেই (v2.7.29 (১))। আসল value বদলায়
@@ -7433,19 +7628,19 @@ class NexaKeyboardService : InputMethodService() {
         if (space != null && space > 0 && space < value.length - 1) {
             candidates.add(value.substring(0, space) + "\n" + value.substring(space + 1))
         }
-        // v2.7.36 (6) — 14sp ফিক্সড; দুই-লাইন ভাগ থাকবে;
-        // ডট-ছোটকরণ শুধু তখনই যখন ১৪sp-এ দুই লাইনেও না ধরে।
-        for (c in candidates) if (fits(c, 14f)) return c to 14f
+        // v2.7.36 (6) — 16sp ফিক্সড; দুই-লাইন ভাগ থাকবে;
+        // ডট-ছোটকরণ শুধু তখনই যখন ১৬sp-এ দুই লাইনেও না ধরে।
+        for (c in candidates) if (fits(c, 16f)) return c to 16f
         val core = if (value.length > 9) value.take(3) + ".." + value.takeLast(4) else value
-        return core to 14f
+        return core to 16f
     }
 
     /** v2.7.21 (2) — Learned Dictionary display. Rule, in
      *  order: (a) small entries show WHOLE, within two lines
      *  — split before @, or at a space near the middle; v2.7.36
-     *  (6) — 14sp ফিক্সড (ছোট হয় না), NO truncation;
+     *  (5) — 16sp ফিক্সড (ছোট হয় না), NO truncation;
      *  (b) only a big entry that cannot fit in two lines even
-     *  at 14sp is shortened in the middle: first 3 + ".." +
+     *  at 16sp is shortened in the middle: first 3 + ".." +
      *  last 4 (e.g. exm...com); (c) the whole thing is tried
      *  first — dots only when it cannot fit. Returns the display
      *  text and the text size to use. v2.7.29 (১) — ইনভার্টেড
@@ -7475,11 +7670,11 @@ class NexaKeyboardService : InputMethodService() {
         if (space != null && space > 0 && space < full.length - 1) {
             candidates.add(full.substring(0, space) + "\n" + full.substring(space + 1))
         }
-        // v2.7.36 (6) — 14sp ফিক্সড; ডট-ছোটকরণ শুধু তখনই
-        // যখন ১৪sp-এ দুই লাইনেও না ধরে।
-        for (c in candidates) if (fits(c, 14f)) return c to 14f
+        // v2.7.36 (6) — 16sp ফিক্সড; ডট-ছোটকরণ শুধু তখনই
+        // যখন ১৬sp-এ দুই লাইনেও না ধরে।
+        for (c in candidates) if (fits(c, 16f)) return c to 16f
         val core = if (value.length > 9) value.take(3) + ".." + value.takeLast(4) else value
-        return core to 14f
+        return core to 16f
     }
 
     /** v2.7.20 (3) — whole token before the cursor: up to the
