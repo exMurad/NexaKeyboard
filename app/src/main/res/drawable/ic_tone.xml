@@ -3,19 +3,37 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- v2.7.35 (1) — Tone: ✨-তে ৩টা তারা (মুরাদ, 4 Dec 04:28)।
-         v2.7.34-এর ২-তারা (বড় + ছোট) ভুল ছিল — তাঁর ✨-তে
-         ৩টা তারা: বামপাশের কর্নারে ছোট স্টার, তার নিচে একটু
-         বড় স্টার, ডানে আরো বড় স্টার। মনোক্রোম #000000,
-         রানটাইমে tint (অন্য আইকনগুলোর মতো)। জাদুর কাঠি নেই,
-         ফ্রেম/বর্ডার নেই — ওপেন, ফ্রেম ভরা। -->
+    <!-- v2.7.36 (1) — Tone: Murad's reference (4 Dec 06:02):
+         mic + sparkle + circular arc. Monochrome #000000
+         (runtime tint like other toolbar icons). Outline
+         border (arc) thicker: stroke 2.5. -->
+    <!-- Circular arc: open at top-right, radius 10, round caps -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M19.07,4.93 A10,10 0 1,0 19.07,19.07" />
+    <!-- Mic head: filled capsule -->
     <path
         android:fillColor="#000000"
-        android:pathData="M4.5,2 L5.2,3.8 7,4.5 5.2,5.2 4.5,7 3.8,5.2 2,4.5 3.8,3.8Z" />
+        android:pathData="M8.5,8 a2.5,2.5 0 0 1 5,0 v3 a2.5,2.5 0 0 1 -5,0 z" />
+    <!-- Mic cradle: U-shape -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M7.5,9.5 v4 a3.5,3.5 0 0 0 7,0 v-4" />
+    <!-- Mic stem + base -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M11,17 v2 M8.5,19 h5" />
+    <!-- Sparkle: 4-pointed star, centre (18.5, 9.8), r 2.4 -->
     <path
         android:fillColor="#000000"
-        android:pathData="M7,8 L8,11 11,12 8,13 7,16 6,13 3,12 6,11Z" />
-    <path
-        android:fillColor="#000000"
-        android:pathData="M16.5,7 L18,12.5 23.5,14 18,15.5 16.5,21 15,15.5 9.5,14 15,12.5Z" />
+        android:pathData="M18.5,7.4 Q19.22,9.08 20.9,9.8 Q19.22,10.52 18.5,12.2 Q17.78,10.52 16.1,9.8 Q17.78,9.08 18.5,7.4 Z" />
 </vector>

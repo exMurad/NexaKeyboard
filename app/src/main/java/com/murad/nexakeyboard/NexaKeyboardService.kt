@@ -36,8 +36,12 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.InputMethodSubtype
 import android.text.Editable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.RelativeSizeSpan
+import android.text.style.SuperscriptSpan
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -1266,7 +1270,8 @@ class NexaKeyboardService : InputMethodService() {
                 }
                 val tv = TextView(this).apply {
                     gravity = Gravity.CENTER
-                    textSize = 16f
+                    // v2.7.36 (6) — সাজেশন স্লট 14sp ফিক্সড।
+                    textSize = 14f
                     setTextColor(suggestionColor())
                     setPadding(dp(4), dp(6), dp(4), dp(6))
                     // v2.7.20 (3) — index-based click: a
@@ -1292,16 +1297,17 @@ class NexaKeyboardService : InputMethodService() {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
             // v2.7.24 (১) — no-input মেসেজের সেন্টার-ভিউ: এক
-            // লাইনে, মাঝখানে, 16sp ("এখনই বলুন"/"লেখা হচ্ছে"-র
-            // সমান, v2.7.35 (7))। শুধু no-input অবস্থায়
-            // দৃশ্যমান (updateStripState)।
+            // লাইনে, মাঝখানে, 14sp ("এখনই বলুন"/"লেখা হচ্ছে"-র
+            // সমান, v2.7.36 (6))। নরমাল (v2.7.36 (7) — বোল্ড
+            // শুধু ডিকশনারিতে থাকা সাজেশন শব্দে)। শুধু no-input
+            // অবস্থায় দৃশ্যমান (updateStripState)।
             val noInputTextView = TextView(this).apply {
                 gravity = Gravity.CENTER
-                textSize = 16f
-                setTypeface(null, Typeface.BOLD)
+                textSize = 14f
+                setTypeface(null, Typeface.NORMAL)
                 setTextColor(textColor())
-                // v2.7.35 (7) — এক লাইনেই থাকবে (সাইজ এখন
-                // 16sp ফিক্সড — ছোট হয় না)।
+                // v2.7.36 (6) — এক লাইনেই থাকবে (সাইজ এখন
+                // 14sp ফিক্সড — ছোট হয় না)।
                 isSingleLine = true
                 visibility = View.GONE
             }
@@ -1314,10 +1320,11 @@ class NexaKeyboardService : InputMethodService() {
             // "লেখা হচ্ছে"): center-এর মাঝখানে — ✕ (মেনু বাটন)
             // আর মাইকের ঠিক মাঝে। শুধু নির্দেশক — ক্লিক করা
             // যায় না, ✕ নেই। পুরনো Cancel ইউনিটের জায়গায়।
+            // v2.7.36 (6/7) — 14sp ফিক্সড, নরমাল।
             val voiceStatusText = TextView(this).apply {
                 gravity = Gravity.CENTER
-                textSize = 16f
-                setTypeface(null, Typeface.BOLD)
+                textSize = 14f
+                setTypeface(null, Typeface.NORMAL)
                 setTextColor(textColor())
                 isSingleLine = true
                 visibility = View.GONE
@@ -1332,7 +1339,8 @@ class NexaKeyboardService : InputMethodService() {
             // বক্স তখন লুকানো)। ট্যাপে ওই স্লটের কমিট চলে।
             val dictTextView = TextView(this).apply {
                 gravity = Gravity.CENTER
-                textSize = 16f
+                // v2.7.36 (6) — ডিকশনারি সেন্টার 14sp ফিক্সড।
+                textSize = 14f
                 setTextColor(suggestionColor())
                 setPadding(dp(4), dp(6), dp(4), dp(6))
                 visibility = View.GONE
@@ -1373,7 +1381,9 @@ class NexaKeyboardService : InputMethodService() {
             // লেখা বোল্ড (৭) — setTypeface(null, BOLD)।
             val chipText = TextView(this).apply {
                 textSize = 14f
-                setTypeface(null, Typeface.BOLD)
+                // v2.7.36 (7) — চিপ নরমাল (বোল্ড শুধু
+                // ডিকশনারিতে থাকা সাজেশন শব্দে)।
+                setTypeface(null, Typeface.NORMAL)
                 setTextColor(suggestionColor())
                 isSingleLine = true
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1647,6 +1657,8 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.15 (৪) — প্যাডের ".:?"-এর অক্ষরগুলোর মাঝে
         // ফাঁক (glyphSpacing, em এককে) — চাপানো দেখাত।
         glyphSpacing: Float = 0f,
+        // v2.7.36 (2) — bold: লেবেল বোল্ড (↺ কার-বাতিল)।
+        bold: Boolean = false,
     ): View {
         // v2.5.17 — Gboard-এর মতো overlap লেআউট: ছোট বিকল্প চিহ্ন
         // (৯sp, আগের সাইজই) কি-র উপরের ডান কোণে, আর মূল অক্ষর
@@ -1699,6 +1711,8 @@ class NexaKeyboardService : InputMethodService() {
             TextView(this).apply {
                 text = label
                 textSize = textSizeSp
+                // v2.7.36 (2) — bold লেবেল (↺) মোটা দেখায়।
+                if (bold) setTypeface(null, Typeface.BOLD)
                 if (glyphSpacing != 0f) setLetterSpacing(glyphSpacing)
                 setTextColor(textColorOverride ?: textColor())
                 gravity = Gravity.CENTER
@@ -2502,7 +2516,9 @@ class NexaKeyboardService : InputMethodService() {
                             pillBg, textOverride, holdRepeat,
                             iconRes, rowKeyHeight, iconSizeDp,
                             sideMarginDp = if (tight && k.type != SpecialKey.SPACE) 1 else 2,
-                            rowHeightPx = rowHeightPx
+                            rowHeightPx = rowHeightPx,
+                            // v2.7.36 (2) — ↺ বোল্ড (অক্ষরের মতো মোটা)।
+                            bold = k.type == SpecialKey.KAR_CANCEL
                         )
                     if (k.type == SpecialKey.SHIFT) {
                         shiftKeyView = keyView
@@ -2657,7 +2673,9 @@ class NexaKeyboardService : InputMethodService() {
         setPadding(dp(8), dp(6), dp(8), dp(2))
     }
 
-    /** ৪ কলামের কার্ড-গ্রিড (সারি করে LinearLayout দিয়ে)।
+    /** ৫ কলামের কার্ড-গ্রিড (সারি করে LinearLayout দিয়ে)।
+     *  v2.7.36 (3) — ৪ → ৫ কলাম: 'In Toolbar'-এর ৫টা এক
+     *  লাইনে আসে; 'More Features' (৭টা) হয় ৫+২।
      *  v2.7.12 (৪) — ড্র্যাগ-রিঅর্ডারের জন্য grid-এ সেকশনের
      *  ট্যাগ থাকে ("visible" = In toolbar, "hidden" =
      *  More features) — ড্রপের সময় কোন ভাগে পড়ল বোঝা যায়। */
@@ -2666,7 +2684,7 @@ class NexaKeyboardService : InputMethodService() {
             orientation = LinearLayout.VERTICAL
             tag = section
         }
-        for (chunk in items.chunked(4)) {
+        for (chunk in items.chunked(5)) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
@@ -2678,8 +2696,8 @@ class NexaKeyboardService : InputMethodService() {
                     }
                 )
             }
-            // শেষ সারি ৪-এর কম হলে ফাঁকা জায়গা পূরণ (কার্ড সমান থাকে)।
-            repeat(4 - chunk.size) {
+            // শেষ সারি ৫-এর কম হলে ফাঁকা জায়গা পূরণ (কার্ড সমান থাকে)।
+            repeat(5 - chunk.size) {
                 row.addView(
                     View(this),
                     LinearLayout.LayoutParams(0, 0, 1f)
@@ -3055,7 +3073,10 @@ class NexaKeyboardService : InputMethodService() {
                 UiKey.Special(SpecialKey.LANG, "", 1.0f),
                 UiKey.Special(SpecialKey.EMOJI, "", 1.0f),
                 UiKey.Special(SpecialKey.SPACE, spaceLabelFull(), 3f, textSizeSp = 12f),
-                UiKey.Special(SpecialKey.KAR_CANCEL, "↺", 1.0f),
+                // v2.7.36 (2) — ↺ অক্ষরের কি-র সমান সাইজ
+                // (keyFontSizeSp, 26sp) + বোল্ড — আগে 17f পেত,
+                // চিকন আর ছোট দেখাত (⌫-এর v2.7.3 ফিক্সের মতো)।
+                UiKey.Special(SpecialKey.KAR_CANCEL, "↺", 1.0f, textSizeSp = keyFontSizeSp),
                 UiKey.Special(SpecialKey.DOT, "।", 0.9f),
                 UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
             )
@@ -3570,27 +3591,13 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun addDictionaryAddRows(panel: LinearLayout) {
-        // ---- Header: back (→ তালিকা) + title + Cancel ----
+        // ---- Header: title + Cancel (v2.7.36 (5) — বামের ←
+        // তীর বাদ; ডানের Cancel-ই Add মোড থেকে তালিকায় ফেরে) ----
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(2), dp(8), dp(6))
         }
-        header.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_back_arrow_filled)
-            setColorFilter(textColor())
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(8), dp(6), dp(10), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
-            setOnClickListener {
-                dictAddMode = false
-                dictDraftShortcut = ""
-                dictDraftWord = ""
-                dictActiveFieldId = -1
-                dictFlushPendingPreBase()
-                refreshKeyboard()
-            }
-        })
         header.addView(TextView(this).apply {
             text = "Add shortcut"
             textSize = 18f
@@ -3896,31 +3903,31 @@ class NexaKeyboardService : InputMethodService() {
         header.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(10), 0)
         })
-        // v2.7.35 (2) — সুইচের আসল চেহারা (মুরাদ, 4 Dec 04:35):
-        // প্লেইন চিকন দাগের মতো লাইন + বল — Switch উইজেট
-        // নয় (সেটা ট্র্যাককে ১dp স্ট্রোকের বক্স হিসেবে আঁকে,
-        // বল বক্সের ভেতরে থাকে — ফোনে বক্সই দেখা যেত)।
-        // FrameLayout ৪৪×২৮dp (টাচের জায়গা): লাইন ৪৪×৪dp
-        // (মাঝখানে, স্ট্রোক নেই — শুধু মোটা দাগ), বল ১৪dp
-        // গোল — লাইনের উপর-নিচে ৫dp করে বাইরে থাকে। বলের
-        // অবস্থানেই অন/অফ (ডানে = অন, বামে = অফ)।
+        // v2.7.35 (2) — সুইচের আসল চেহারা: প্লেইন চিকন
+        // দাগের মতো লাইন + বল — Switch উইজেট নয় (সেটা
+        // ট্র্যাককে ১dp স্ট্রোকের বক্স হিসেবে আঁকে, বল বক্সের
+        // ভেতরে থাকে — ফোনে বক্সই দেখা যেত)।
+        // v2.7.36 (4) — সুইচ আরও ছোট: কনটেইনার ৩৬×২৮dp,
+        // লাইন ৩৬×৪dp (পুরুত্ব ৪dp একই), বল ১২dp — লাইনের
+        // উপর-নিচে ৪dp করে বাইরে থাকে। চেহারা একই (প্লেইন
+        // চিকন লাইন + বল বাইরে)।
         val switchOn = SettingsStore.isClipboardEnabled(this)
         header.addView(FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(28))
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(28))
             addView(View(this@NexaKeyboardService).apply {
                 setBackgroundColor(
                     Color.argb(
                         64, Color.red(textColor()), Color.green(textColor()), Color.blue(textColor())
                     )
                 )
-                layoutParams = FrameLayout.LayoutParams(dp(44), dp(4), Gravity.CENTER_VERTICAL)
+                layoutParams = FrameLayout.LayoutParams(dp(36), dp(4), Gravity.CENTER_VERTICAL)
             })
             addView(View(this@NexaKeyboardService).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(textColor())
                 }
-                layoutParams = FrameLayout.LayoutParams(dp(14), dp(14)).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(12), dp(12)).apply {
                     gravity = Gravity.CENTER_VERTICAL or if (switchOn) Gravity.END else Gravity.START
                 }
             })
@@ -6921,13 +6928,26 @@ class NexaKeyboardService : InputMethodService() {
             // of clipping. textSize is set for EVERY slot so a
             // shrunk size never leaks into the next word.
             // v2.7.29 (১) — ইনভার্টেড কমা কোথাও নেই আর।
+            // v2.7.36 (8) — ডিকশনারিতে না থাকা শব্দে সুপারস্ক্রিপ্ট
+            // '+': শুধু ডিসপ্লেতে; slot.value (সেভ/কমিট) প্লাস
+            // ছাড়াই থাকে। বোল্ড শব্দে (ডিকশনারিতে আছে) '+' নেই।
+            val addable = slot != null && !isInAnyDictionary(slot.value)
             val (slotText, slotSize) = slot?.let {
                 when (it.kind) {
-                    SuggestionSlotKind.LEARNED -> learnedDisplay(it.display, slotView = suggestionViews[i])
-                    else -> normalSlotDisplay(it.display, suggestionViews[i])
+                    SuggestionSlotKind.LEARNED -> learnedDisplay(it.display, slotView = suggestionViews[i], addPlus = addable)
+                    else -> normalSlotDisplay(it.display, suggestionViews[i], addPlus = addable)
                 }
-            } ?: ("" to 16f)
-            suggestionViews[i].text = slotText
+            } ?: ("" to 14f)
+            // '+' সুপারস্ক্রিপ্ট (ছোট করে, উপরে) — শুধু ডিসপ্লেতে।
+            val displayText: CharSequence = if (addable && slotText.isNotEmpty()) {
+                SpannableStringBuilder(slotText).apply {
+                    val plusStart = length
+                    append("+")
+                    setSpan(SuperscriptSpan(), plusStart, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(RelativeSizeSpan(0.6f), plusStart, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            } else slotText
+            suggestionViews[i].text = displayText
             suggestionViews[i].textSize = slotSize
             // Long entry (email) shows on two lines, split
             // before @; the real value stays in suggestionSlots.
@@ -7135,14 +7155,14 @@ class NexaKeyboardService : InputMethodService() {
         updateStripState()
         // v2.7.35 (7) — লেখাটা এখন center-এর voiceNoInputView-এ
         // (ভয়েস ইউনিটে নয়): এক লাইনে, মাঝখানে; তিন ডট বাদ
-        // গেল ("কোনো ভয়েস ইনপুট পাওয়া যায়নি"), সাইজ 16sp
-        // ফিক্সড — "এখনই বলুন"/"লেখা হচ্ছে"-র সমান। ডট বাদে
-        // লেখাটা ৩৬০dp ফোনের সেন্টারে (২৪০dp) 16sp-তে ধরে
-        // (মাপা: ২৩০.৬dp); ৩২০dp ফোনে (২১৩dp) ধরবে না —
-        // সেটা ফোন-টেস্টে জানা যাবে (চওড়া রেকর্ডে নেই)।
+        // গেল ("কোনো ভয়েস ইনপুট পাওয়া যায়নি"), সাইজ 14sp
+        // ফিক্সড (v2.7.36 (6)) — "এখনই বলুন"/"লেখা হচ্ছে"-র
+        // সমান। ডট বাদে লেখাটা ৩৬০dp ফোনের সেন্টারে (২৪০dp)
+        // 14sp-তে ধরে (মাপা: ~২০১dp); ৩২০dp ফোনে (২১৩dp)-ও
+        // ধরে — v2.7.35-এর কাটা-পড়ার সতর্কতা এতে মিটে যায়।
         val noInputText = "কোনো ভয়েস ইনপুট পাওয়া যায়নি"
         voiceNoInputView?.text = noInputText
-        voiceNoInputView?.textSize = 16f
+        voiceNoInputView?.textSize = 14f
         val r = Runnable {
             voiceNoInputActive = false
             voiceNoInputRunnable = null
@@ -7366,38 +7386,30 @@ class NexaKeyboardService : InputMethodService() {
         return (resources.displayMetrics.widthPixels * centerW / total).toInt()
     }
 
-    /** v2.7.24 (১/২) — এক লাইনের লেখা দেওয়া চওড়ায় আঁটে
-     *  এমন সবচেয়ে বড় সাইজ (১৬→১৪→১২sp)। */
-    private fun fitSingleLineSize(text: String, widthPx: Int, bold: Boolean): Float {
+    /** v2.7.24 (২) — ডিকশনারি এন্ট্রির সেন্টার-ডিসপ্লে: পুরো
+     *  লেখা এক লাইনে, সেন্টারের পুরো চওড়ায়; v2.7.36 (6) —
+     *  14sp ফিক্সড (ছোট হয় না); এক লাইনে না ধরলে শুধু তখন
+     *  ডট-ছোটকরণ (প্রথম ৩ + ".." + শেষের ৪)। */
+    private fun dictCenterDisplay(value: String): Pair<String, Float> {
         val paint = Paint().apply {
-            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            typeface = Typeface.DEFAULT
             isAntiAlias = true
         }
-        var size = 16f
-        while (size > 12f) {
-            paint.textSize = size * resources.displayMetrics.scaledDensity
-            if (paint.measureText(text) <= widthPx) return size
-            size -= 2f
-        }
-        return 12f
-    }
-
-    /** v2.7.24 (২) — ডিকশনারি এন্ট্রির সেন্টার-ডিসপ্লে: পুরো
-     *  লেখা এক লাইনে, সেন্টারের পুরো চওড়ায়; না ধরলে ফন্ট
-     *  ছোট (১৬→১৪→১২sp) — কোনো truncation/dot নয়। */
-    private fun dictCenterDisplay(value: String): Pair<String, Float> {
-        return value to fitSingleLineSize(value, centerWidthPx(), bold = false)
+        paint.textSize = 14f * resources.displayMetrics.scaledDensity
+        if (paint.measureText(value) <= centerWidthPx()) return value to 14f
+        val core = if (value.length > 9) value.take(3) + ".." + value.takeLast(4) else value
+        return core to 14f
     }
 
     /** v2.7.23 (৯) — লম্বা NORMAL স্লটের (ম্যানুয়াল ডিকশনারি
      *  এক্সপ্যানশন, যেমন exmurad@gmail.com) ফিট-ডিসপ্লে:
      *  learnedDisplay-এর মতোই — @-এর আগে বা মাঝের স্পেসে
-     *  ভেঙে দুই লাইন, ফন্ট ১৬→১৪→১২sp ছোট হয়ে আঁটে; দুই
-     *  লাইনেও না ধরলে শুধু তখন মাঝখানে ছোটকরণ (প্রথম ৩ +
-     *  ".." + শেষের ৪)। ইনভার্টেড কমা কোথাও নেই (v2.7.29
-     *  (১))। আসল value বদলায়
+     *  ভেঙে দুই লাইন, v2.7.36 (6) — 14sp ফিক্সড (ছোট হয়
+     *  না); দুই লাইনেও না ধরলে শুধু তখন মাঝখানে ছোটকরণ
+     *  (প্রথম ৩ + ".." + শেষের ৪)। ইনভার্টেড কমা কোথাও
+     *  নেই (v2.7.29 (১))। আসল value বদলায়
      *  না — ক্লিকে suggestionSlots-এর value-ই বসে। */
-    private fun normalSlotDisplay(value: String, slotView: TextView): Pair<String, Float> {
+    private fun normalSlotDisplay(value: String, slotView: TextView, addPlus: Boolean = false): Pair<String, Float> {
         val slotWidth = slotView.width.takeIf { it > 0 }
             ?: (resources.displayMetrics.widthPixels / 3 - dp(16))
         // Measure with a BOLD paint: the middle slot is bold, so
@@ -7408,7 +7420,10 @@ class NexaKeyboardService : InputMethodService() {
         }
         fun fits(text: String, sizeSp: Float): Boolean {
             paint.textSize = sizeSp * resources.displayMetrics.scaledDensity
-            return text.split('\n').all { paint.measureText(it) <= slotWidth }
+            // v2.7.36 (8) — '+'-এর চওড়াও ধরো (পূর্ণ সাইজে
+            // মেপে — সুপারস্ক্রিপ্ট ছোট হয়, তাই রক্ষণশীল মাপ)।
+            val probe = if (addPlus) "$text+" else text
+            return probe.split('\n').all { paint.measureText(it) <= slotWidth }
         }
         val candidates = mutableListOf(value)
         val at = value.indexOf('@')
@@ -7418,26 +7433,24 @@ class NexaKeyboardService : InputMethodService() {
         if (space != null && space > 0 && space < value.length - 1) {
             candidates.add(value.substring(0, space) + "\n" + value.substring(space + 1))
         }
-        var size = 16f
-        while (size >= 12f) {
-            for (c in candidates) if (fits(c, size)) return c to size
-            size -= 2f
-        }
+        // v2.7.36 (6) — 14sp ফিক্সড; দুই-লাইন ভাগ থাকবে;
+        // ডট-ছোটকরণ শুধু তখনই যখন ১৪sp-এ দুই লাইনেও না ধরে।
+        for (c in candidates) if (fits(c, 14f)) return c to 14f
         val core = if (value.length > 9) value.take(3) + ".." + value.takeLast(4) else value
         return core to 14f
     }
 
     /** v2.7.21 (2) — Learned Dictionary display. Rule, in
      *  order: (a) small entries show WHOLE, within two lines
-     *  — split before @, or at a space near the middle; font
-     *  shrinks 16 -> 14 -> 12sp if needed, NO truncation;
+     *  — split before @, or at a space near the middle; v2.7.36
+     *  (6) — 14sp ফিক্সড (ছোট হয় না), NO truncation;
      *  (b) only a big entry that cannot fit in two lines even
-     *  at 12sp is shortened in the middle: first 3 + ".." +
+     *  at 14sp is shortened in the middle: first 3 + ".." +
      *  last 4 (e.g. exm...com); (c) the whole thing is tried
      *  first — dots only when it cannot fit. Returns the display
      *  text and the text size to use. v2.7.29 (১) — ইনভার্টেড
      *  কমা আর কোথাও নেই (quoted প্যারামিটার তোলা)। */
-    private fun learnedDisplay(value: String, slotView: TextView): Pair<String, Float> {
+    private fun learnedDisplay(value: String, slotView: TextView, addPlus: Boolean = false): Pair<String, Float> {
         val full = value
         val slotWidth = slotView.width.takeIf { it > 0 }
             ?: (resources.displayMetrics.widthPixels / 3 - dp(16))
@@ -7449,7 +7462,10 @@ class NexaKeyboardService : InputMethodService() {
         }
         fun fits(text: String, sizeSp: Float): Boolean {
             paint.textSize = sizeSp * resources.displayMetrics.scaledDensity
-            return text.split('\n').all { paint.measureText(it) <= slotWidth }
+            // v2.7.36 (8) — '+'-এর চওড়াও ধরো (পূর্ণ সাইজে
+            // মেপে — সুপারস্ক্রিপ্ট ছোট হয়, তাই রক্ষণশীল মাপ)।
+            val probe = if (addPlus) "$text+" else text
+            return probe.split('\n').all { paint.measureText(it) <= slotWidth }
         }
         val candidates = mutableListOf(full)
         val at = full.indexOf('@')
@@ -7459,11 +7475,9 @@ class NexaKeyboardService : InputMethodService() {
         if (space != null && space > 0 && space < full.length - 1) {
             candidates.add(full.substring(0, space) + "\n" + full.substring(space + 1))
         }
-        var size = 16f
-        while (size >= 12f) {
-            for (c in candidates) if (fits(c, size)) return c to size
-            size -= 2f
-        }
+        // v2.7.36 (6) — 14sp ফিক্সড; ডট-ছোটকরণ শুধু তখনই
+        // যখন ১৪sp-এ দুই লাইনেও না ধরে।
+        for (c in candidates) if (fits(c, 14f)) return c to 14f
         val core = if (value.length > 9) value.take(3) + ".." + value.takeLast(4) else value
         return core to 14f
     }

@@ -3,12 +3,13 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- v2.7.33 (2) — Ask AI: question mark, bolder + bigger (Murad,
-         3 Dec 21:10). The "?" from the Material help glyph, scaled
-         1.2x about the centre (fills the frame more) plus a 1dp
-         stroke of the same colour to fatten it — visual weight now
-         matches the Clipboard/Paste icons. Monochrome #000000,
-         tinted at runtime like the other toolbar icons. -->
+    <!-- v2.7.36 (9) — Ask AI '?': stroke 1->2dp (bolder, matches
+         Clipboard weight; scale stays 1.2x — do NOT overshoot,
+         item 10). Dot separated: the old dot subpath (y 15-17)
+         touched the stem (y=15) so it fused into the stem and
+         no dot was visible; the dot is now its own path at
+         y 17-19 (gap from the stem, scaled 1.4dp) with no
+         stroke of its own. Monochrome #000000, runtime tint. -->
     <group
         android:scaleX="1.2"
         android:scaleY="1.2"
@@ -17,8 +18,11 @@
         <path
             android:fillColor="#000000"
             android:strokeColor="#000000"
-            android:strokeWidth="1"
+            android:strokeWidth="2"
             android:strokeLineJoin="round"
-            android:pathData="M13,17h-2v-2h2v2z m2.07,-7.75l-.9,.92C13.45,12.9 13,13.5 13,15h-2v-.5c0,-1.1.45,-2.1 1.17,-2.83l1.24,-1.26c.37,-.36.59,-.86.59,-1.41 0,-1.1-.9,-2 -2,-2s-2,.9 -2,2H8c0,-2.21 1.79,-4 4,-4s4,1.79 4,4c0,.88-.36,1.68-.93,2.25z" />
+            android:pathData="M15.07,9.25l-.9,.92C13.45,12.9 13,13.5 13,15h-2v-.5c0,-1.1.45,-2.1 1.17,-2.83l1.24,-1.26c.37,-.36.59,-.86.59,-1.41 0,-1.1-.9,-2 -2,-2s-2,.9 -2,2H8c0,-2.21 1.79,-4 4,-4s4,1.79 4,4c0,.88-.36,1.68-.93,2.25z" />
+        <path
+            android:fillColor="#000000"
+            android:pathData="M13,19h-2v-2h2v2z" />
     </group>
 </vector>
