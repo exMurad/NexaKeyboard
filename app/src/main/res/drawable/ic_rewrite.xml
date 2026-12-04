@@ -9,7 +9,17 @@
          into one black mass. A document page (outline + folded
          corner) with a filled pencil lying diagonally across it.
          Monochrome #000000, tinted at runtime like the other
-         toolbar icons. Pencil path reused from ic_clipboard_pencil. -->
+         toolbar icons. Pencil path reused from ic_clipboard_pencil.
+         v2.7.38 (3) — পেন্সিল আর ভাঁজ আলাদা (মুরাদ,
+         ৪ ডিসেম্বর ১২:১৮): পেন্সিলের উপরের প্রান্ত
+         ভাঁজের লাইনের সাথে লেগে যেত (মাপা: ৪৮০px রেন্ডারে
+         y=৬–৭ সারিতে একটাই রান)। পেন্সিলটা নিচে-বামে
+         সরিয়ে (translate ৩.৫,৪.৫ → ২.০,৭.০) আর একটু
+         ছোট করে (scale ০.৬২ → ০.৫৮) ভাঁজ থেকে আলাদা
+         করা হলো — পেন্সিলের সবচেয়ে উপরের বিন্দু এখন
+         y≈৮.৯ (ভাঁজের নিচের কিনারা y≈৭.১), ফাঁক ~১.৮dp;
+         পেন্সিলের নিচের প্রান্ত y≈১৯.২ (পাতার নিচের
+         কিনারা y≈২০.৯ থেকে ফাঁক আছে)। -->
     <!-- Page (outline + folded top-right corner) -->
     <path
         android:fillColor="#00000000"
@@ -27,10 +37,10 @@
         android:pathData="M15,2V6H19" />
     <!-- Pencil (Material edit), diagonal across the page -->
     <group
-        android:scaleX="0.62"
-        android:scaleY="0.62"
-        android:translateX="3.5"
-        android:translateY="4.5">
+        android:scaleX="0.58"
+        android:scaleY="0.58"
+        android:translateX="2.0"
+        android:translateY="7.0">
         <path
             android:fillColor="#000000"
             android:pathData="M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c.39,-.39.39,-1.02 0,-1.41l-2.34,-2.34c-.39,-.39 -1.02,-.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z" />

@@ -2800,35 +2800,38 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     /** টুলবার আইটেমের ড্র্যাগ শুরু (long-press থেকে)। */
-    // v2.7.37 (7) — ভাসমান ড্র্যাগ-ছায়া (LiftedDragShadowBuilder):
-    // কার্ডটা আঙুলের একটু ওপরে ভাসে — ডিফল্ট ছায়া আঙুলের
-    // নিচে চাপা পড়ে দেখা যেত না।
+    // v2.7.38 (2) — ভাসমান বাদ: ছায়া কার্ডের ধূসর
+    // প্রেস-ব্যাকগ্রাউন্ড সহ মুভ করে (মুরাদ, ৪ ডিসেম্বর
+    // ১২:১৭) — লিফট/ছোট করা নয়, টাচ-পয়েন্ট ছায়ার
+    // মাঝখানে; ধূসর দেখেই বোঝা যাবে কোন বাটন মুভ হচ্ছে।
     private fun startToolbarDrag(view: View, itemKey: String): Boolean {
         val data = ClipData.newPlainText("toolbar-item", itemKey)
-        return view.startDragAndDrop(data, LiftedDragShadowBuilder(view), null, 0)
+        return view.startDragAndDrop(data, GreyDragShadowBuilder(view), null, 0)
     }
 
-    /** v2.7.37 (7) — ভাসমান ড্র্যাগ-ছায়া: ছায়া কার্ডের
-     *  ০.৯২×, টাচ-পয়েন্ট ছায়ার নিচে ১২dp — কার্ডটা
-     *  আঙুলের ওপরে ভাসে (আঙুলের নিচে চাপা পড়ে না),
-     *  একটু ছোট দেখায় — সিলেক্ট হয়েছে আর মুভ হচ্ছে
-     *  বোঝা যায়। বেশি উপরে নয় (মুরাদ, 4 Dec 10:57 —
-     *  অল্প লিফটই যথেষ্ট)। */
-    private inner class LiftedDragShadowBuilder(view: View) : View.DragShadowBuilder(view) {
-        private val liftPx = dp(12)
+    /** v2.7.38 (2) — ধূসর ড্র্যাগ-ছায়া: ছায়া কার্ডের
+     *  আসল মাপে (১.০×), টাচ-পয়েন্ট মাঝখানে — ভাসমান
+     *  নয়। প্রথমে toolbarRippleBg-এর ধূসর (রং +
+     *  keyShape-এর cornerRadius) আঁকা হয়, তারপর কার্ডটা
+     *  তার উপরে — চাপলে বাটনের নিচে যে ধূসর আসে, সেই
+     *  ধূসর সহই বাটনটা মুভ করে। ইনসারশন গাইড (দাঁড়ির
+     *  দাগ) আগের মতোই onPanelDrag-এ থাকে। */
+    private inner class GreyDragShadowBuilder(view: View) : View.DragShadowBuilder(view) {
         override fun onProvideShadowMetrics(size: Point, touch: Point) {
             val v = this.view ?: return
-            val w = (v.width * 0.92f).toInt()
-            val h = (v.height * 0.92f).toInt()
-            size.set(w, h)
-            touch.set(w / 2, h + liftPx)
+            size.set(v.width, v.height)
+            touch.set(v.width / 2, v.height / 2)
         }
         override fun onDrawShadow(canvas: Canvas) {
             val v = this.view ?: return
-            canvas.save()
-            canvas.scale(0.92f, 0.92f)
+            val grey = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = if (keyShape == "square") 0f else dp(10).toFloat()
+                setColor(if (darkTheme) Color.argb(0x66, 0x9A, 0xA0, 0xA6) else Color.argb(0x55, 0x5F, 0x63, 0x68))
+            }
+            grey.setBounds(0, 0, v.width, v.height)
+            grey.draw(canvas)
             v.draw(canvas)
-            canvas.restore()
         }
     }
 
@@ -3684,7 +3687,13 @@ class NexaKeyboardService : InputMethodService() {
                     current.removeAll { it.shortcut == entry.shortcut }
                     SettingsStore.saveDictionaryEntries(this@NexaKeyboardService, current)
                     dictionaryEntries = current
-                    refreshKeyboard()
+                    // v2.7.38 (6) — ডিলিটে পুরো কীবোর্ড রিবিল্ড
+                    // নয় (রিবিল্ডে নতুন ScrollView ০ থেকে শুরু
+                    // করে তালিকা উপরে চলে যেত) — শুধু ওই রো-টাই
+                    // সরিয়ে দাও; ScrollView একই থাকে, স্ক্রল
+                    // যেখানে ছিল সেখানেই থাকে। তালিকা একদম
+                    // খালি হলে রিবিল্ড (খালি অবস্থার লেখা)।
+                    if (current.isEmpty()) refreshKeyboard() else listCol.removeView(row)
                 }
             })
             listCol.addView(row)
@@ -3738,7 +3747,11 @@ class NexaKeyboardService : InputMethodService() {
                     current.removeAll { it.equals(entry, ignoreCase = true) }
                     SettingsStore.saveLearnedDictionaryEntries(this@NexaKeyboardService, current)
                     learnedDictionaryEntries = current
-                    refreshKeyboard()
+                    // v2.7.38 (6) — ম্যানুয়াল ট্যাবের মতোই: শুধু
+                    // ওই রো-টাই সরিয়ে দাও, রিবিল্ড নয় — স্ক্রল
+                    // যেখানে ছিল সেখানেই থাকে। তালিকা একদম
+                    // খালি হলে রিবিল্ড (খালি অবস্থার লেখা)।
+                    if (current.isEmpty()) refreshKeyboard() else listCol.removeView(row)
                 }
             })
             listCol.addView(row)
@@ -5811,7 +5824,9 @@ class NexaKeyboardService : InputMethodService() {
         setVoiceBeepsMuted(false)
         updateMicIcon()
         stopMicAnimation()
-        toast("Voice typing cancelled — nothing was written")
+        // v2.7.38 (4) — ক্যানসেলের মেসেজ উপরের ব্যানারে নয়,
+        // সাজেশন বারের সেন্টারে (মুরাদ, ৪ ডিসেম্বর ১২:২২)।
+        showStripVoiceMessage("বাতিল করা হয়েছে")
     }
 
     /** v2.7.3 — মাইক বাটনের অ্যানিমেশন, সাজেশন বারের
@@ -6671,34 +6686,42 @@ class NexaKeyboardService : InputMethodService() {
 
     // ---------- AI: Grammar Fix / Tone Change ----------
 
-    private fun currentSentence(): Pair<String, Int>? {
-        val text = textBeforeCursor()
-        if (text.isBlank()) return null
-        val trimmed = text.trimEnd()
-        val idx = trimmed.indexOfLast { it == '.' || it == '।' || it == '!' || it == '?' || it == '\n' }
-        val sentence = if (idx >= 0) trimmed.substring(idx + 1).trim() else trimmed
-        if (sentence.isEmpty()) return null
-        return sentence to sentence.length
-    }
-
-    /** v2.7.3 — AI কাজের (Grammar/Tone/Rewrite/Ask AI) লক্ষ্য
-     *  লেখা: ফিল্ডে লেখা সিলেক্ট করা থাকলে সিলেক্ট করা লেখাটাই
-     *  (ফলাফল দিয়ে সিলেকশন বদলে যাবে); না থাকলে বর্তমান বাক্য।
-     *  ফেরত: (লেখা, সিলেকশন কি না, বাক্যের দৈর্ঘ্য — সিলেকশনে 0)। */
+    /** v2.7.38 (7) — AI কাজের (Grammar/Tone/Rewrite/Ask AI)
+     *  লক্ষ্য লেখা: ফিল্ডে লেখা সিলেক্ট করা থাকলে সিলেক্ট
+     *  করা লেখাটাই (ফলাফল দিয়ে সিলেকশন বদলে যাবে); না
+     *  থাকলে টেক্সটবক্সের সব লেখা (পুরো ফিল্ড, কার্সরের
+     *  আগে+পরে) — শুধু শেষ বাক্য নয় (মুরাদ, ৪ ডিসেম্বর
+     *  ১২:৫০)। আগের currentSentence() শেষ চিহ্নের পরের
+     *  অংশটাই বাক্য ধরত — লেখা চিহ্ন দিয়ে শেষ হলে ওই
+     *  অংশ খালি হয়ে "Type something first" আসত, যদিও
+     *  বক্সে লেখা ছিল; পুরো ফিল্ড নিলে এই বাগ আপনাআপনি
+     *  ঠিক হয় (পুরো লেখা কখনো খালি নয় — খালি ফিল্ডে
+     *  আগের মতোই null)। translateTargetText()-এর ধাঁচে।
+     *  ফেরত: (লেখা, সিলেকশন কি না, কার্সরের আগের
+     *  দৈর্ঘ্য — সিলেকশনে 0)। */
     private fun aiTargetText(): Triple<String, Boolean, Int>? {
         val ic = currentInputConnection ?: return null
         val selected = ic.getSelectedText(0)?.toString()
         if (!selected.isNullOrEmpty()) return Triple(selected, true, 0)
-        val sentence = currentSentence() ?: return null
-        return Triple(sentence.first, false, sentence.second)
+        val before = ic.getTextBeforeCursor(10000, 0)?.toString() ?: ""
+        val after = ic.getTextAfterCursor(10000, 0)?.toString() ?: ""
+        val full = before + after
+        if (full.isBlank()) return null
+        return Triple(full, false, before.length)
     }
 
-    /** AI ফলাফল বসানো: সিলেকশনে commitText-ই সিলেকশন বদলে
-     *  দেয়; বাক্যে আগে বাক্যটা মুছে তারপর বসাতে হয়। */
-    private fun replaceAiTarget(text: String, isSelection: Boolean, sentenceLength: Int) {
+    /** v2.7.38 (7) — AI ফলাফল বসানো: সিলেকশনে commitText-ই
+     *  সিলেকশন বদলে দেয়; পুরো ফিল্ডে আগে পুরো লেখাটা
+     *  মুছে (কার্সরের আগে+পরে) তারপর বসাতে হয়।
+     *  replaceTranslateTarget-এর ধাঁচে। */
+    private fun replaceAiTarget(text: String, isSelection: Boolean, beforeLength: Int) {
         val ic = currentInputConnection ?: return
         pushUndoSnapshot()
-        if (!isSelection) ic.deleteSurroundingText(sentenceLength, 0)
+        if (!isSelection) {
+            val before = ic.getTextBeforeCursor(10000, 0)?.length ?: beforeLength
+            val after = ic.getTextAfterCursor(10000, 0)?.length ?: 0
+            ic.deleteSurroundingText(before, after)
+        }
         ic.commitText(text, 1)
         updateSuggestions()
     }
@@ -7344,10 +7367,6 @@ class NexaKeyboardService : InputMethodService() {
         // না চাপলেও লেখাটা আসত)। একবার দেখালে গেট বন্ধ।
         if (!voiceNoInputAllowed) return
         voiceNoInputAllowed = false
-        clearVoiceNoInput()
-        stopMicAnimation()
-        voiceNoInputActive = true
-        updateStripState()
         // v2.7.35 (7) — লেখাটা এখন center-এর voiceNoInputView-এ
         // (ভয়েস ইউনিটে নয়): এক লাইনে, মাঝখানে; তিন ডট বাদ
         // গেল ("কোনো ভয়েস পাওয়া যায়নি"), সাইজ 16sp
@@ -7355,8 +7374,21 @@ class NexaKeyboardService : InputMethodService() {
         // সমান। ছোট লেখাটা ৩৬০dp ফোনের সেন্টারে (২৪০dp)
         // 16sp-তে ধরে (মাপা: ~১৭৩–১৮৫dp); ৩২০dp ফোনে (২১৩dp)-ও
         // ধরে।
-        val noInputText = "কোনো ভয়েস পাওয়া যায়নি"
-        voiceNoInputView?.text = noInputText
+        showStripVoiceMessage("কোনো ভয়েস পাওয়া যায়নি")
+    }
+
+    /** v2.7.38 (4) — স্ট্রিপের সেন্টারে সংক্ষিপ্ত বার্তা
+     *  (২ সেকেন্ড): নো-ইনপুট ("কোনো ভয়েস পাওয়া যায়নি")
+     *  আর ক্যানসেল ("বাতিল করা হয়েছে") — দুটোই একই ভিউতে
+     *  (voiceNoInputView), ১৬sp নরমাল, সেন্টার, তারপর
+     *  মেনুতে ফেরা। উপরের নোটিশ-ব্যানার নয় — মুরাদের
+     *  নিয়ম: সব নির্দেশনা সাজেশন বারের ভেতরেই। */
+    private fun showStripVoiceMessage(text: String) {
+        clearVoiceNoInput()
+        stopMicAnimation()
+        voiceNoInputActive = true
+        updateStripState()
+        voiceNoInputView?.text = text
         voiceNoInputView?.textSize = 16f
         val r = Runnable {
             voiceNoInputActive = false
@@ -7551,7 +7583,11 @@ class NexaKeyboardService : InputMethodService() {
         val prevWord = wordBeforeCurrentWord(word)
         if (word.isNotEmpty()) ic.deleteSurroundingText(word.length, 0)
         pendingPreBase = null
-        ic.commitText("$suggestion ", 1)
+        // v2.7.38 (5) — সাজেশন ট্যাপে শুধু শব্দটাই বসবে,
+        // শেষে কোনো স্পেস নয় (মুরাদ, ৪ ডিসেম্বর ১২:২৬ —
+        // স্পেস থাকলে "word ." হয়ে যেত; দরকার হলে তিনি
+        // কীবোর্ড থেকেই স্পেস দেবেন)।
+        ic.commitText(suggestion, 1)
         // v2.7.18 — সাজেশন ট্যাপে শব্দ + স্পেস বসে — স্পেস
         // চাপার মতোই, তাই টুলবার ফিরবে।
         stripTypingActive = false
@@ -7774,7 +7810,10 @@ class NexaKeyboardService : InputMethodService() {
         val delLen = if (tokenLen > 0) tokenLen else currentWord().length
         if (delLen > 0) ic.deleteSurroundingText(delLen, 0)
         pendingPreBase = null
-        ic.commitText("$entry ", 1)
+        // v2.7.38 (5) — Learned এন্ট্রি ট্যাপেও শুধু এন্ট্রিটাই
+        // বসবে, শেষে কোনো স্পেস নয় (onSuggestionClicked-এর
+        // মতোই — সাজেশন ট্যাপে অটো-স্পেস বাদ)।
+        ic.commitText(entry, 1)
         stripTypingActive = false
         updateSuggestions()
     }
