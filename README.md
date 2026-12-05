@@ -1,4 +1,4 @@
-# NexaKeyboard — সংস্করণ v2.7.44
+# NexaKeyboard — সংস্করণ v2.7.45
 
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
@@ -6,6 +6,16 @@
 
 NexaKeyboard v2.7.1 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.7.45 — ভয়েস প্রম্পট রিরাইট: Original ও Refine নতুন করে লেখা, Professional-এ শুধু চন্দ্রবিন্দুর ফিক্স
+
+মুরাদের ৫ ডিসেম্বরের ফোন-টেস্টে (v2.7.44) পাওয়া তিনটা ভুল + তাঁর নির্দেশ — ভয়েস টাইপিংয়ে কোনো আপস নয়, এটাই কীবোর্ডের মূল ভিত্তি, নিখুঁত হতে হবে; প্রয়োজনে Original ও Refine-এ নতুন কোড লিখতে হবে, আগের কোড বাদ দিয়ে নিজস্ব পদ্ধতিতে (২১:০২)।
+
+- **Original প্রম্পট পুরো রিরাইট (নাম্বার-নিয়ম, MUST/NEVER):** আগের "correct clearly misheard words" নির্দেশনা খুব দুর্বল ছিল — 'লেআউটে' ভুল শুনে 'লেখা উঠে' হয়েছিল, ঠিক হয়নি। নতুন প্রম্পটে ৫টা নাম্বার-নিয়ম: হুবহু শব্দ, বলা ভাষার স্ক্রিপ্ট (বাংলা শব্দ কখনো ইংরেজি হবে না — 'ইংরেজি লেআউটে' বাংলাতেই থাকবে), যতিচিহ্ন, প্রসঙ্গ-দেখে ভুল-শোনা ঠিক করা ('লেখা উঠে' → 'লেআউটে', 'দাড়ি' → 'দাঁড়ি'), শুধু স্পষ্ট টাইপো ঠিক করা।
+- **Refine প্রম্পট পুরো রিরাইট (নাম্বার-নিয়ম):** আগের "do NOT translate" নিয়ম মানেনি — 'ইংরেজি লেআউটে' → 'English layout-এ' হয়ে গিয়েছিল। নতুন প্রম্পটে ৫টা নিয়ম: ফ্লুয়েন্সি, বলা ভাষাতেই লেখা (NEVER translate — loanword-ও বাংলায় থাকবে, উদাহরণসহ), যতিচিহ্ন, প্রসঙ্গ-দেখে ভুল-শোনা ঠিক করা ('Mode' → 'মোট', 'লেআউটে', 'দাঁড়ি'), স্বাভাবিক টোন।
+- **Professional-এ শুধু চন্দ্রবিন্দুর ফিক্স (মুরাদের সংশোধন — "কোনো ভুল রাখা যাবে না"):** Professional ঠিক কাজ করছিল, তাই পুরো প্রম্পট হুবহু আছে — শুধু একটা বাক্য যোগ হয়েছে: চিহ্নের প্রসঙ্গে 'দাড়ি' → 'দাঁড়ি'। mishearing/language নিয়ম Professional-এ আগেই ঠিক ছিল, তাই ওগুলো যোগ করা হয়নি।
+- **ডিসপ্যাচ অপরিবর্তিত:** Original → formatVoiceTextOriginalDetailed, Professional → refineVoiceTextProfessionalDetailed, নইলে Refine — কোডে কোনো ত্রুটি পাওয়া যায়নি, তাই রিরাইট করা হয়নি। টাইপ-করা লেখার প্রম্পট (changeTone/refineText/fixGrammar) অপরিবর্তিত।
+- **যাচাই (kotlinc, ৬১/৬১ পাস):** নতুন Original/Refine প্রম্পট হুবহু আছে (নিয়ম + উদাহরণ), পুরনো Original/Refine বাক্য ×০, Professional v2.7.44-এর সাথে হুবহু মিলেছে শুধু যোগ-করা চন্দ্রবিন্দুর বাক্যটা বাদে, ডিসপ্যাচ + টাইপ-প্রম্পট অপরিবর্তিত, ভার্সন বাম্প। APK যাচাই: vc76/v2.7.45/sdk24/target34, apksigner exit 0, দুটো dex-ই APK-তে (classes.dex 5,993,808 + classes2.dex 3,870,524, sha256 d8 আউটপুটের সাথে মিলেছে); dex-এ AppCompatActivity ১১৯/ActivityCompat ২৪/ContextCompat ৩৯ + R ৩; নতুন মার্কার আছে ('NEVER convert a Bengali word to English' ×৩, "must stay 'ইংরেজি লেআউটে'" ×৬, "must be corrected to 'লেআউটে'" ×৬, "must be corrected to 'দাঁড়ি'" ×৯, 'RULES: 1.' ×৬, 'Language rule (the most important rule)' ×৩); পুরনো প্রম্পটের বাক্য ×০।
 
 ## v2.7.44 — ৩টা ভয়েস ফিক্স: বলা ভাষাই শোনার ভাষা (লেআউট নয়), মাইক থামালে শেষের শব্দ বাদ নয়, তিন মোডেই Gemini দিয়ে ফ্লুয়েন্ট লেখা
 
