@@ -1332,6 +1332,10 @@ class NexaKeyboardService : InputMethodService() {
                 else if (modePanelOpen) closeModePanel()
                 else toggleToolbarPanel()
             }
+            // v2.7.46 (6) — মেনু আইকন বাম কিনারায়: বাটন ৪৮dp, আইকন
+            // ২৪dp; বাম প্যাডিং ২dp হলে আইকনের বাম কিনারা ৪+২=৬dp —
+            // "১"/"Q"-এর বাম কিনারার সমান (আয়তক্ষেত্রের বাম বর্ডার)।
+            menuButton.setPadding(dp(2), dp(4), dp(22), dp(4))
             menuButtonView = menuButton
             toolbar.addView(
                 menuButton,
@@ -1588,6 +1592,10 @@ class NexaKeyboardService : InputMethodService() {
             // থাকবে, ধূসর তার সাথে যোগ হলো। v2.7.28-এর
             // ripple=false বাদ গেল।
             val micButton = makeToolbarIconButton(R.drawable.ic_mic_big, 0) { toggleVoiceTyping() }
+            // v2.7.46 (6) — মাইক আইকন ডান কিনারায়: ৩০dp আইকন, ডান
+            // প্যাডিং ২dp হলে আইকনের ডান কিনারা W-৬dp — "০"/"P"-এর
+            // ডান কিনারার সমান (আয়তক্ষেত্রের ডান বর্ডার)।
+            micButton.setPadding(dp(16), dp(0), dp(2), dp(0))
             micButton.setOnLongClickListener {
                 cancelVoiceTyping()
                 true
@@ -2775,6 +2783,7 @@ class NexaKeyboardService : InputMethodService() {
                         SpecialKey.LANG -> R.drawable.ic_globe
                         SpecialKey.EMOJI -> R.drawable.ic_smiley
                         SpecialKey.SHIFT -> R.drawable.ic_shift_outline
+                        SpecialKey.DELETE -> R.drawable.ic_backspace
                         SpecialKey.ENTER -> R.drawable.ic_enter
                         else -> null
                     }
@@ -2782,9 +2791,15 @@ class NexaKeyboardService : InputMethodService() {
                     // v2.7.6 — Shift-এর তীর আরও বড়/চওড়া (৩২dp):
                     // মুরাদ চান কি-টা চওড়া হোক, তীরের পেটের
                     // দিকটা স্পষ্ট দেখাক; Enter ২৮dp-ই থাকে।
+                    // v2.7.46 (1)(3) — নিচের সারির গ্লোব/ইমোজি ২৪dp → ২৮dp
+                    // (Enter-এর সমান, অক্ষরের ভার মেলে); ব্যাকস্পেস
+                    // ৩২dp (Shift তীরের সমান — ⌫ লেখা নয়, ভেক্টর)।
                     val iconSizeDp = when (k.type) {
                         SpecialKey.SHIFT -> 32
+                        SpecialKey.DELETE -> 32
                         SpecialKey.ENTER -> 28
+                        SpecialKey.LANG -> 28
+                        SpecialKey.EMOJI -> 28
                         else -> 24
                     }
                     // v2.5.16 — LANG কি হোল্ড করলে ইনপুট মেথড
@@ -3128,6 +3143,14 @@ class NexaKeyboardService : InputMethodService() {
      *  (rowsAreaHeightPx — কমপ্যাক্ট dp(96) বাতিল): তিন
      *  মোড উপরে, নিচে ফাঁকা — কীবোর্ড কখনো ছোট হয় না।
      *  ট্যাপে selectMode (সেভ + বন্ধ) — আগের মতোই। */
+    /** v2.7.46 (5) — মোডের বর্ণনা (হুবহু, ইংরেজিতে) — Mode প্যানেলে দেখায়। */
+    private fun modeDescription(tone: String): String = when (tone) {
+        "Original" -> "Original keeps your words exactly as you spoke them. Only punctuation is added and obvious typos are fixed. Nothing is rephrased."
+        "Refine" -> "Refine turns your speech into fluent, natural writing. Fillers, false starts and repetitions are removed, and grammar and punctuation are fixed \u2014 your tone and meaning stay the same."
+        "Professional" -> "Professional rewrites your words in a formal, professional tone. Your meaning and content stay exactly the same \u2014 only the style becomes formal."
+        else -> ""
+    }
+
     private fun buildModePanel(): ScrollView {
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3173,6 +3196,23 @@ class NexaKeyboardService : InputMethodService() {
             row.addView(cell)
         }
         list.addView(row)
+        // v2.7.46 (5) — সিলেক্ট করা মোডের বর্ণনা (উপরের বড় বক্স)
+        // + কোন মোড সিলেক্ট করা আছে (নিচের ছোট বক্স)। মোড বদলালে
+        // selectMode-এর refreshKeyboard() প্যানেলটা আবার বানায়,
+        // তাই বর্ণনা/সিলেক্টেড লেখা নিজে নিজে হালনাগাদ হয়।
+        list.addView(TextView(this).apply {
+            text = modeDescription(current)
+            textSize = 14f
+            setTextColor(textColor())
+            setPadding(dp(8), dp(10), dp(8), dp(4))
+        })
+        list.addView(TextView(this).apply {
+            text = "$current mode selected"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textColor())
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        })
         return ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -3201,11 +3241,13 @@ class NexaKeyboardService : InputMethodService() {
         updateStripState()
     }
 
-    /** Mode বাছা হলো: সেভ করো, প্যানেল বন্ধ করে কীবোর্ডে ফেরো। */
+    /** Mode বাছা হলো: সেভ করো — প্যানেল খোলাই থাকে (v2.7.46 (5):
+     *  অটো-ক্লোজ বন্ধ; বন্ধ হয় শুধু Mode বাটন/Back-এ)। রেডিও +
+     *  বর্ণনা + সিলেক্টেড লেখা refreshKeyboard()-এ হালনাগাদ হয়। */
     private fun selectMode(tone: String) {
         if (tone !in SettingsStore.TONES) return
         SettingsStore.prefs(this).edit().putString("tone", tone).apply()
-        closeModePanel()
+        refreshKeyboard()
     }
 
     /** টুলবার আইটেমের ড্র্যাগ শুরু (long-press থেকে)। */
@@ -3568,9 +3610,9 @@ class NexaKeyboardService : InputMethodService() {
                 addRow(root, GboardBanglaLayout.shiftRow4.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx, hideAlts = true, leftSpacerWeight = 0.5f, rightSpacerWeight = 0.5f)
                 addRow(
                     root,
-                    listOf(UiKey.Special(SpecialKey.SHIFT, "⇪", 1.8f)) +
+                    listOf(UiKey.Special(SpecialKey.SHIFT, "⇪", 1.5f)) +
                         GboardBanglaLayout.shiftRow5.map { UiKey.Char(it) } +
-                        listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.5f)),
+                        listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.8f)),
                     22f, rowHeightPx = banglaRowPx, hideAlts = true
                 )
             } else {
@@ -3588,9 +3630,9 @@ class NexaKeyboardService : InputMethodService() {
                 addRow(root, GboardBanglaLayout.row4.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx, hideAlts = true, leftSpacerWeight = 0.5f, rightSpacerWeight = 0.5f)
                 addRow(
                     root,
-                    listOf(UiKey.Special(SpecialKey.SHIFT, "⇧", 1.8f)) +
+                    listOf(UiKey.Special(SpecialKey.SHIFT, "⇧", 1.5f)) +
                         GboardBanglaLayout.row5.map { UiKey.Char(it) } +
-                        listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.5f)),
+                        listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.8f)),
                     22f, rowHeightPx = banglaRowPx, hideAlts = true
                 )
             }
@@ -3617,9 +3659,9 @@ class NexaKeyboardService : InputMethodService() {
         addRow(root, r2.map { UiKey.Char(it) }, leftSpacerWeight = 0.5f, rightSpacerWeight = 0.5f)
         addRow(
             root,
-            listOf(UiKey.Special(SpecialKey.SHIFT, if (shift) "⇪" else "⇧", 1.8f)) +
+            listOf(UiKey.Special(SpecialKey.SHIFT, if (shift) "⇪" else "⇧", 1.5f)) +
                 r3.map { UiKey.Char(it) } +
-                listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.5f))
+                listOf(UiKey.Special(SpecialKey.DELETE, "⌫", 1.8f))
         )
         addBottomRow(root, isBangla)
     }
@@ -3637,7 +3679,7 @@ class NexaKeyboardService : InputMethodService() {
         // ৯.৪f অপরিবর্তিত। ইংরেজি বটম রো অপরিবর্তিত।
         val bottomKeys = if (isBangla) {
             listOf(
-                UiKey.Special(SpecialKey.SYMBOLS, "?১২৩", 1.2f),
+                UiKey.Special(SpecialKey.SYMBOLS, "?১২৩", 1.2f, textSizeSp = keyFontSizeSp - 6f),
                 UiKey.Special(SpecialKey.LANG, "", 1.0f),
                 UiKey.Special(SpecialKey.EMOJI, "", 1.0f),
                 UiKey.Special(SpecialKey.SPACE, spaceLabelFull(), 3f, textSizeSp = 12f),
@@ -3645,20 +3687,20 @@ class NexaKeyboardService : InputMethodService() {
                 // (keyFontSizeSp, 26sp) + বোল্ড — আগে 17f পেত,
                 // চিকন আর ছোট দেখাত (⌫-এর v2.7.3 ফিক্সের মতো)।
                 UiKey.Special(SpecialKey.KAR_CANCEL, "↺", 1.0f, textSizeSp = keyFontSizeSp),
-                UiKey.Special(SpecialKey.DOT, "।", 0.9f),
+                UiKey.Special(SpecialKey.DOT, "।", 0.9f, textSizeSp = keyFontSizeSp),
                 UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
             )
         } else {
             listOf(
-                UiKey.Special(SpecialKey.SYMBOLS, "?123", 1.2f),
+                UiKey.Special(SpecialKey.SYMBOLS, "?123", 1.2f, textSizeSp = keyFontSizeSp - 6f),
                 UiKey.Special(SpecialKey.LANG, "", 1.0f),
                 UiKey.Special(SpecialKey.EMOJI, "", 1.0f),
                 UiKey.Special(SpecialKey.SPACE, spaceLabelFull(), 4f, textSizeSp = 12f),
-                UiKey.Special(SpecialKey.DOT, ".", 0.9f),
+                UiKey.Special(SpecialKey.DOT, ".", 0.9f, textSizeSp = keyFontSizeSp),
                 UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
             )
         }
-        addRow(root, bottomKeys, tight = true, rowHeightPx = bottomRowHeightPx, bottomAlign = true)
+        addRow(root, bottomKeys, tight = false, rowHeightPx = bottomRowHeightPx, bottomAlign = true)
     }
 
     /** v2.5.17 — নম্বর মোড Gboard-এর মতো: পেজ ০ = নম্বর প্যাড
@@ -3891,7 +3933,10 @@ class NexaKeyboardService : InputMethodService() {
         val gridScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                rowsAreaHeightPx() - rowPx
+                // v2.7.46 (4) — ইমোজি মোডে টুলবার/স্ট্রিপ (৩২dp) নেই,
+                // তাই গ্রিড ৩২dp লম্বা: মোট উচ্চতা অক্ষরের কীবোর্ডের
+                // সমান (৩২+২৩০+১২dp) — কীবোর্ড আর নিচে নামে না।
+                rowsAreaHeightPx() - rowPx + dp(32)
             )
             addView(grid)
         }
