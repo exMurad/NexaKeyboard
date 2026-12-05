@@ -70,6 +70,10 @@ sealed class UiKey {
 enum class SpecialKey {
     SHIFT, DELETE, LANG, SYMBOLS, SYMBOLS_PAGE, ABC, EMOJI, SPACE, ENTER, DOT,
     MIC, GRAMMAR, TONE, REWRITE, ASKAI, PASTE, COPY, CUT, UNDO, REDO, SELECT_ALL, CLIPBOARD, PHRASES, SETTINGS, DICTIONARY, TRANSLATE,
+    // v2.7.41 (1) — Mode: AI লেখার মোড (Original / Refine /
+    // Professional) কীবোর্ড থেকেই বদলানো — একটা মোড বাটন,
+    // চাপলে নিচে মেনু খুলবে (buildModePanel দেখো)।
+    MODE,
     // v2.7.18 (৫) — কার-রো বাতিল (বাংলা বটম রো-র "✕" বাটন
     // আর কার-রো-র প্রথম সেল — খালি ব্যঞ্জন — একই কাজ)।
     KAR_CANCEL
@@ -170,6 +174,11 @@ class NexaKeyboardService : InputMethodService() {
     // v2.7.1 — ফিচার প্যানেল খোলা আছে কিনা (rebuild-এও থাকে,
     // যাতে প্যানেল খোলা থাকলে অক্ষরের সারি লুকানো থাকে)।
     private var toolbarPanelOpen = false
+    // v2.7.41 (1) — Mode মেনু প্যানেল (Original / Refine /
+    // Professional — টুলবার প্যানেলের মতোই অক্ষরের সারির
+    // জায়গায় খোলে; দুটো প্যানেল একসাথে কখনো খোলে না)।
+    private var modePanelView: View? = null
+    private var modePanelOpen = false
     // v2.7.1 — অক্ষর/প্যাডের সারিগুলোর কন্টেইনার (প্যানেল খোলা
     // থাকলে লুকিয়ে যায়)।
     private var rowsContainerView: View? = null
@@ -428,6 +437,19 @@ class NexaKeyboardService : InputMethodService() {
     private var geminiAudioRecorder: GeminiAudioRecorder? = null
     private var voiceUseGeminiAudio = false
     private var geminiAudioSession = 0
+    // v2.7.41 (5) — ভয়েস লেটেন্সি: বলার সময়ই অডিও Gemini-কে
+    // পাঠানো (স্ট্রিমিং/চাংক) — থামার পর শুধু শেষ টুকরোটা
+    // (টেইল) পাঠাতে হয়, তাই রিফাইন করা লেখা প্রায় সাথে
+    // সাথেই আসে। voiceChunkTexts = সফল চাংকের লেখা (ক্রমে);
+    // voiceChunkSentBytes = সফল চাংকে পাঠানো PCM বাইট
+    // (টেইলের শুরু); voiceChunkFailed = কোনো চাংক ব্যর্থ
+    // হলে থামার সময় পুরো অডিও পাঠানো হবে (ফলব্যাক)।
+    // টেইল ০.৩ সেকেন্ডের ছোট হলে আর কোনো কল লাগে না।
+    private val voiceChunkTexts = mutableListOf<String>()
+    private var voiceChunkSentBytes = 0
+    private var voiceChunkInFlight = false
+    private var voiceChunkFailed = false
+    private val minVoiceTailBytes = 16000 * 2 * 3 / 10 // ০.৩s PCM
     // v2.5.11 — শুনে জমাও, থামলে ঠিক করে বসাও: কথা বলার সময়
     // ফিল্ডে/সাজেশন বারে কিছু ওঠে না; প্রতিটি সেগমেন্ট
     // voiceSegments-এ জমা হয়, আর চলমান সেগমেন্টের শেষ partial
@@ -455,7 +477,7 @@ class NexaKeyboardService : InputMethodService() {
     // খাড়া দাগ) আর ভাসমান টুল: ইন্ডিকেটর ভিউ + শেষ দেখানো
     // টার্গেট (একই জায়গায় বারবার লেআউট না করতে)।
     private var panelDragIndicatorView: View? = null
-    private var panelDragLastTarget: Pair<String, Int>? = null
+    private var panelDragLastTarget: Int? = null
     // v2.7.37 (7) — প্যানেল গ্রিডের কলাম সংখ্যা (featureGrid-এও
     // এই মানই — ৫ কলাম, v2.7.36 (3))।
     private val PANEL_GRID_COLUMNS = 5
@@ -547,6 +569,7 @@ class NexaKeyboardService : InputMethodService() {
                 symbolsPage = 0
                 clipboardEditMode = false
                 toolbarPanelOpen = false
+                modePanelOpen = false
                 // v2.7.10 (২) — অ্যাপ সুইচে ডিকশনারি Add-এর
                 // খসড়া/অবস্থাও পরিষ্কার।
                 dictAddMode = false
@@ -568,10 +591,11 @@ class NexaKeyboardService : InputMethodService() {
         var homeReset = false
         if (inputViewWasFinished) {
             inputViewWasFinished = false
-            if (toolbarPanelOpen || mode == Mode.CLIPBOARD || mode == Mode.EMOJI ||
+            if (toolbarPanelOpen || modePanelOpen || mode == Mode.CLIPBOARD || mode == Mode.EMOJI ||
                 mode == Mode.SYMBOLS || mode == Mode.PHRASES || mode == Mode.DICTIONARY || symbolsPage != 0
             ) {
                 toolbarPanelOpen = false
+                modePanelOpen = false
                 clipboardEditMode = false
                 symbolsPage = 0
                 // v2.7.10 (২) — হোমে ফেরার সাথে ডিকশনারি Add-এর
@@ -1232,9 +1256,11 @@ class NexaKeyboardService : InputMethodService() {
             // সবসময় ২/৩ (সাজেশনের ফিট-হিসেব অপরিবর্তিত)।
             val stripSideW = resources.displayMetrics.widthPixels / 6
             val menuButton = makeToolbarIconButton(
-                if (toolbarPanelOpen) R.drawable.ic_close else R.drawable.ic_menu_hamburger, 4
+                if (toolbarPanelOpen || modePanelOpen) R.drawable.ic_close else R.drawable.ic_menu_hamburger, 4
             ) {
-                if (isVoiceListening || micAnimState != 0) cancelVoiceTyping() else toggleToolbarPanel()
+                if (isVoiceListening || micAnimState != 0) cancelVoiceTyping()
+                else if (modePanelOpen) closeModePanel()
+                else toggleToolbarPanel()
             }
             menuButtonView = menuButton
             toolbar.addView(
@@ -1526,9 +1552,14 @@ class NexaKeyboardService : InputMethodService() {
             // নড়ে না; শুরুতে লুকানো (GONE)।
             val panel = buildToolbarPanel()
             toolbarPanelView = panel
+            // v2.7.41 (1) — Mode মেনু প্যানেল (টুলবার প্যানেলের
+            // মতোই অক্ষরের সারির জায়গায় খোলে)।
+            val modePanel = buildModePanel()
+            modePanelView = modePanel
             // v2.5.14 — সাজেশন বার উপরে, টুলবার তার নিচে।
             root.addView(toolbar)
             root.addView(panel)
+            root.addView(modePanel)
         }
 
         // v2.7.1 — অক্ষর/প্যাডের সারিগুলো আলাদা কন্টেইনারে:
@@ -1536,7 +1567,7 @@ class NexaKeyboardService : InputMethodService() {
         // জায়গা নেয়), নইলে দেখায় — মোট উচ্চতা একই থাকে।
         val rowsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = if (toolbarPanelOpen) View.GONE else View.VISIBLE
+            visibility = if (toolbarPanelOpen || modePanelOpen) View.GONE else View.VISIBLE
         }
         rowsContainerView = rowsContainer
         when (mode) {
@@ -2633,6 +2664,7 @@ class NexaKeyboardService : InputMethodService() {
 
     /** প্যানেলে দেখানোর জন্য প্রতিটি টুলবার ফিচারের বাংলা নাম। */
     private val toolbarItemLabels = mapOf(
+        "mode" to "Mode",
         "grammar" to "Grammar",
         "tone" to "Tone",
         "askai" to "Ask AI",
@@ -2650,6 +2682,7 @@ class NexaKeyboardService : InputMethodService() {
     )
 
     private fun toolbarItemType(item: String): SpecialKey? = when (item) {
+        "mode" -> SpecialKey.MODE
         "grammar" -> SpecialKey.GRAMMAR
         "tone" -> SpecialKey.TONE
         "askai" -> SpecialKey.ASKAI
@@ -2668,6 +2701,7 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun toolbarItemIconRes(item: String): Int? = when (item) {
+        "mode" -> R.drawable.ic_mode
         "tone" -> R.drawable.ic_tone
         "grammar" -> R.drawable.ic_grammar
         "askai" -> R.drawable.ic_askai
@@ -2715,9 +2749,14 @@ class NexaKeyboardService : InputMethodService() {
         }
     }
 
-    /** ফিচার প্যানেল: উপরে টুলবারে থাকা আইটেম, নিচে লুকানো আইটেম।
-     *  কার্ডে ট্যাপ করলে ফিচারটা চলে; long-press করে ড্র্যাগ করলে
-     *  টুলবারে তোলা যায়। */
+    /** ফিচার প্যানেল (v2.7.41 (2) — Gboard-ধাঁচে মিনিমাল):
+     *  টুলবারে থাকা আইটেম আর নিচে দেখায় না — প্যানেলে শুধু
+     *  টুলবারে নেই এমন টুলগুলোই থাকে ("More features")।
+     *  একটা টুল যেকোনো এক জায়গাতেই দেখাবে — বারে অথবা
+     *  প্যানেলে, দুই জায়গায় কখনো নয়। কার্ডে ট্যাপ করলে
+     *  ফিচারটা চলে; long-press করে ড্র্যাগ করলে টুলবারে
+     *  তোলা যায় (আর বারের টুল টেনে এনে ছাড়লে প্যানেলে
+     *  চলে যায় — onPanelDrag দেখো)। */
     private fun buildToolbarPanel(): ScrollView {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2729,8 +2768,6 @@ class NexaKeyboardService : InputMethodService() {
         // (hiddenToolbarOrder) — প্যানেলে ড্র্যাগ করে
         // সাজানো যাবে, TOOLBAR_ITEMS-এর ডিফল্ট ক্রম নয়।
         val hidden = SettingsStore.hiddenToolbarOrder(this, visible)
-        panel.addView(sectionHeader("In toolbar"))
-        panel.addView(featureGrid(visible, "visible"))
         if (hidden.isNotEmpty()) {
             panel.addView(sectionHeader("More features"))
             panel.addView(featureGrid(hidden, "hidden"))
@@ -2780,11 +2817,10 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     /** ৫ কলামের কার্ড-গ্রিড (সারি করে LinearLayout দিয়ে)।
-     *  v2.7.36 (3) — ৪ → ৫ কলাম: 'In Toolbar'-এর ৫টা এক
-     *  লাইনে আসে; 'More Features' (৭টা) হয় ৫+২।
-     *  v2.7.12 (৪) — ড্র্যাগ-রিঅর্ডারের জন্য grid-এ সেকশনের
-     *  ট্যাগ থাকে ("visible" = In toolbar, "hidden" =
-     *  More features) — ড্রপের সময় কোন ভাগে পড়ল বোঝা যায়। */
+     *  v2.7.36 (3) — ৪ → ৫ কলাম: 'More Features' (৮টা) হয়
+     *  ৫+৩। v2.7.41 (2) — প্যানেলে এখন একটাই গ্রিড ("hidden")
+     *  থাকে — "In toolbar" ভাগ তোলা হলো; section প্যারামিটার
+     *  ড্র্যাগ-ড্রপের টার্গেট-হিসেবের জন্য রইল। */
     private fun featureGrid(items: List<String>, section: String): LinearLayout {
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2858,17 +2894,98 @@ class NexaKeyboardService : InputMethodService() {
 
     private fun toggleToolbarPanel() {
         toolbarPanelOpen = !toolbarPanelOpen
+        // দুটো প্যানেল একসাথে কখনো খোলে না।
+        if (toolbarPanelOpen) modePanelOpen = false
         refreshKeyboard()
     }
 
     private fun closeToolbarPanel() {
         toolbarPanelOpen = false
         toolbarPanelView?.visibility = View.GONE
+        // v2.7.41 (1) — Mode মেনু প্যানেলটাও একই সাথে বন্ধ
+        // (দুটো প্যানেল একই জায়গায় খোলে; যেকোনো টুল চাপলে
+        // দুটোই বন্ধ হয় — onSpecialKey-এর শুরুতে এটা ডাকা হয়)।
+        modePanelOpen = false
+        modePanelView?.visibility = View.GONE
         rowsContainerView?.visibility = View.VISIBLE
         // v2.7.7 (১৩) — প্যানেল বন্ধ হলে মেনু বাটন আবার গ্রিড
         // (ভয়েস চালু থাকলে ✕ থাকে — আইকনটা refreshMenuButton
         // updateStripState-এর ভেতর থেকে ঠিক করে)।
         updateStripState()
+    }
+
+    /** v2.7.41 (1) — Mode মেনু প্যানেল: একটা Mode বাটন,
+     *  চাপলে টুলবারের নিচে (অক্ষরের সারির জায়গায়, ফিচার
+     *  প্যানেলের মতোই) এই মেনু খোলে — Original / Refine /
+     *  Professional, তিনটা সারি। বর্তমান মোড বোল্ড + ডানে
+     *  "✓" দিয়ে চেনা যায়। সারিতে ট্যাপ করলে সেই মোড
+     *  SettingsStore.tone-এ সেভ হয়, প্যানেল বন্ধ হয়ে
+     *  কীবোর্ডে ফেরে। মোড একটাই সেটিং — ভয়েস টাইপিং আর
+     *  Tone বাটন দুটোই এটা মানে, তাই কীবোর্ড থেকে বদলালে
+     *  দুটোরই মোড বদলাবে। */
+    private fun buildModePanel(): ScrollView {
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bgColor())
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        list.addView(sectionHeader("Mode"))
+        val current = SettingsStore.tone(this)
+        for (tone in SettingsStore.TONES) {
+            val isCurrent = tone == current
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(14), dp(12), dp(14))
+                // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড
+                // (keyShape অনুযায়ী রাউন্ড/স্কয়ার)।
+                background = toolbarRippleBg()
+            }
+            row.addView(TextView(this).apply {
+                text = tone
+                textSize = 18f
+                setTypeface(null, if (isCurrent) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(textColor())
+            })
+            row.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+            row.addView(TextView(this).apply {
+                text = if (isCurrent) "✓" else ""
+                textSize = 18f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textColor())
+            })
+            row.setOnClickListener { selectMode(tone) }
+            list.addView(row)
+        }
+        return ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(5 * (keyHeightDp + 6))
+            )
+            visibility = if (modePanelOpen) View.VISIBLE else View.GONE
+            addView(list)
+        }
+    }
+
+    private fun toggleModePanel() {
+        modePanelOpen = !modePanelOpen
+        // দুটো প্যানেল একসাথে কখনো খোলে না।
+        if (modePanelOpen) toolbarPanelOpen = false
+        refreshKeyboard()
+    }
+
+    private fun closeModePanel() {
+        modePanelOpen = false
+        modePanelView?.visibility = View.GONE
+        rowsContainerView?.visibility = View.VISIBLE
+        updateStripState()
+    }
+
+    /** Mode বাছা হলো: সেভ করো, প্যানেল বন্ধ করে কীবোর্ডে ফেরো। */
+    private fun selectMode(tone: String) {
+        if (tone !in SettingsStore.TONES) return
+        SettingsStore.prefs(this).edit().putString("tone", tone).apply()
+        closeModePanel()
     }
 
     /** টুলবার আইটেমের ড্র্যাগ শুরু (long-press থেকে)। */
@@ -2977,13 +3094,13 @@ class NexaKeyboardService : InputMethodService() {
         }
     }
 
-    /** v2.7.12 (৪) — প্যানেলের উপরে ড্রপ: টুলবারের আইটেম
-     *  টেনে এনে ছাড়লে সেটা টুলবার থেকে সরে (লুকানো) যায়;
-     *  আর একই ভাগের ভেতরে ছাড়লে সেই ভাগের ক্রম বদলায় —
-     *  In Toolbar-এর ভেতরে রিঅর্ডার করলে টুলবারের বাম-ডান
-     *  ক্রম বদলায়, More Features-এর ভেতরে রিঅর্ডার করলে
-     *  প্যানেলের ক্রম বদলায় (সেভ হয়)। ড্রপের জায়গা থেকে
-     *  কোন ভাগ + কোন অবস্থান (panelDropTarget) বের করা হয়।
+    /** v2.7.12 (৪) — প্যানেলের উপরে ড্রপ (v2.7.41 (2) — এখন
+     *  একটাই ভাগ, "More features"): টুলবারের আইটেম টেনে এনে
+     *  ছাড়লে সেটা টুলবার থেকে সরে প্যানেলে যায়; প্যানেলের
+     *  ভেতরে ছাড়লে শুধু প্যানেলের ক্রম বদলায় (সেভ হয়)।
+     *  টুলবারে তোলা যায় শুধু বারের উপরে ড্রপ করে
+     *  (onToolbarDrag)। ড্রপের জায়গা থেকে কোন অবস্থান
+     *  (panelDropTarget) বের করা হয়।
      *  v2.7.37 (7) — টানার সময় ইনসারশন গাইড (দাঁড়ির মতো
      *  খাড়া দাগ) দেখায় — ACTION_DRAG_LOCATION-এ
      *  panelDropTarget-এর হিসাবেই জায়গা বের করে, তাই দাগ
@@ -3004,7 +3121,7 @@ class NexaKeyboardService : InputMethodService() {
                     hidePanelDragIndicator()
                 } else if (target != panelDragLastTarget) {
                     panelDragLastTarget = target
-                    showPanelDragIndicator(panelView, target.first, target.second)
+                    showPanelDragIndicator(panelView, target)
                 }
                 return true
             }
@@ -3033,36 +3150,23 @@ class NexaKeyboardService : InputMethodService() {
                     }
                     return true
                 }
-                val (section, index) = target
+                // v2.7.41 (2) — প্যানেলে এখন একটাই ভাগ
+                // ("hidden"): টুলবারের আইটেম টেনে এনে ছাড়লে
+                // সেটা টুলবার থেকে সরে প্যানেলে যায়; প্যানেলের
+                // ভেতরে ছাড়লে শুধু প্যানেলের ক্রম বদলায়।
                 // v2.7.37 (7) — forward-ড্র্যাগের এক-ঘর ভুল ঠিক
                 // করো (panelDropFinalIndex দেখো): remove()-এর
                 // পর তালিকা এক ঘর ছোট হয়।
-                val finalIndex = panelDropFinalIndex(section, index, itemKey)
-                if (section == "visible") {
-                    // v2.7.13 (৬) — টুলবারে সর্বোচ্চ ৫টা টুল:
-                    // নতুন আইটেম যোগ হবে না, টোস্ট দেখাবে;
-                    // ভেতরে রিঅর্ডার বাধা পাবে না।
-                    // v2.7.40 (2) — সর্বোচ্চ এখন ৬টা।
-                    if (itemKey !in toolbarOrder && toolbarOrder.size >= SettingsStore.MAX_VISIBLE_TOOLBAR_ITEMS) {
-                        toast("Max 6 tools allowed")
-                        return true
-                    }
+                val finalIndex = panelDropFinalIndex(target, itemKey)
+                val hidden = SettingsStore.hiddenToolbarOrder(this, toolbarOrder).toMutableList()
+                hidden.remove(itemKey)
+                hidden.add(finalIndex.coerceIn(0, hidden.size), itemKey)
+                SettingsStore.saveHiddenToolbarOrder(this, hidden)
+                if (itemKey in toolbarOrder) {
                     val newOrder = toolbarOrder.toMutableList()
                     newOrder.remove(itemKey)
-                    newOrder.add(finalIndex.coerceIn(0, newOrder.size), itemKey)
                     toolbarOrder = newOrder
                     SettingsStore.saveToolbarOrder(this, newOrder)
-                } else {
-                    val hidden = SettingsStore.hiddenToolbarOrder(this, toolbarOrder).toMutableList()
-                    hidden.remove(itemKey)
-                    hidden.add(finalIndex.coerceIn(0, hidden.size), itemKey)
-                    SettingsStore.saveHiddenToolbarOrder(this, hidden)
-                    if (itemKey in toolbarOrder) {
-                        val newOrder = toolbarOrder.toMutableList()
-                        newOrder.remove(itemKey)
-                        toolbarOrder = newOrder
-                        SettingsStore.saveToolbarOrder(this, newOrder)
-                    }
                 }
                 // v2.7.6 — ড্রপের পর প্যানেল খোলাই থাকবে (১ নম্বর দেখো)।
                 refreshKeyboard()
@@ -3079,10 +3183,10 @@ class NexaKeyboardService : InputMethodService() {
      *  final = raw - 1। ইন্ডিকেটর raw সীমানায় দেখায়,
      *  আইটেম final জায়গায় বসে — দুটো একই সীমানা।
      *  (আগে forward-ড্র্যাগে আইটেম দেখানো জায়গার এক ঘর
-     *  পরে বসত।) */
-    private fun panelDropFinalIndex(section: String, rawIndex: Int, itemKey: String): Int {
-        val list = if (section == "visible") toolbarOrder
-            else SettingsStore.hiddenToolbarOrder(this, toolbarOrder)
+     *  পরে বসত।) v2.7.41 (2) — প্যানেলে এখন একটাই ভাগ
+     *  ("hidden"), তাই section প্যারামিটার আর নেই। */
+    private fun panelDropFinalIndex(rawIndex: Int, itemKey: String): Int {
+        val list = SettingsStore.hiddenToolbarOrder(this, toolbarOrder)
         val cur = list.indexOf(itemKey)
         return if (cur >= 0 && cur < rawIndex) rawIndex - 1 else rawIndex
     }
@@ -3092,16 +3196,15 @@ class NexaKeyboardService : InputMethodService() {
      *  থাকে বলে একই)। rawIndex-এর সীমানায় খাড়া দাগ:
      *  শুরুতে, দুই কার্ডের মাঝে, বা একদম শেষে। খালি ভাগে
      *  (size 0) বা মাপ না হলে null — দাগ দেখানো যায় না। */
-    private fun panelIndicatorPosition(panelView: View, section: String, rawIndex: Int): Triple<Int, Int, Int>? {
+    private fun panelIndicatorPosition(panelView: View, rawIndex: Int): Triple<Int, Int, Int>? {
         val panel = panelView as? ViewGroup ?: return null
         var grid: ViewGroup? = null
         for (i in 0 until panel.childCount) {
             val child = panel.getChildAt(i)
-            if ((child.tag as? String) == section) { grid = child as? ViewGroup; break }
+            if ((child.tag as? String) == "hidden") { grid = child as? ViewGroup; break }
         }
         val g = grid ?: return null
-        val size = if (section == "visible") toolbarOrder.size
-            else SettingsStore.hiddenToolbarOrder(this, toolbarOrder).size
+        val size = SettingsStore.hiddenToolbarOrder(this, toolbarOrder).size
         if (size == 0 || g.childCount == 0) return null
         val cols = PANEL_GRID_COLUMNS
         var row = rawIndex / cols
@@ -3119,8 +3222,8 @@ class NexaKeyboardService : InputMethodService() {
     /** v2.7.37 (7) — ইনসারশন গাইড দেখাও (৩dp চওড়া,
      *  textColor() — কালো/সাদা দুই ব্যাকগ্রাউন্ডেই চোখে
      *  পড়ে); লুকানো = GONE + টার্গেট রিসেট। */
-    private fun showPanelDragIndicator(panelView: View, section: String, rawIndex: Int) {
-        val pos = panelIndicatorPosition(panelView, section, rawIndex) ?: return
+    private fun showPanelDragIndicator(panelView: View, rawIndex: Int) {
+        val pos = panelIndicatorPosition(panelView, rawIndex) ?: return
         val (x, y, h) = pos
         val v = panelDragIndicatorView ?: return
         v.layoutParams = FrameLayout.LayoutParams(dp(3), h).apply {
@@ -3134,35 +3237,29 @@ class NexaKeyboardService : InputMethodService() {
         panelDragLastTarget = null
     }
 
-    /** v2.7.12 (৪) — প্যানেলের ড্রপ-জায়গা থেকে কোন ভাগ
-     *  ("visible" = In toolbar, "hidden" = More features)
-     *  আর সেই ভাগের কোন অবস্থানে (index) বসবে বের করো।
+    /** v2.7.12 (৪) — প্যানেলের ড্রপ-জায়গা থেকে কোন অবস্থানে
+     *  (index) বসবে বের করো। v2.7.41 (2) — প্যানেলে এখন একটাই
+     *  ভাগ ("hidden"), তাই section আর ফেরে না — শুধু index।
      *  grid-এর সারি/কলাম থেকে হিসাব (৫ কলামের গ্রিড,
      *  v2.7.37 (7) — v2.7.36-এর ৫ কলামে panelDropTarget
      *  ৪ কলামেই আটকে ছিল — এটাই ঠিক করা হলো) —
-     *  হেডার/খালি জায়গায় পড়লে সবচেয়ে কাছের ভাগের
-     *  শেষে বসে। */
-    private fun panelDropTarget(panelView: View, x: Float, y: Float): Pair<String, Int>? {
+     *  হেডার/খালি জায়গায় পড়লে ভাগের শেষে বসে। */
+    private fun panelDropTarget(panelView: View, x: Float, y: Float): Int? {
         val panel = panelView as? ViewGroup ?: return null
         var targetGrid: ViewGroup? = null
-        var targetSection = "visible"
         for (i in 0 until panel.childCount) {
             val child = panel.getChildAt(i)
-            val tag = child.tag as? String ?: continue
-            if (tag != "visible" && tag != "hidden") continue
+            if ((child.tag as? String) != "hidden") continue
             if (y >= child.top && y <= child.bottom) {
                 targetGrid = child as ViewGroup
-                targetSection = tag
                 break
             }
             if (y > child.bottom) {
                 targetGrid = child as ViewGroup
-                targetSection = tag
             }
         }
         val grid = targetGrid ?: return null
-        val size = if (targetSection == "visible") toolbarOrder.size
-            else SettingsStore.hiddenToolbarOrder(this, toolbarOrder).size
+        val size = SettingsStore.hiddenToolbarOrder(this, toolbarOrder).size
         val gy = y - grid.top
         val gx = x - grid.left
         var rowIndex = -1
@@ -3175,11 +3272,11 @@ class NexaKeyboardService : InputMethodService() {
         }
         if (rowIndex < 0) {
             // grid-এর নিচে পড়লে ভাগের শেষে।
-            return targetSection to size
+            return size
         }
         val row = grid.getChildAt(rowIndex)
         val col = if (row.width > 0) ((gx / row.width.toFloat()) * PANEL_GRID_COLUMNS).toInt().coerceIn(0, PANEL_GRID_COLUMNS - 1) else 0
-        return targetSection to (rowIndex * PANEL_GRID_COLUMNS + col).coerceIn(0, size)
+        return (rowIndex * PANEL_GRID_COLUMNS + col).coerceIn(0, size)
     }
 
     // ---------- v2.5.17 — নিচের ন্যাভিগেশন বার কীবোর্ডের রঙে ----------
@@ -5252,6 +5349,15 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun onSpecialKey(type: SpecialKey) {
+        // v2.7.41 (1) — Mode বাটন: প্যানেল টগল — closeToolbarPanel()
+        // (নিচে) মোড-প্যানেলও বন্ধ করে, তাই টগলের আগে এখানেই
+        // ধরা হলো; নইলে খোলা প্যানেলে Mode চাপলে বন্ধ না হয়ে
+        // আবার খুলত।
+        if (type == SpecialKey.MODE) {
+            dismissAltPopup()
+            toggleModePanel()
+            return
+        }
         closeToolbarPanel()
         dismissAltPopup()
         val ic = currentInputConnection
@@ -5502,6 +5608,10 @@ class NexaKeyboardService : InputMethodService() {
                 ic?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
             }
             SpecialKey.MIC -> toggleVoiceTyping()
+            // v2.7.41 (1) — MODE এখানে আসে না (ফাংশনের শুরুতে
+            // ধরা হয় — toggleModePanel); when exhaustive রাখতে
+            // শুধু এই শাখাটা আছে।
+            SpecialKey.MODE -> { }
             SpecialKey.GRAMMAR -> runGrammarFix()
             SpecialKey.TONE -> runToneChange()
             SpecialKey.REWRITE -> runRewrite()
@@ -5788,6 +5898,87 @@ class NexaKeyboardService : InputMethodService() {
         stopRecognizerVoiceTyping()
     }
 
+    /** v2.7.41 (5) — চাংক-স্ট্রিমিংয়ের অবস্থা পরিষ্কার করো
+     *  (নতুন সেশন শুরুতে / ক্যান্সেলে)। */
+    private fun resetVoiceChunks() {
+        voiceChunkTexts.clear()
+        voiceChunkSentBytes = 0
+        voiceChunkInFlight = false
+        voiceChunkFailed = false
+    }
+
+    /** v2.7.41 (5) — রেকর্ডার একটা চাংক-সীমানা জানালো
+     *  (রেকর্ড-থ্রেড থেকে আসে): মেইন থ্রেডে পোস্ট করে পাঠাও। */
+    private fun onVoiceChunkCut(cutBytes: Int) {
+        voiceDotsHandler.post { sendVoiceChunk(cutBytes) }
+    }
+
+    /** v2.7.41 (5) — একটা চাংক Gemini-কে পাঠাও: [sentBytes,
+     *  cutBytes) টুকরো। একসাথে একটাই চাংক-কল চলে; ব্যস্ত
+     *  থাকলে এই কাট বাদ যায় — পরের কাটে ওই অডিওটাও যাবে
+     *  (sentBytes এগোয় শুধু সফল কলে)। ব্যর্থ হলে ফলব্যাকের
+     *  জন্য ফ্ল্যাগ রাখো — অডিও হারাবে না, থামার সময় পুরো
+     *  অডিও পাঠানো হবে। লাইভ-ইন্টারিম লেখা দেখানো হয় না
+     *  (বাতিল করা পদ্ধতি — ফাইনাল লেখার লেটেন্সি কমে না,
+     *  আর বাংলা রিকগনাইজার ভুল লেখা দেখায়)। */
+    private fun sendVoiceChunk(cutBytes: Int) {
+        if (!isVoiceListening || !voiceUseGeminiAudio) return
+        val recorder = geminiAudioRecorder ?: return
+        if (voiceChunkInFlight || voiceChunkFailed) return
+        val session = geminiAudioSession
+        val pcm = recorder.snapshotPcm()
+        if (cutBytes <= voiceChunkSentBytes || cutBytes > pcm.size) return
+        val key = SettingsStore.geminiKey(this)
+        if (key.isBlank()) return
+        voiceChunkInFlight = true
+        val chunkWav = GeminiAudioRecorder.pcmToWavBytes(pcm.copyOfRange(voiceChunkSentBytes, cutBytes))
+        GeminiClient.transcribeAudio(chunkWav, key, SettingsStore.tone(this) == "Original", SettingsStore.tone(this) == "Professional") { result ->
+            if (session != geminiAudioSession) return@transcribeAudio
+            voiceChunkInFlight = false
+            when (result) {
+                is GeminiClient.GeminiResult.Ok -> {
+                    val text = result.text.trim()
+                    if (text.isNotEmpty()) voiceChunkTexts.add(text)
+                    voiceChunkSentBytes = cutBytes
+                }
+                is GeminiClient.GeminiResult.Fail -> {
+                    voiceChunkFailed = true
+                }
+            }
+        }
+    }
+
+    /** v2.7.41 (5) — Gemini-অডিও উত্তরের কমন হ্যান্ডলিং
+     *  (থামার সময়ের ফুল-অডিও কল আর টেইল-কল — দুই পথেই):
+     *  নতুন সেশন শুরু হয়ে গিয়ে থাকলে পুরনো উত্তর আর বসানো
+     *  যাবে না। সফল হলে লেখা ফিল্ডে বসে; ব্যর্থ হলে কারণসহ
+     *  জানিয়ে ফোনের ভয়েসে ফেরা হয়। */
+    private fun onGeminiAudioResult(result: GeminiClient.GeminiResult, session: Int) {
+        if (session != geminiAudioSession) return
+        if (!isVoiceListening) stopMicAnimation()
+        val target = currentInputConnection
+        when (result) {
+            is GeminiClient.GeminiResult.Ok -> {
+                val text = result.text.trim()
+                if (text.isNotEmpty() && target != null) {
+                    pushUndoSnapshot()
+                    target.commitText("$text ", 1)
+                    updateSuggestions()
+                } else if (target != null) {
+                    // v2.7.8 (৮) — Gemini কিছু শোনেনি/কিছু
+                    // লেখার মতো পায়নি: কিছুই বসবে না।
+                    showVoiceNoInput()
+                }
+            }
+            is GeminiClient.GeminiResult.Fail -> {
+                // v2.7.5 — ব্যর্থতা নীরবে নয়: লম্বা টোস্টে
+                // কারণসহ জানাও, তারপর ফোনের ভয়েসে ফেরো।
+                toast("Gemini audio failed (${result.reason}) — try speaking again with phone voice typing")
+                startRecognizerVoiceTyping()
+            }
+        }
+    }
+
     /**
      * v2.6.0 — Gemini-অডিও থামানো: রেকর্ড থামিয়ে WAV bytes
      * পড়ে temp ফাইল মুছে ফেলো (অডিও ফোনে রাখা হয় না), তারপর
@@ -5796,6 +5987,8 @@ class NexaKeyboardService : InputMethodService() {
      * কিছু ওঠে না — আগের commitVoiceBuffer আচরণের মতো)।
      * ব্যর্থ হলে পুরনো SpeechRecognizer ফ্লো শুরু হয়, যাতে
      * আবার বললেই লেখা ওঠে।
+     * v2.7.41 (5) — চাংক-স্ট্রিমিং থাকলে থামার পর শুধু টেইল
+     * পাঠানো হয় (নিচে দেখো) — ফুল-অডিও কল শুধু ফলব্যাকে।
      */
     private fun stopGeminiAudioVoiceTyping() {
         val recorder = geminiAudioRecorder
@@ -5856,31 +6049,44 @@ class NexaKeyboardService : InputMethodService() {
         // (হুবহু লেখা, ব্যাকরণ ঠিক নয়); Refine হলে আগের মতো।
         // v2.7.4 — Professional হলে ট্রান্সক্রিপশনের পর প্রফেশনাল
         // ঢঙে নতুন করে লেখা (একটাই কল, postAudio-র প্রম্পটেই)।
-        GeminiClient.transcribeAudio(audioBytes, key, SettingsStore.tone(this) == "Original", SettingsStore.tone(this) == "Professional") { result ->
-            // নতুন অডিও সেশন শুরু হয়ে গিয়ে থাকলে পুরনো
-            // উত্তর আর বসানো যাবে না।
-            if (session != geminiAudioSession) return@transcribeAudio
-            if (!isVoiceListening) stopMicAnimation()
-            val target = currentInputConnection
-            when (result) {
-                is GeminiClient.GeminiResult.Ok -> {
-                    val text = result.text.trim()
-                    if (text.isNotEmpty() && target != null) {
-                        pushUndoSnapshot()
-                        target.commitText("$text ", 1)
-                        updateSuggestions()
-                    } else if (target != null) {
-                        // v2.7.8 (৮) — Gemini কিছু শোনেনি/কিছু
-                        // লেখার মতো পায়নি: কিছুই বসবে না।
-                        showVoiceNoInput()
+        val verbatim = SettingsStore.tone(this) == "Original"
+        val professional = SettingsStore.tone(this) == "Professional"
+        // v2.7.41 (5) — চাংক-স্ট্রিমিং: বলার সময় সফল চাংক
+        // থাকলে থামার পর শুধু শেষ টুকরোটা (টেইল) পাঠাতে হয় —
+        // চাংকের লেখা + টেইলের লেখা জোড়া দিলেই পুরো লেখা।
+        // টেইল খুব ছোট হলে (থামার ঠিক আগে কাটা হয়েছে) আর
+        // কোনো কল লাগে না — চাংকের লেখাই বসে। চাংক না থাকলে
+        // বা কোনো চাংক ব্যর্থ হলে আগের মতো পুরো অডিও পাঠানো হয়।
+        val useChunks = voiceChunkTexts.isNotEmpty() && !voiceChunkFailed && voiceChunkSentBytes > 0
+        if (useChunks) {
+            val tailStart = (44 + voiceChunkSentBytes).coerceAtMost(audioBytes.size)
+            val tailPcm = audioBytes.copyOfRange(tailStart, audioBytes.size)
+            if (tailPcm.size < minVoiceTailBytes) {
+                // টেইল প্রায় নেই — চাংকের লেখাই পুরো লেখা।
+                onGeminiAudioResult(GeminiClient.GeminiResult.Ok(voiceChunkTexts.joinToString(" ")), session)
+            } else {
+                val tailWav = GeminiAudioRecorder.pcmToWavBytes(tailPcm)
+                GeminiClient.transcribeAudio(tailWav, key, verbatim, professional) { result ->
+                    if (session != geminiAudioSession) return@transcribeAudio
+                    when (result) {
+                        is GeminiClient.GeminiResult.Ok -> {
+                            val tailText = result.text.trim()
+                            val full = (voiceChunkTexts + listOf(tailText)).filter { it.isNotEmpty() }.joinToString(" ")
+                            onGeminiAudioResult(GeminiClient.GeminiResult.Ok(full), session)
+                        }
+                        is GeminiClient.GeminiResult.Fail -> {
+                            // টেইল ব্যর্থ — পুরো অডিও একবার
+                            // পাঠিয়ে দেখো (আগের আচরণ)।
+                            GeminiClient.transcribeAudio(audioBytes, key, verbatim, professional) { fullResult ->
+                                onGeminiAudioResult(fullResult, session)
+                            }
+                        }
                     }
                 }
-                is GeminiClient.GeminiResult.Fail -> {
-                    // v2.7.5 — ব্যর্থতা নীরবে নয়: লম্বা টোস্টে
-                    // কারণসহ জানাও, তারপর ফোনের ভয়েসে ফেরো।
-                    toast("Gemini audio failed (${result.reason}) — try speaking again with phone voice typing")
-                    startRecognizerVoiceTyping()
-                }
+            }
+        } else {
+            GeminiClient.transcribeAudio(audioBytes, key, verbatim, professional) { result ->
+                onGeminiAudioResult(result, session)
             }
         }
     }
@@ -5952,6 +6158,7 @@ class NexaKeyboardService : InputMethodService() {
         }
         geminiAudioRecorder = null
         voiceUseGeminiAudio = false
+        resetVoiceChunks()
         speechRecognizer?.destroy()
         speechRecognizer = null
         voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
@@ -6166,6 +6373,9 @@ class NexaKeyboardService : InputMethodService() {
             return
         }
         val recorder = GeminiAudioRecorder(cacheDir) { onGeminiAudioMaxDuration() }
+        // v2.7.41 (5) — চাংক-কাটের কলব্যাক (রেকর্ড-থ্রেড থেকে
+        // আসে — onVoiceChunkCut মেইন থ্রেডে পোস্ট করে)।
+        recorder.onChunkCut = { cutBytes -> onVoiceChunkCut(cutBytes) }
         if (!recorder.start()) {
             // রেকর্ড শুরু করা যায়নি — পুরনো ফ্লো-ই চলবে।
             toast("Couldn't start audio recording — phone voice typing will run")
@@ -6173,6 +6383,7 @@ class NexaKeyboardService : InputMethodService() {
             return
         }
         geminiAudioRecorder = recorder
+        resetVoiceChunks()
         geminiAudioSession++
         voiceUseGeminiAudio = true
         isVoiceListening = true
@@ -7426,7 +7637,7 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun currentStripState(): StripState {
-        if (toolbarPanelOpen) return StripState.MENUS
+        if (toolbarPanelOpen || modePanelOpen) return StripState.MENUS
         if (isVoiceListening || micAnimState != 0) return StripState.VOICE
         // v2.7.8 (৮) — "কোন ভয়েস ইনপুট পাওয়া যায়নি" লেখা
         // দেখানোর সময়ও স্ট্রিপ VOICE অবস্থায় থাকে (স্ট্যাটাস
@@ -7511,7 +7722,7 @@ class NexaKeyboardService : InputMethodService() {
         button.setImageResource(
             when {
                 isVoiceListening || micAnimState != 0 -> R.drawable.ic_close
-                toolbarPanelOpen -> R.drawable.ic_close
+                toolbarPanelOpen || modePanelOpen -> R.drawable.ic_close
                 else -> R.drawable.ic_menu_hamburger
             }
         )

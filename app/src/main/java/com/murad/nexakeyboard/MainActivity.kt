@@ -38,7 +38,7 @@ import androidx.core.content.ContextCompat
  *
  * Sections (top to bottom): microphone permission, Gemini API key
  * (save / update / clear / REAL test that calls Gemini), enable /
- * pick keyboard, Tone chooser (Original / Refine only), per-language
+ * pick keyboard, per-language
  * autocorrect (Settings › Typing › Auto-correction › By language),
  * theme editor (theme presets + key font size),
  * toolbar order (reorderable/hideable, incl. Ask AI + Rewrite),
@@ -188,15 +188,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // ---------- 3. Tone (v2.5.16 — only 2; v2.7.4 — now 3: Original, Refine, Professional) ----------
-        // v2.7.0 — segmented row instead of a vertical RadioGroup.
-        setupSegmented(
-            findViewById(R.id.segment_tone),
-            listOf("Original" to "Original", "Refine" to "Refine", "Professional" to "Professional"),
-            SettingsStore.tone(this)
-        ) { tone ->
-            SettingsStore.prefs(this).edit().putString("tone", tone).apply()
-        }
+        // v2.7.41 (3) — Tone সেটিংস থেকে তোলা: মোড এখন কীবোর্ডের
+        // Mode বাটনেই বদলানো যায় (SettingsStore.tone একই
+        // সেটিং পড়ে/বদলায় — স্টোরেজ অক্ষত, শুধু এই UI-টা গেল)।
 
         // ---------- 6. Autocorrect per language ----------
         val swBn = findViewById<Switch>(R.id.switch_autocorrect_bangla)

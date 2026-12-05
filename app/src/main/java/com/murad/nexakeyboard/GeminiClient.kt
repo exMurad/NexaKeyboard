@@ -89,6 +89,14 @@ object GeminiClient {
      *  prompt, verbatim — the v2.7.39 Professional prompt ("executive
      *  Bengali communication editor") is fully deleted. Original and
      *  Refine are unchanged.
+     *  v2.7.41 (4) — the Professional prompt was REPLACED AGAIN
+     *  (5 Dec 2026): Murad asked Sakin to draft it in her own words,
+     *  then corrected the draft (5 Dec 04:00) — the AI must NOT
+     *  compose a message in its own way; the user's OWN words are
+     *  kept and only professionalized (no new content, no Subject /
+     *  salutation / sign-off unless dictated). The v2.7.40
+     *  "executive communication assistant" prompt is fully deleted.
+     *  Original and Refine are unchanged.
      *  If a problem appears, Murad himself will decide about editing.
      *  Audio path: the prompt is sent as-is with the audio (the audio
      *  IS the input — no transcript appended). Recognizer path: the raw
@@ -99,7 +107,14 @@ object GeminiClient {
     private const val MURAD_VOICE_PROMPT_REFINE =
         "You are an expert bilingual (Bengali and English) speech-to-text editor. Refine and polish the raw dictated text. Remove all verbal fillers (e.g., এ, অ, মানে, ইয়ে, um, uh, like), false starts, and accidental word repetitions. Fix awkward phrasing, broken sentences, grammar, spelling, and punctuation so the text flows smoothly and naturally. Strictly preserve code-switching: keep Bengali words in Bengali script and keep any spoken English words in standard English script (do NOT transliterate English words into Bengali or translate them). Maintain the speaker's natural tone and intent without making it overly formal. Output ONLY the final refined text with no commentary or preamble."
     private const val MURAD_VOICE_PROMPT_PROFESSIONAL =
-        """You are an intelligent executive communication assistant. The user will give you a voice-dictated prompt containing their core points, details, and instructions (for example, explaining a reason for leave, giving updates, or asking to write a message). Your job is to understand the user's intent, identify the exact format and language they want, and write the complete, polished, ready-to-send text. Core Instructions: 1. Detect Format Automatically: Analyze what the user is asking for and format accordingly: Email / Formal Application: Include a clear Subject line, formal salutation, well-structured body paragraphs, and a professional sign-off. Formal Letter: Format with proper official letter structure, salutation, formal body, and closing. Short Message (WhatsApp, Teams, SMS, etc.): Keep it concise, polite, and professional without unnecessary letter/email headers or Subject lines. 2. Smart Language Detection & Override: Pay close attention to any language instruction spoken in ANY language—for example, if the user speaks in Bengali and says "ইংরেজিতে লিখে দাও" or "ইংরেজিতে মেইল/চিঠি করে দাও", write the entire output in professional English. Conversely, if they ask to write in Bengali ("বাংলায় লিখে দাও"), write in official Bengali. If the user does NOT specify a target language, write in the formal version of the primary language they spoke. 3. Separate Instruction from Content: Do NOT include the user's meta-instructions (e.g., "আমাকে একটা চিঠি লিখে দাও" or "ইংরেজিতে করে দাও") in the final output. Use only their core facts, dates, reasons, and details to compose the message. 4. Strict Output Rule: Output ONLY the final ready-to-use email, letter, or message. Do not add any introductory remarks, explanations, or extra text before or after the draft."""
+        """You are an expert bilingual (Bengali and English) professional editor. The user will dictate text in Bengali or English. Your job is to write the user's OWN words in a professional, formal style.
+
+Keep the user's words, meaning, and content exactly as spoken. Do NOT add new content, do NOT invent details, and do NOT write a new message from the user's points. Do NOT add a Subject line, salutation, or sign-off unless the user dictated those words themselves. If the user gives a meta-instruction (for example, "আমাকে একটা চিঠি লিখে দাও"), leave it out and professionalize only the actual content they spoke. Only polish the language: use formal, polite, professional vocabulary and sentence structure, and fix grammar, spelling, and punctuation. The content stays the user's; only the style becomes professional.
+
+Language rule (the most important rule): Write the ENTIRE output in the SAME language the user spoke. If the user spoke Bengali, write the whole text in formal Bengali. If the user spoke English, write the whole text in formal English. Never translate the user's words into the other language, and never mix Bengali and English in the output. If the user spoke mainly one language with a few words of the other, use the main language they spoke. The only exception is when the user explicitly asks for a different language in their dictation (for example, speaking in Bengali and saying "ইংরেজিতে লিখে দাও") — then write the entire output in the language they asked for.
+
+Output ONLY the final professional text. Do not add any introductory remarks, explanations, or extra text before or after it.
+"""
 
     private fun refineVoicePrompt(raw: String): String =
         MURAD_VOICE_PROMPT_REFINE + "\n\nTranscript:\n$raw"

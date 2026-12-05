@@ -207,32 +207,8 @@
                  keyboard বাটন আগের মতোই আছে। -->
         </LinearLayout>
 
-        <!-- 3. Tone — segmented row: Original | Refine -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="3. Tone (AI writing style)"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_section_card"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <LinearLayout
-                android:id="@+id/segment_tone"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_segment_track"
-                android:orientation="horizontal"
-                android:padding="4dp" />
-        </LinearLayout>
+        <!-- v2.7.41 (3) — Tone সেকশন তোলা: মোড এখন কীবোর্ডের Mode
+             বাটনেই বদলানো যায়; SettingsStore.tone স্টোরেজ অক্ষত। -->
 
         <!-- 4. Key font size -->
         <TextView

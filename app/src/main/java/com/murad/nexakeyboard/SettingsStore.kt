@@ -27,7 +27,7 @@ import org.json.JSONArray
  *  number_row          Boolean, default true (show the Bangla/English number row)
  *  show_key_alts       Boolean, default false (v2.7.17: show the small
  *                      long-press alt symbol on each key corner)
- *  tone                String: one of TONES ("Original" | "Refine")
+ *  tone                String: one of TONES ("Original" | "Refine" | "Professional")
  *  quick_phrases       String, JSON array of strings
  *  clipboard_history   String, JSON array of strings (last 10) — old format,
  *                      migrated once to clipboard_items below
@@ -60,7 +60,7 @@ object SettingsStore {
     // toolbarOrder()-এর known-ফিল্টারে সেভ করা তালিকা থেকেও
     // বাদ পড়বে। quick_phrases ডেটা অক্ষত (শুধু টুলবার থেকে সরানো)।
     val TOOLBAR_ITEMS = listOf(
-        "grammar", "tone", "askai", "rewrite", "translate", "clipboard",
+        "mode", "grammar", "tone", "askai", "rewrite", "translate", "clipboard",
         "paste", "copy", "cut", "undo", "redo", "selectall", "dictionary", "settings"
     )
     /** v2.7.13 (৬) — টুলবারে সর্বোচ্চ ৫টা টুল (মেনু বাটন ☰ আর
@@ -79,8 +79,12 @@ object SettingsStore {
     // fixed and not counted). A saved order still wins via
     // toolbarOrder(), so Murad's own phone keeps its order on
     // update; fresh installs get these 5. Max-5 cap unchanged.
+    // v2.7.41 (1) — Mode button first (right after the ☰ menu):
+    // default is now 6 tools = the max (mode, undo, redo, paste,
+    // clipboard, selectall). A saved order gets "mode" inserted
+    // first once, via the v2741 migration in toolbarOrder().
     val DEFAULT_TOOLBAR_ORDER = listOf(
-        "undo", "redo", "paste", "clipboard", "selectall"
+        "mode", "undo", "redo", "paste", "clipboard", "selectall"
     )
     val DEFAULT_PHRASES = listOf("ছয়গাঁও ফার্মেসি", "ধন্যবাদ", "আসসালামু আলাইকুম")
     // v2.5.16 — শুধু ২টা টোন ছিল: Original আর Refine।
@@ -229,6 +233,22 @@ object SettingsStore {
             saveToolbarOrder(context, result)
             prefs(context).edit().putBoolean("toolbar_migrated_v2711", true).apply()
             return result.take(MAX_VISIBLE_TOOLBAR_ITEMS)
+        }
+        // v2.7.41 (1) — Mode button: once, put "mode" first in the
+        // SAVED order too (a saved order would otherwise win and
+        // Murad's phone would never show Mode in the toolbar —
+        // only fresh installs get DEFAULT_TOOLBAR_ORDER). His
+        // saved order has 5 tools, so inserting first makes 6 =
+        // the max, nothing is dropped; a 6-tool saved order loses
+        // its last item to the cap. Runs once (flag below).
+        if (!prefs(context).getBoolean("toolbar_migrated_v2741_mode", false)) {
+            if ("mode" !in ordered) {
+                val withMode = (listOf("mode") + ordered).take(MAX_VISIBLE_TOOLBAR_ITEMS)
+                saveToolbarOrder(context, withMode)
+                prefs(context).edit().putBoolean("toolbar_migrated_v2741_mode", true).apply()
+                return withMode
+            }
+            prefs(context).edit().putBoolean("toolbar_migrated_v2741_mode", true).apply()
         }
         return ordered.take(MAX_VISIBLE_TOOLBAR_ITEMS)
     }
