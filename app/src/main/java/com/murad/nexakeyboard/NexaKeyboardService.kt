@@ -458,7 +458,7 @@ class NexaKeyboardService : InputMethodService() {
     // ভাষা থেকে আলাদা হলে শোনার ভাষা বদলে নেওয়া হয় —
     // recognizer-এর switch extra-র উপর ভরসা না করে, callback দিয়েই।
     private var voiceDetectedLanguage: String? = null
-    private var voiceListeningLanguage: String = "en-US"
+    private var voiceListeningLanguage: String = "bn-BD"
     private var voiceErrorStreak = 0
     // v2.5.9 — restart-এ হার মানবে না: সেগমেন্ট শুরু ব্যর্থ হলে
     // সর্বোচ্চ ৫ বার চেষ্টা (দেরি বাড়িয়ে), অজানা error কোড
@@ -526,6 +526,14 @@ class NexaKeyboardService : InputMethodService() {
     private val toolbarButtonViews = mutableMapOf<String, View>()
     private val voiceRestartHandler = Handler(Looper.getMainLooper())
     private var voiceRestartRunnable: Runnable? = null
+    // v2.7.44 (2) — graceful stop: মাইক চাপলে সাথে সাথে destroy
+    // নয় — stopListening() ডেকে চলতি সেগমেন্টের onResults-এর
+    // জন্য অপেক্ষা করা হয়; voiceStopping সত্যি থাকলে
+    // onResults/onError থামা শেষ করে (finishRecognizerStop),
+    // নতুন সেগমেন্ট শুরু হয় না। ২ সেকেন্ডে কিছু না এলে
+    // timeout-ই থামা শেষ করে।
+    private var voiceStopping = false
+    private var voiceStopTimeoutRunnable: Runnable? = null
     // v2.7.10 (7) — "History cleared / Undo" বার ৫ সেকেন্ডে নিজে
     // নিজে যাওয়ার টাইমার (আগে dismiss ছিল না বলে বার থেকে যেত)।
     private val clipboardUndoHandler = Handler(Looper.getMainLooper())
@@ -6420,15 +6428,55 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     /** চূড়ান্তভাবে (recognizer) ভয়েস টাইপিং থামানো: restart রদ,
-     *  recognizer destroy, মিউট খোলা, স্ট্যাটাস ও মাইক আইকন স্বাভাবিক। */
+     *  recognizer destroy, মিউট খোলা, স্ট্যাটাস ও মাইক আইকন স্বাভাবিক।
+     *  v2.7.44 (2) — graceful stop: সাথে সাথে destroy নয় —
+     *  stopListening() ডেকে চলতি সেগমেন্টের onResults/onError-এর
+     *  জন্য অপেক্ষা করা হয় (থামার সাথে সাথে মাইক চাপলে শেষের
+     *  ২-৩ শব্দ বাদ যেত — destroy চলতি সেগমেন্টটাই মেরে
+     *  ফেলত)। থামার সময় isVoiceListening সত্যি থাকে, যাতে
+     *  listener-এর isCurrent() গার্ড onResults/onError মানে;
+     *  ওরাই finishRecognizerStop() ডেকে থামা শেষ করে। ২
+     *  সেকেন্ডে কিছু না এলে timeout-ই থামা শেষ করে। */
     private fun stopRecognizerVoiceTyping() {
+        // ডাবল-ট্যাপ গার্ড: থামা চলতেই থাকলে আবার থামা নয়।
+        if (voiceStopping) return
+        voiceStopping = true
+        voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
+        voiceRestartRunnable = null
+        // চূড়ান্ত হচ্ছে দেখাও (লেখার অ্যানিমেশন)।
+        startMicAnimationWriting()
+        val rec = speechRecognizer
+        if (rec == null) {
+            finishRecognizerStop()
+            return
+        }
+        try {
+            rec.stopListening()
+        } catch (e: Exception) {
+            finishRecognizerStop()
+            return
+        }
+        // চলতি সেগমেন্টের onResults/onError না এলে ২ সেকেন্ড
+        // পরেও থামা শেষ হবেই (আটকে থাকবে না)।
+        val timeout = Runnable { if (voiceStopping) finishRecognizerStop() }
+        voiceStopTimeoutRunnable = timeout
+        voiceRestartHandler.postDelayed(timeout, 2000)
+    }
+
+    /** v2.7.44 (2) — graceful stop-এর শেষ ধাপ (onResults /
+     *  onError / timeout থেকে ডাকা হয়): থামা শেষ — recognizer
+     *  destroy, মিউট খোলা, স্ট্যাটাস ও মাইক আইকন স্বাভাবিক,
+     *  জমানো লেখা ঠিক করে বসানো। */
+    private fun finishRecognizerStop() {
+        if (!voiceStopping) return
+        voiceStopping = false
+        voiceStopTimeoutRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
+        voiceStopTimeoutRunnable = null
         isVoiceListening = false
         voiceDetectedLanguage = null
         voiceRestartAttempts = 0
         voiceUnknownErrorStreak = 0
         voiceErrorStreak = 0
-        voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
-        voiceRestartRunnable = null
         speechRecognizer?.destroy()
         speechRecognizer = null
         setVoiceBeepsMuted(false)
@@ -6459,6 +6507,12 @@ class NexaKeyboardService : InputMethodService() {
      *  মাইক বাটন চাপা = থামা + লেখা বসা (আগের মতোই) —
      *  ক্যান্সেল = মাইক চেপে ধরা (লং-প্রেস, v2.7.6)। */
     private fun cancelVoiceTyping() {
+        // v2.7.44 (2) — ক্যান্সেল: চলতি graceful stop থাকলে
+        // সেটা বাতিল (timeout আর ফায়ার করবে না) — ক্যান্সেল
+        // মানেই সাথে সাথে destroy, কমিট ছাড়াই (আগের মতোই)।
+        voiceStopping = false
+        voiceStopTimeoutRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
+        voiceStopTimeoutRunnable = null
         // v2.7.8 (৮) — ক্যান্সেল করলে "কোন ভয়েস ইনপুট
         // পাওয়া যায়নি" লেখাটাও সাথে সাথে সরে যাবে।
         clearVoiceNoInput()
@@ -6690,8 +6744,9 @@ class NexaKeyboardService : InputMethodService() {
         // ইঞ্জিন (মুরাদ, ৫ ডিসেম্বর ১৮:৫১): Gemini শোনার
         // ভুল ("আসতেছি" → "হাসতেছি") প্রম্পট দিয়ে ঠেকানো
         // যায় না — শোনাটাই ঠিক হতে হবে। recognizer থাকলে
-        // সেটাই শুনবে (Gemini শুধু Refine/Professional-এ
-        // গোছাবে); recognizer না থাকলে Gemini-অডিও ফলব্যাক।
+        // সেটাই শুনবে (Gemini তিন মোডেই গোছাবে — Original-এ
+        // শুধু যতিচিহ্ন/বানান ঠিক করে, v2.7.44 (3)); recognizer
+        // না থাকলে Gemini-অডিও ফলব্যাক।
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
             startRecognizerVoiceTyping()
             return
@@ -6725,6 +6780,12 @@ class NexaKeyboardService : InputMethodService() {
      *  (recognizer থাকলে startVoiceTyping এটাই ডাকে);
      *  Gemini-অডিও ব্যর্থ হলেও এখানে ফেরা হয়। */
     private fun startRecognizerVoiceTyping() {
+        // v2.7.44 (2) — নতুন সেশন: আগের graceful stop-এর
+        // ফ্ল্যাগ/timeout থাকলে মুছে ফেলো (দ্রুত আবার মাইক
+        // চাপলে পুরনো timeout নতুন সেশনকে থামাবে না)।
+        voiceStopping = false
+        voiceStopTimeoutRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
+        voiceStopTimeoutRunnable = null
         // v2.7.8 (৮) — ফলব্যাক সেশন শুরু হলেও আগের "কোন
         // ভয়েস ইনপুট পাওয়া যায়নি" লেখা সরিয়ে ফেলো।
         clearVoiceNoInput()
@@ -6753,14 +6814,20 @@ class NexaKeyboardService : InputMethodService() {
         // থাকে। সাবধান: EXTRA_SUPPORTED_LANGUAGES
         // এ কাজের extra নয় — ওটা ACTION_GET_LANGUAGE_DETAILS-এর
         // উত্তরে আসে, শোনার অনুরোধে দিলে recognizer উপেক্ষা করে
-        // (Android ডক দেখে যাচাই করা)। EXTRA_LANGUAGE আগের
-        // মতোই থাকে — recognizer detection না মানলে (বা মডেল
-        // না থাকলে) আগের আচরণই হবে, কিছু ভাঙবে না।
-        val locale = if (mode == Mode.BANGLA || lastLangMode == Mode.BANGLA) {
-            Locale.forLanguageTag("bn-BD")
-        } else {
-            Locale.US
-        }
+        // (Android ডক দেখে যাচাই করা)।
+        // v2.7.44 (1) — EXTRA_LANGUAGE এখন আর লেআউটের ভাষা
+        // নয় — শেষবার চেনা ভাষা (voiceLastLanguage, প্রথমবার
+        // bn-BD); বলা ভাষা চিনলে callback-ই switch করে
+        // (v2.5.19-এর পথ)। detection না ফায়ার করলেও
+        // শেষবারের ভাষা দিয়ে শুরু হওয়ায় প্রথম সেগমেন্ট
+        // ঠিক ভাষায় শোনা যায়।
+        // v2.7.44 (1) — শোনার ভাষা আর লেআউট থেকে নয়:
+        // শেষবার চেনা ভাষা (persisted — প্রথমবার bn-BD,
+        // শুধু শুরুর জায়গা, ফিক্সড ডিফল্ট নয়) দিয়ে সেশন
+        // শুরু; বলা ভাষা চিনলে onLanguageDetection callback
+        // switch করে + persist করে (onVoiceLanguageDetected)।
+        val tag = SettingsStore.voiceLastLanguage(this)
+        val locale = Locale.forLanguageTag(tag)
         voiceDetectedLanguage = null
         voiceListeningLanguage = locale.toLanguageTag()
         voiceIntent = buildVoiceIntent(locale)
@@ -6822,6 +6889,8 @@ class NexaKeyboardService : InputMethodService() {
      *  ১২০০ms...) সর্বোচ্চ ৫ বার চেষ্টা; ৫ বারেও শুরু না হলে তবেই
      *  থামবে আর টোস্ট দেখাবে। সফল শুরুতে কাউন্টার রিসেট হয়। */
     private fun scheduleVoiceRestart(delayMs: Long = 400) {
+        // v2.7.44 (2) — থামা চললে নতুন সেগমেন্ট শুরু নয়।
+        if (voiceStopping) return
         voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
         val r = Runnable {
             voiceRestartRunnable = null
@@ -6872,6 +6941,9 @@ class NexaKeyboardService : InputMethodService() {
         if (detected == voiceListeningLanguage) return
         voiceDetectedLanguage = detected
         voiceListeningLanguage = detected
+        // v2.7.44 (1) — চেনা ভাষা মনে রাখো: পরের সেশন এই
+        // ভাষাতেই শুরু হবে (লেআউট যাই হোক)।
+        SettingsStore.setVoiceLastLanguage(this, detected)
         // চলতি সেগমেন্টের partial জমিয়ে নাও, তারপর নতুন ভাষায় শোনা।
         flushVoicePartial()
         voiceRestartRunnable?.let { voiceRestartHandler.removeCallbacks(it) }
@@ -6937,6 +7009,9 @@ class NexaKeyboardService : InputMethodService() {
                 // ERROR_CLIENT বাদ — ওটা আমাদের নিজের destroy-এর
                 // সিগন্যাল, সেগমেন্ট শেষ হয়নি।
                 if (error != SpeechRecognizer.ERROR_CLIENT) flushVoicePartial()
+                // v2.7.44 (2) — থামা চললে error-এ restart নয় —
+                // থামা শেষ করো (চলতি সেগমেন্টের flush উপরে হয়েই গেছে)।
+                if (voiceStopping) { finishRecognizerStop(); return }
                 when (error) {
                     // v2.5.8 — ERROR_CLIENT আর কখনো থামাবে না: এটা
                     // আমাদের নিজের destroy-এর কারণে আসে (পুরনো
@@ -7007,6 +7082,8 @@ class NexaKeyboardService : InputMethodService() {
                     // আগেই flush করে জমিয়ে নাও, নয়তো পরের
                     // সেগমেন্টের partial এসে এটা মুছে দিত।
                     flushVoicePartial()
+                    // v2.7.44 (2) — থামা চললে restart নয়, থামা শেষ।
+                    if (voiceStopping) { finishRecognizerStop(); return }
                     if (isVoiceListening) scheduleVoiceRestart()
                     return
                 }
@@ -7029,6 +7106,9 @@ class NexaKeyboardService : InputMethodService() {
                 }
                 voiceSegmentSaved = ""
                 voicePendingPartial = null
+                // v2.7.44 (2) — থামা চললে এই সেগমেন্টই শেষ:
+                // restart নয়, থামা শেষ করো (সেগমেন্ট উপরে জমা হয়েই গেছে)।
+                if (voiceStopping) { finishRecognizerStop(); return }
                 // v2.5.8 — পরের সেগমেন্ট সাথে সাথে নয়, ৪০০ms দেরিতে:
                 // destroy আর create-এর মাঝে একটু ফাঁক থাকলে কিছু
                 // ফোনে ERROR_RECOGNIZER_BUSY কমে।
@@ -7145,20 +7225,11 @@ class NexaKeyboardService : InputMethodService() {
             stopMicAnimation()
             return
         }
-        // v2.7.3 — Tone = Original: শোনা লেখা হুবহু যেমন শোনা
-        // গেছে তেমনই বসবে — কোনো Gemini refine নয়, কী-ও লাগবে না।
-        if (SettingsStore.tone(this) == "Original") {
-            // v2.7.20 (1) — Original sync commit: never commit
-            // after a cancel (this path had no session guard).
-            if (commitSessionAtEntry != voiceCommitSession) {
-                stopMicAnimation()
-                return
-            }
-            pushUndoSnapshot()
-            ic.commitText("${segments.joinToString(" ")} ", 1)
-            stopMicAnimation()
-            return
-        }
+        // v2.7.44 (3) — Original-ও এখন Gemini দিয়ে যায়
+        // (শুধু যতিচিহ্ন/বানান ঠিক করে, হুবহু লেখাই থাকে) —
+        // v2.7.3-এর sync bypass তোলা হলো। কী না থাকলে নিচের
+        // no-key শাখাই (toast + লোকাল যতিচিহ্ন) Original-কেও
+        // সেভাবে বসায়।
         val key = SettingsStore.geminiKey(this)
         if (key.isBlank()) {
             // কী নেই — প্রতি সেগমেন্টে লোকাল যতিচিহ্ন বসিয়ে বসাও।
@@ -7236,7 +7307,12 @@ class NexaKeyboardService : InputMethodService() {
         key: String,
         callback: (GeminiClient.GeminiResult) -> Unit
     ) {
-        if (SettingsStore.tone(this) == "Professional") {
+        // v2.7.44 (3) — তিন মোডই Gemini দিয়ে যায়: Original =
+        // হুবহু + যতিচিহ্ন/বানান, Professional = প্রফেশনাল,
+        // নইলে Refine।
+        if (SettingsStore.tone(this) == "Original") {
+            GeminiClient.formatVoiceTextOriginalDetailed(text, key, callback)
+        } else if (SettingsStore.tone(this) == "Professional") {
             GeminiClient.refineVoiceTextProfessionalDetailed(text, key, callback)
         } else {
             GeminiClient.refineVoiceTextDetailed(text, key, callback)

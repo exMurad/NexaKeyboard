@@ -363,6 +363,20 @@ object SettingsStore {
         return if (t in TONES) t else "Refine"
     }
 
+    // v2.7.44 (1) — শেষবার চেনা ভয়েসের ভাষা ("bn-BD" /
+    // "en-US"): পরের ভয়েস সেশন এই ভাষাতেই শুরু হয় —
+    // লেআউটের ভাষা আর শোনার ভাষা ঠিক করে না। প্রথমবার
+    // "bn-BD" — শুধু শুরুর জায়গা, ফিক্সড ডিফল্ট নয়:
+    // বলা ভাষা চিনলেই এটা বদলে যায়।
+    fun voiceLastLanguage(context: Context): String {
+        val t = prefs(context).getString("voice_last_language", "bn-BD") ?: "bn-BD"
+        return if (t == "bn-BD" || t == "en-US") t else "bn-BD"
+    }
+
+    fun setVoiceLastLanguage(context: Context, tag: String) {
+        if (tag == "bn-BD" || tag == "en-US") prefs(context).edit().putString("voice_last_language", tag).apply()
+    }
+
     /** The tone Gemini should actually use. */
     fun effectiveTone(context: Context): String = tone(context)
 

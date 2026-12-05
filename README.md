@@ -1,4 +1,4 @@
-# NexaKeyboard — সংস্করণ v2.7.43
+# NexaKeyboard — সংস্করণ v2.7.44
 
 
 বাংলা + ইংরেজি অ্যান্ড্রয়েড কীবোর্ড, Kotlin-এ লেখা।
@@ -6,6 +6,15 @@
 
 NexaKeyboard v2.7.1 — Bangla + English Android keyboard in Kotlin,
 built for Murad. Flat Gboard layout, direct Bengali keys, no glide typing.
+
+## v2.7.44 — ৩টা ভয়েস ফিক্স: বলা ভাষাই শোনার ভাষা (লেআউট নয়), মাইক থামালে শেষের শব্দ বাদ নয়, তিন মোডেই Gemini দিয়ে ফ্লুয়েন্ট লেখা
+
+মুরাদের ৫ ডিসেম্বরের তিনটা ভয়েস রিপোর্ট/নির্দেশ (কিউয়ে ছিল, এন্ট্রি/বিল্ডের অনুমতি হয়নি — এই ভার্সনে করা হলো)।
+
+- **ভয়েসের ভাষা বলা ভাষাই, লেআউট নয় (মুরাদের সংশোধন, ৫ ডিসেম্বর ২০:২৬):** কোনো ফিক্সড ডিফল্ট নেই — বাংলায় বললে বাংলা, ইংরেজিতে বললে ইংরেজি, হাতে কিছু বদলাতে হয় না। শোনার ভাষা আর লেআউট থেকে নেওয়া হয় না (আগে বাংলা লেআউট → bn-BD, ইংরেজি লেআউট → en-US ছিল); সেশন শুরু হয় শেষবার চেনা ভাষায় (SettingsStore-এ persisted `voice_last_language`, প্রথমবার bn-BD — শুধু শুরুর জায়গা, ফিক্সড ডিফল্ট নয়)। বলা ভাষা চিনলে onLanguageDetection callback (VoiceListener/onVoiceLanguageDetected) switch করে + persist করে, তাই পরের সেশন সেই ভাষাতেই শুরু হয়। switch extra আর callback আগের মতোই আছে (v2.5.17-এর শিক্ষা — ফোনে extra মানেনি, callback-ই নির্ভরযোগ্য পথ)।
+- **মাইক থামালে শেষের ২-৩ শব্দ বাদ নয় (মুরাদের রিপোর্ট, ৫ ডিসেম্বর):** কারণ ছিল stopRecognizerVoiceTyping() সাথে সাথে recognizer destroy করত — চলতি সেগমেন্টের onResults আসার আগেই মারা যেত। এখন graceful stop: stopListening() ডেকে চলতি সেগমেন্টের onResults/onError-এর জন্য অপেক্ষা করা হয় (থামার সময় isVoiceListening সত্যি থাকে, যাতে listener-এর isCurrent() গার্ড callback মানে); onResults/onError সেগমেন্ট জমিয়ে finishRecognizerStop() ডাকে (destroy + কমিট), restart আর হয় না; ২ সেকেন্ডে কিছু না এলে timeout-ই থামা শেষ করে; ডাবল-ট্যাপ গার্ড আছে। Back/লং-প্রেস মাইক/☰ ✕-এর ক্যান্সেল পথ অপরিবর্তিত — সাথে সাথে destroy, কমিট ছাড়াই। Gemini-অডিও থামার পথও অপরিবর্তিত।
+- **ফ্লুয়েন্ট ভয়েস রাইটিং — তিন মোডই Gemini দিয়ে (মুরাদের নির্দেশ, ৫ ডিসেম্বর):** v2.7.43-এ Original মোড recognizer-এর কাঁচা লেখা Gemini ছাড়াই বসাত (যতিচিহ্ন/সংশোধন কিছুই আসত না — Gboard-ধাঁচের কাঁচা লেখা)। এখন তিন মোডই Gemini দিয়ে যায়: Original = হুবহু + শুধু যতিচিহ্ন/বানান ঠিক (নতুন formatVoiceTextOriginalDetailed), Refine/Professional আগের মতো। তিন প্রম্পটই হালনাগাদ (মুরাদ প্রম্পট বদলানোর অনুমতি দিয়েছেন — ৪ ডিসেম্বরের 'হুবহু, বদলানো যাবে না' নিয়ম এই কাজের জন্য শিথিল): বলা ভাষাতেই লেখা, ফ্লুয়েন্ট লেখা, প্রসঙ্গ দেখে ভুল শোনা শব্দ ঠিক করা ('Mode' → 'মোট'-এর মতো)। Professional-এর মূল (নিজের কথাই প্রফেশনাল করা, নতুন কনটেন্ট নয়, Subject/salutation/sign-off নয়) অপরিবর্তিত। কী না থাকলে আগের মতোই লোকাল যতিচিহ্ন ফলব্যাক (toast-সহ); অডিও-ফলব্যাক পথ (transcribeAudio) আগের মতোই তিন মোড Gemini দিয়ে চালায়।
+- **যাচাই (kotlinc, ৯২/৯২ পাস):** persisted ভাষা (প্রথমবার bn-BD, অচেনা মান → bn-BD, শুধু bn-BD/en-US সেভ হয়; বাংলা লেআউট + en-US সেভ → en, ইংরেজি লেআউট + bn-BD সেভ → bn — পুরনো কোড উল্টোটা দিত; চেনা ভাষা persist হলে পরের সেশন সেই ভাষায়), graceful stop স্টেট মেশিন (stop-এ destroy/commit নয়, onResults/onError-এ থামা শেষ + কমিট, restart দমন, ডাবল-stop no-op, ২ সেকেন্ড timeout, ক্যান্সেলে ফ্ল্যাগ মুছে সাথে সাথে destroy + কমিট নয়, দ্রুত আবার মাইক চাপলে পুরনো timeout বাতিল), মোড ডিসপ্যাচ (Original → Original ফাংশন, Professional → Professional, অন্য সব → Refine) + সোর্স-যাচাই (নতুন মার্কার, পুরনো Original bypass ×০, লেআউট-ভাষার ব্লক ×০, টাইপ-করা লেখার প্রম্পট অপরিবর্তিত)। APK যাচাই: vc75/v2.7.44/sdk24/target34, apksigner exit 0, দুটো dex-ই APK-তে (classes.dex 5,993,808 + classes2.dex 3,868,848, sha256 d8 আউটপুটের সাথে মিলেছে); dex-এ AppCompatActivity ১১৯/ActivityCompat ২৪/ContextCompat ৩৯ + R ৩/R$layout ৫২/R$id ২২৯; নতুন মার্কার আছে (voice_last_language ×২, stopListening ×১, voiceStopping ×১০, 'strict verbatim transcription formatter' ×৩, 'SAME language the speaker used' ×৬, 'fluent, natural written language' ×৬, 'clearly misheard' ×৯)।
 
 ## v2.7.43 — ৭টা কাজ: ভয়েসে SpeechRecognizer প্রাইমারি, অক্ষরের সারি stagger, স্ট্রিপ থেকে সাথে সাথে বসা, সারির ফাঁকা কমানো, কীবোর্ডের সাইজ সব অবস্থায় একই, স্ট্রিপের মেনু/মাইক কিনারার কাছে, নিচের সারির বাটন স্পেসবারের পিলের নিচের লাইনে
 
