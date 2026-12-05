@@ -22,6 +22,7 @@ import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.speech.RecognitionListener
@@ -274,7 +275,14 @@ class NexaKeyboardService : InputMethodService() {
     private var voiceSessionStartMs = 0L
     private var voiceGotFinalResult = false
     // v2.7.9 (৫) — ডিকশনারি: সেভ করা শর্টকাট → শব্দ।
+    // v2.7.42 (1c-ii) — isInAnyDictionary-এর O(1) সেট:
+    // শব্দ+শর্টকাট ছোট হাতে — অ্যাসাইন হলেই নতুন করে বানানো হয়।
+    private var dictWordsSet: Set<String> = emptySet()
     private var dictionaryEntries: List<SettingsStore.DictionaryEntry> = emptyList()
+        set(value) {
+            field = value
+            dictWordsSet = value.flatMap { listOf(it.word.lowercase(), it.shortcut.lowercase()) }.toSet()
+        }
 
     // v2.7.10 (১) — প্রেডিক্টিভ কি-টার্গেট: কি-ভিউ → KeyDef
     // (nearestKeyInRow-এ বুস্ট লাগাতে); চলতি ওয়ার্ডের জন্য
@@ -306,11 +314,23 @@ class NexaKeyboardService : InputMethodService() {
     // (email/phone/address); typing a prefix later suggests
     // the whole saved entry. suggestionSlots = the 3 strip
     // slots' real values + kinds (what a tap does).
+    // v2.7.42 (1c-ii) — Learned Dictionary-এর O(1) সেট (ছোট হাতে)।
+    private var learnedDictWordsSet: Set<String> = emptySet()
     private var learnedDictionaryEntries: List<String> = emptyList()
+        set(value) {
+            field = value
+            learnedDictWordsSet = value.map { it.lowercase() }.toSet()
+        }
     private var dictTab = 0 // 0 = Dictionary (manual), 1 = Learned Dictionary
     private enum class SuggestionSlotKind { NORMAL, LEARNED, DICT }
     private data class SuggestionSlot(val display: String, val value: String, val kind: SuggestionSlotKind)
     private var suggestionSlots: List<SuggestionSlot> = emptyList()
+    // v2.7.42 (1c-i) — সাজেশন গণনা ব্যাকগ্রাউন্ড থ্রেডে
+    // (টাইপিং কখনো অপেক্ষা করে না): generation counter —
+    // পুরনো গণনার ফল এলে ফেলে দেওয়া হয়।
+    private var suggestionGen = 0
+    private var suggestionBgThread: HandlerThread? = null
+    private var suggestionBgHandler: Handler? = null
     // v2.7.35 (6) — voiceStatusWordView/voiceCrossView তোলা
     // (Cancel ইউনিটের সাথে — স্ট্যাটাস লেখা এখন
     // voiceStatusTextView, center-এ)।
@@ -328,6 +348,19 @@ class NexaKeyboardService : InputMethodService() {
     private val gapTouchTargets = mutableMapOf<Int, View>()
     private var pendingRowRefresh = false
     private var pendingKeyboardRefresh = false
+    // v2.7.42 (1a) — DOWN-কমিটের স্লাইড-গার্ড: যে pointer-এ
+    // DOWN-কমিট হয়ে গেছে, তার id এখানে থাকে — স্লাইডে
+    // নতুন কি-তে DOWN এলে আর কমিট হবে না (প্রথম কি-ই বসবে,
+    // Gboard-ধাঁচে); UP/CANCEL-এ id সরে যায়।
+    private val downCommitBlockedPointers = mutableSetOf<Int>()
+    // v2.7.42 (1b) — কার-রো শুধু ১ম সারির রিফ্রেশ স্থগিত
+    // থাকলে (আঙুল ডাউন) পরে চালাতে এই ফ্ল্যাগ।
+    private var pendingKarRowRefresh = false
+    // v2.7.42 (1c-iii) — Undo-র ফিল্ড-মিরর: কার্সরের আগের
+    // লেখা (সর্বোচ্চ ৫০০ অক্ষর) স্থানীয়ভাবে ধরা থাকে —
+    // pushUndoSnapshot আর প্রতি কি-স্ট্রোকে IPC পড়বে না।
+    // null = অজানা (পরের pushUndoSnapshot IPC পড়ে বসাবে)।
+    private var fieldTextMirror: String? = null
     // v2.7.14 (২) — পেস্টের দাগ persisted-ও রাখো: শুধু মেমরিতে
     // থাকলে অ্যাপ বন্ধ করে খুললে চিপ আবার আসত। সেটার
     // (setter) দিয়ে প্রতিটা অ্যাসাইনমেন্টই সেভ হয়।
@@ -499,6 +532,9 @@ class NexaKeyboardService : InputMethodService() {
         // দেখাতে পারে, সেজন্য সার্ভিস চালুর শুরুতেই হ্যান্ডলার।
         CrashHandler.install(this)
         super.onCreate()
+        // v2.7.42 (1c-i) — সাজেশন গণনার ব্যাকগ্রাউন্ড থ্রেড।
+        suggestionBgThread = HandlerThread("suggestion-bg").also { it.start() }
+        suggestionBgHandler = Handler(suggestionBgThread!!.looper)
         // v2.5.15 — ক্লিপবোর্ডের বদল শোনা: নতুন কিছু কপি করলেই
         // সাজেশন বারের চিপ সাথে সাথে নতুনটা দেখাবে (আগেরটা পেস্ট
         // করুক বা না করুক)।
@@ -678,6 +714,8 @@ class NexaKeyboardService : InputMethodService() {
         // রিফ্রেশ চালাও (কীবোর্ড লুকানোর সময় টাচ শেষ হয়)।
         activeTouchPointers.clear()
         gapTouchTargets.clear()
+        downCommitBlockedPointers.clear()
+        fieldTextMirror = null
         runPendingRefreshes()
         // v2.7.27 (S1) — সেশন-সীমানায় স্ট্রিপ রিসেট: নতুন
         // কীবোর্ড-সেশন সবসময় টুলবার (MENUS) দিয়ে শুরু হবে —
@@ -711,6 +749,13 @@ class NexaKeyboardService : InputMethodService() {
         candidatesStart: Int, candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        // v2.7.42 (1c-iii) — মিরর যাচাই: মিরর = কার্সরের
+        // আগের লেখা (সর্বোচ্চ ৫০০ অক্ষর), তাই তার দৈর্ঘ্য
+        // নতুন কার্সর অবস্থানের (newSelStart, ৫০০-এ ক্যাপড)
+        // সমান হতেই হবে; না মিললে (বাইরের এডিট/পেস্ট/AI/
+        // Undo) মিরর বাতিল — পরের pushUndoSnapshot আবার IPC পড়বে।
+        val m = fieldTextMirror
+        if (m != null && m.length != minOf(newSelStart, 500)) fieldTextMirror = null
         refreshShiftVisual()
     }
 
@@ -848,6 +893,10 @@ class NexaKeyboardService : InputMethodService() {
         clearVoiceNoInput()
         activeTouchPointers.clear()
         gapTouchTargets.clear()
+        downCommitBlockedPointers.clear()
+        fieldTextMirror = null
+        // v2.7.42 (1d) — কীবোর্ড বন্ধে শেখা ডেটা সেভ করো।
+        flushLearnedSave()
         // v2.7.20 (1/5) — keyboard closed / field changed /
         // app switched: voice is CANCELLED, nothing is committed
         // (stopVoiceTyping used to commit — on Back-hide
@@ -899,6 +948,13 @@ class NexaKeyboardService : InputMethodService() {
         dismissNoticeBanner()
         // v2.7.20 (1/5) — service destroyed: cancel, not commit.
         cancelVoiceTyping()
+        // v2.7.42 (1c-i) — সাজেশন ব্যাকগ্রাউন্ড থ্রেড বন্ধ করো।
+        suggestionBgHandler?.removeCallbacksAndMessages(null)
+        suggestionBgThread?.quitSafely()
+        suggestionBgHandler = null
+        suggestionBgThread = null
+        // v2.7.42 (1d) — শেখা ডেটা বাকি থাকলে এখনই সেভ করো।
+        flushLearnedSave()
         super.onDestroy()
     }
 
@@ -1728,6 +1784,10 @@ class NexaKeyboardService : InputMethodService() {
         // v2.7.39 (2) — সোয়াইপে ওয়ার্ড ডিলিট: শুধু DELETE কি-তে
         // (অক্ষরের কীবোর্ড + চিহ্নের পেজ); প্যাডের ⌫-এ নয়।
         swipeWordDelete: Boolean = false,
+        // v2.7.42 (4) — স্পেসবার চিকন পিল: কি-র উচ্চতার ~৬৫%,
+        // মাঝখানে — ট্যাপ এরিয়া পুরো সারিই থাকে (কি-র FrameLayout
+        // পুরো উচ্চতায়, শুধু ধূসর পিলটা চিকন)।
+        isSpacePill: Boolean = false,
         // শেষ প্যারামিটার — আগের positional কলগুলো না ভাঙতে।
     ): View {
         // v2.5.17 — Gboard-এর মতো overlap লেআউট: ছোট বিকল্প চিহ্ন
@@ -1736,7 +1796,9 @@ class NexaKeyboardService : InputMethodService() {
         // তাই ছোট কি-তেও (বাংলা ০.৮/০.৬ স্কেল) লেখা আঁটে।
         // প্যাডিং/মার্জিন/আইকনের সাইজও আর ছোট করা হয় না।
         val key = FrameLayout(this).apply {
-            if (bg != null) background = bg else setBackgroundColor(Color.TRANSPARENT)
+            // v2.7.42 (4) — স্পেসবারে bg কি-তে নয়, ভেতরের পিলে বসে
+            // (নিচে spacePillView) — কি-র পটভূমি স্বচ্ছ থাকে।
+            if (bg != null && !isSpacePill) background = bg else setBackgroundColor(Color.TRANSPARENT)
             layoutParams = LinearLayout.LayoutParams(0, rowHeightPx ?: dp(rowHeightDp), weight).apply {
                 setMargins(dp(sideMarginDp), dp(3), dp(sideMarginDp), dp(3))
             }
@@ -1757,13 +1819,32 @@ class NexaKeyboardService : InputMethodService() {
             setColor(keyPressedColor(keyHasPillBg))
         }
         // v2.7.29 (৩) — বাবল নেই: চাপের ফিডব্যাক শুধু shade।
+        // v2.7.42 (4) — স্পেসবারের চিকন পিল: bg-টা কি-র নয়, ভেতরের
+        // পিল ভিউয়ের — চাপের shade-ও পিলেই বদলায় (কি-র পুরো উচ্চতায় নয়)।
+        val spacePillView: View? = if (isSpacePill && bg != null) {
+            View(this).apply {
+                background = bg
+                val keyH = rowHeightPx ?: dp(rowHeightDp)
+                val pillH = (keyH * 0.65f).toInt()
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, pillH
+                ).apply { gravity = Gravity.CENTER_VERTICAL }
+            }
+        } else null
+        spacePillView?.let { key.addView(it) }
+
         fun setKeyPressedVisual(pressed: Boolean) {
             if (pressed) {
-                key.background = keyPressedBg
+                if (spacePillView != null) spacePillView.background = keyPressedBg
+                else key.background = keyPressedBg
                 if (iconRes == R.drawable.ic_shift_outline) shiftKeyPressedVisual = true
             } else {
-                if (keyNormalBg != null) key.background = keyNormalBg
-                else key.setBackgroundColor(Color.TRANSPARENT)
+                if (spacePillView != null) {
+                    if (keyNormalBg != null) spacePillView.background = keyNormalBg
+                } else {
+                    if (keyNormalBg != null) key.background = keyNormalBg
+                    else key.setBackgroundColor(Color.TRANSPARENT)
+                }
                 if (iconRes == R.drawable.ic_shift_outline) shiftKeyPressedVisual = false
             }
         }
@@ -2067,25 +2148,15 @@ class NexaKeyboardService : InputMethodService() {
             // বসবে (tapFarOutsideKey-এর নিয়ম — অক্ষরের কি-র
             // মতোই), আর মাল্টি-টাচে দ্বিতীয় আঙুলও ধরা হবে।
             var plainPointerId = -1
-            fun plainPointerRaw(event: MotionEvent, id: Int): Pair<Float, Float> {
-                val idx = event.findPointerIndex(id)
-                val loc = IntArray(2)
-                key.getLocationOnScreen(loc)
-                return if (idx >= 0) {
-                    (loc[0] + event.getX(idx)) to (loc[1] + event.getY(idx))
-                } else {
-                    event.rawX to event.rawY
-                }
-            }
+            // v2.7.42 (1a) — DOWN-কমিট: অক্ষর DOWN-এই বসে
+            // (Gboard-ধাঁচে), UP-এ আর কমিট নয় — ডাবল-কমিট
+            // রোধে UP শুধু পরিষ্কার করে (shade off, pointer
+            // ছাড়া, ব্লকড id সরানো)।
             fun plainFinishUp(event: MotionEvent, id: Int) {
                 setKeyPressedVisual(false)
-                val (rx, ry) = plainPointerRaw(event, id)
                 noteTouchUp(id)
                 plainPointerId = -1
-                if (!tapFarOutsideKey(key, rx, ry)) {
-                    key.performClick()
-                    onClick()
-                }
+                downCommitBlockedPointers.remove(id)
             }
             key.setOnTouchListener { _, event ->
                 when (event.actionMasked) {
@@ -2093,6 +2164,16 @@ class NexaKeyboardService : InputMethodService() {
                         plainPointerId = event.getPointerId(0)
                         noteTouchDown(plainPointerId)
                         setKeyPressedVisual(true)
+                        // v2.7.42 (1a) — DOWN-কমিট: noteTouchDown-এর
+                        // পরে কমিট, যাতে requestRowsRefresh আঙুল
+                        // ডাউন থাকতে স্থগিত থাকে (আগের মতোই)।
+                        // add() true ফিরলেই (নতুন pointer) কমিট —
+                        // স্লাইডে নতুন কি-তে DOWN এলে id আগেই
+                        // ব্লকড থাকে, তাই কমিট হয় না।
+                        if (downCommitBlockedPointers.add(plainPointerId)) {
+                            key.performClick()
+                            onClick()
+                        }
                         true
                     }
                     MotionEvent.ACTION_POINTER_DOWN -> {
@@ -2104,6 +2185,10 @@ class NexaKeyboardService : InputMethodService() {
                             plainPointerId = event.getPointerId(idx)
                             noteTouchDown(plainPointerId)
                             setKeyPressedVisual(true)
+                            if (downCommitBlockedPointers.add(plainPointerId)) {
+                                key.performClick()
+                                onClick()
+                            }
                         }
                         true
                     }
@@ -2119,6 +2204,12 @@ class NexaKeyboardService : InputMethodService() {
                     MotionEvent.ACTION_CANCEL -> {
                         setKeyPressedVisual(false)
                         if (plainPointerId != -1) {
+                            // v2.7.42 (1a) — স্লাইড-CANCEL (সারি এখনো
+                            // এই pointer ট্র্যাক করছে — gapTouchTargets-এ
+                            // আছে) হলে id ব্লকডই থাকে, যাতে পরের
+                            // স্লাইড-DOWN কমিট না করে; আসল ক্যানসেল
+                            // (সারি ট্র্যাক করছে না) হলে ব্লক ছাড়ো।
+                            if (gapTouchTargets[plainPointerId] == null) downCommitBlockedPointers.remove(plainPointerId)
                             noteTouchUp(plainPointerId)
                             plainPointerId = -1
                         }
@@ -2153,6 +2244,10 @@ class NexaKeyboardService : InputMethodService() {
             pendingRowRefresh = false
             refreshRowsInPlace()
         }
+        if (pendingKarRowRefresh) {
+            pendingKarRowRefresh = false
+            refreshKarRowInPlace()
+        }
         if (pendingKeyboardRefresh) {
             pendingKeyboardRefresh = false
             refreshKeyboardNow()
@@ -2165,6 +2260,44 @@ class NexaKeyboardService : InputMethodService() {
     private fun requestRowsRefresh() {
         if (activeTouchPointers.isEmpty()) refreshRowsInPlace()
         else pendingRowRefresh = true
+    }
+
+    /** v2.7.42 (1b) — কার-রো বদলে শুধু ১ম সারি জায়গাতেই
+     *  বদলাও — পুরো কীবোর্ড (৪০টা কি) নতুন করে বানিও না।
+     *  কার-রো শুধু বাংলা non-shift লেআউটের ১ম সারি, তাই
+     *  সেটাই একমাত্র সারি যা বদলায়। শর্ত না মিললে
+     *  (বাংলা নয় / শিফট / সারি নেই) পুরো রিফ্রেশে ফিরে
+     *  যাও (আগের আচরণ)। আঙুল ডাউন থাকলে স্থগিত
+     *  (requestRowsRefresh-এর মতোই)। */
+    private fun requestKarRowRefresh() {
+        if (mode != Mode.BANGLA || shift) { requestRowsRefresh(); return }
+        if (activeTouchPointers.isEmpty()) refreshKarRowInPlace()
+        else pendingKarRowRefresh = true
+    }
+
+    private fun refreshKarRowInPlace() {
+        val container = rowsContainerView as? LinearLayout ?: return
+        if (container.childCount == 0) { requestRowsRefresh(); return }
+        val oldRow = container.getChildAt(0) as? LinearLayout ?: run { requestRowsRefresh(); return }
+        // ১ম সারির কি-গুলো রেজিস্ট্রি থেকে সরাও (নষ্ট ভিউয়ের
+        // লেবেল বদলাবে না) — Char কি-গুলো letterKeyViews /
+        // keyViewDefs-এ থাকে; KAR_CANCEL (Special) থাকে না।
+        val oldKeys = (0 until oldRow.childCount).mapNotNull { oldRow.getChildAt(it) }
+        for (kv in oldKeys) keyViewDefs.remove(kv)
+        val oldLabels = oldKeys.mapNotNull { (it as? android.view.ViewGroup)?.getChildAt(0) as? TextView }.toSet()
+        if (oldLabels.isNotEmpty()) letterKeyViews.removeAll { (labelView, _) -> labelView in oldLabels }
+        container.removeViewAt(0)
+        // ১ম সারি নতুন করে বানাও (addLetterRows-এর মতোই,
+        // শুধু ১ম সারি — কার-রো থাকলে কার-রূপ, নইলে স্বরবর্ণ)।
+        val row1Keys = if (karRowConsonant != null) karRowDefs(karRowConsonant!!)
+            else GboardBanglaLayout.row1.map { UiKey.Char(it) }
+        val banglaRowPx = banglaRowHeights().first
+        addRow(container, row1Keys, 22f, rowHeightPx = banglaRowPx, hideAlts = true)
+        // addRow শেষে যোগ করে — ০ নম্বর জায়গায় নিয়ে যাও।
+        val newRow = container.getChildAt(container.childCount - 1)
+        container.removeViewAt(container.childCount - 1)
+        container.addView(newRow, 0)
+        refreshShiftVisual()
     }
 
     /** v2.7.9 (১) — সারির ফাঁকায় (কি-র মার্জিনে) পড়া টাচ
@@ -2627,7 +2760,10 @@ class NexaKeyboardService : InputMethodService() {
                             rowHeightPx = rowHeightPx,
                             // v2.7.36 (2) — ↺ বোল্ড (অক্ষরের মতো মোটা)।
                             bold = k.type == SpecialKey.KAR_CANCEL,
-                            swipeWordDelete = k.type == SpecialKey.DELETE
+                            swipeWordDelete = k.type == SpecialKey.DELETE,
+                            // v2.7.42 (4) — সব লেআউটের স্পেসবার একই shared SPACE কোডে
+                            // চিকন পিল হয় (বাংলা/ইংরেজি/চিহ্ন/ইমোজি/ফ্রেজ)।
+                            isSpacePill = k.type == SpecialKey.SPACE
                         )
                     if (k.type == SpecialKey.SHIFT) {
                         shiftKeyView = keyView
@@ -2802,7 +2938,9 @@ class NexaKeyboardService : InputMethodService() {
         return ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(5 * (keyHeightDp + 6))
+                // v2.7.42 (3) — প্যানেলের উচ্চতা সারি-এলাকার নির্দিষ্ট
+                // উচ্চতার সমান (অক্ষরের কীবোর্ডের সমান)।
+                rowsAreaHeightPx()
             )
             visibility = if (toolbarPanelOpen) View.VISIBLE else View.GONE
             addView(panelFrame)
@@ -2923,44 +3061,64 @@ class NexaKeyboardService : InputMethodService() {
      *  কীবোর্ডে ফেরে। মোড একটাই সেটিং — ভয়েস টাইপিং আর
      *  Tone বাটন দুটোই এটা মানে, তাই কীবোর্ড থেকে বদলালে
      *  দুটোরই মোড বদলাবে। */
+    /** v2.7.42 (2) — Mode প্যানেল নতুন ডিজাইন: হেডার 'AI Writing
+     *  Mode' (১৮sp বোল্ড, Clipboard/Dictionary হেডারের মতো — ১৩sp
+     *  ধূসর sectionHeader নয়); নিচে তিন মোড একটাই সারিতে পাশাপাশি —
+     *  প্রতিটার আগে রেডিও বাটন (গোল বৃত্ত, সিলেক্টেডটায় ভরা);
+     *  ✓ উঠে গেছে (রেডিও-ই চিহ্ন)। মোডের নাম ১৪sp (এক লাইনে
+     *  আঁটাতে — ৩২০dp ফোনেও ধরে: সবচেয়ে চওড়া কেস ~৩০৫dp)।
+     *  প্যানেলের উচ্চতা ফিক্সড dp(96) (হেডার + এক সারি + প্যাডিং) —
+     *  পুরনো ৫-সারির উচ্চতা নয়। ট্যাপে selectMode (সেভ + বন্ধ) —
+     *  আগের মতোই। */
     private fun buildModePanel(): ScrollView {
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor())
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
-        list.addView(sectionHeader("Mode"))
+        list.addView(TextView(this).apply {
+            text = "AI Writing Mode"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textColor())
+            setPadding(dp(8), dp(2), dp(8), dp(6))
+        })
         val current = SettingsStore.tone(this)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
         for (tone in SettingsStore.TONES) {
             val isCurrent = tone == current
-            val row = LinearLayout(this).apply {
+            val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(14), dp(12), dp(14))
-                // v2.7.34 (5) — চাপলে ধূসর ট্যাপ-ব্যাকগ্রাউন্ড
-                // (keyShape অনুযায়ী রাউন্ড/স্কয়ার)।
+                setPadding(dp(6), dp(12), dp(6), dp(12))
                 background = toolbarRippleBg()
             }
-            row.addView(TextView(this).apply {
+            cell.addView(ImageView(this).apply {
+                setImageResource(if (isCurrent) R.drawable.ic_radio_on else R.drawable.ic_radio_off)
+                setColorFilter(textColor())
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+            })
+            cell.addView(View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(4), 0)
+            })
+            cell.addView(TextView(this).apply {
                 text = tone
-                textSize = 18f
+                textSize = 14f
                 setTypeface(null, if (isCurrent) Typeface.BOLD else Typeface.NORMAL)
                 setTextColor(textColor())
             })
-            row.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
-            row.addView(TextView(this).apply {
-                text = if (isCurrent) "✓" else ""
-                textSize = 18f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(textColor())
-            })
-            row.setOnClickListener { selectMode(tone) }
-            list.addView(row)
+            cell.setOnClickListener { selectMode(tone) }
+            row.addView(cell)
         }
+        list.addView(row)
         return ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(5 * (keyHeightDp + 6))
+                dp(96)
             )
             visibility = if (modePanelOpen) View.VISIBLE else View.GONE
             addView(list)
@@ -3294,6 +3452,28 @@ class NexaKeyboardService : InputMethodService() {
         WindowInsetsControllerCompat(w, w.decorView).isAppearanceLightNavigationBars = !darkTheme
     }
 
+    /** v2.7.42 (1b) — বাংলা সারির উচ্চতা (addLetterRows-এর
+     *  হিসাব, এক জায়গায়): ৫ অক্ষরের সারি + নিচের সারি =
+     *  ইংরেজির মোট উচ্চতা (পিক্সেলে হুবহু)। ফেরে (১ম সারির
+     *  কি-উচ্চতা, নিচের সারির কি-উচ্চতা) — ভাগশেষ নিচের সারিতে। */
+    /** v2.7.42 (3) — সারি-এলাকার নির্দিষ্ট উচ্চতা (সব লেআউটের
+     *  মান): স্ট্রিপ (৩২dp) বাদে কীবোর্ডের বাকি অংশ — অক্ষরের
+     *  মোট সারি-উচ্চতা। নম্বর-সারি ON হলে ৫ সারি, OFF হলে ৪ সারি —
+     *  সেটিং বদলালে সব লেআউট একসাথে বদলায়। */
+    private fun rowsAreaHeightPx(): Int {
+        val rows = if (showNumberRow) 5 else 4
+        return rows * (dp(keyHeightDp) + 2 * dp(3))
+    }
+
+    private fun banglaRowHeights(): Pair<Int, Int> {
+        val marginPx = dp(3)
+        val englishRowPx = dp(keyHeightDp) + 2 * marginPx
+        val englishRows = if (showNumberRow) 5 else 4
+        val englishTotalPx = englishRows * englishRowPx
+        val banglaKeyPx = englishTotalPx - dp(keyHeightDp) - 12 * marginPx
+        return (banglaKeyPx / 5) to (dp(keyHeightDp) + banglaKeyPx % 5)
+    }
+
     private fun addLetterRows(root: LinearLayout) {
         val isBangla = mode == Mode.BANGLA
         if (isBangla) {
@@ -3317,13 +3497,7 @@ class NexaKeyboardService : InputMethodService() {
             // বাকিটা ৫ অক্ষরের সারিতে ভাগ হয়; ভাগশেষ (০–৪px)
             // নিচের সারিতে যোগ হয়, তাই মোট উচ্চতা পিক্সেলে
             // হুবহু মেলে। লেখার সাইজে হাত দেওয়া হয় না।
-            val marginPx = dp(3)
-            val englishRowPx = dp(keyHeightDp) + 2 * marginPx
-            val englishRows = if (showNumberRow) 5 else 4
-            val englishTotalPx = englishRows * englishRowPx
-            val banglaKeyPx = englishTotalPx - dp(keyHeightDp) - 12 * marginPx
-            val banglaRowPx = banglaKeyPx / 5
-            val banglaBottomPx = dp(keyHeightDp) + banglaKeyPx % 5
+            val (banglaRowPx, banglaBottomPx) = banglaRowHeights()
             if (shift) {
                 // Shift layer: vowel signs, hasanta/conjuncts, numerals.
                 addRow(root, GboardBanglaLayout.shiftRow1.map { UiKey.Char(it) }, 22f, rowHeightPx = banglaRowPx, hideAlts = true)
@@ -3434,9 +3608,17 @@ class NexaKeyboardService : InputMethodService() {
         val isBangla = if (mode == Mode.DICTIONARY && dictAddMode) dictAddLang == Mode.BANGLA else lastLangMode == Mode.BANGLA
         if (symbolsPage == 1) {
             // চিহ্নের পেজ: বাকি চিহ্নগুলো, আগের সারিগুলোই।
-            addRow(root, SymbolsLayout.row1.map { UiKey.Char(it) })
-            addRow(root, SymbolsLayout.row2.map { UiKey.Char(it) })
-            addRow(root, SymbolsLayout.row3.map { UiKey.Char(it) })
+            // v2.7.42 (3) — চিহ্নের পেজের ৪ সারি + নিচের সারি =
+            // সারি-এলাকার নির্দিষ্ট উচ্চতা (বাংলা-ধাঁচে স্কেল):
+            // নম্বর-সারি ON হলে আগের মতোই (প্রতি সারি
+            // keyHeightDp), OFF হলে ৪ সারি ছোট হয় — ভাগশেষ
+            // নিচের সারিতে।
+            val symbolKeyPx = rowsAreaHeightPx() - dp(keyHeightDp) - 10 * dp(3)
+            val symbolRowPx = symbolKeyPx / 4
+            val symbolBottomPx = dp(keyHeightDp) + symbolKeyPx % 4
+            addRow(root, SymbolsLayout.row1.map { UiKey.Char(it) }, rowHeightPx = symbolRowPx)
+            addRow(root, SymbolsLayout.row2.map { UiKey.Char(it) }, rowHeightPx = symbolRowPx)
+            addRow(root, SymbolsLayout.row3.map { UiKey.Char(it) }, rowHeightPx = symbolRowPx)
             // v2.7.15 (১) — row ৪-এর শেষ সেলে ⌫ (Layouts.kt-র
             // row4-এ এখন ৯টা চিহ্ন; € তোলা) — UiKey.Special
             // DELETE বলে addRow-ই একে অক্ষরের ব্যাকস্পেসের
@@ -3444,7 +3626,7 @@ class NexaKeyboardService : InputMethodService() {
             // ডিলিট, সিলেকশন একবারে মোছে); সেল অন্য চিহ্নের
             // সমান ১/১০ চওড়া।
             addRow(root, SymbolsLayout.row4.map { UiKey.Char(it) } +
-                UiKey.Special(SpecialKey.DELETE, "⌫", 1.0f))
+                UiKey.Special(SpecialKey.DELETE, "⌫", 1.0f), rowHeightPx = symbolRowPx)
             addRow(
                 root,
                 listOf(
@@ -3461,14 +3643,20 @@ class NexaKeyboardService : InputMethodService() {
                     UiKey.Special(SpecialKey.DOT, ".", 1.0f, textSizeSp = keyFontSizeSp - 2f),
                     UiKey.Special(SpecialKey.ENTER, "⏎", 1.3f)
                 ),
-                tight = true
+                tight = true, rowHeightPx = symbolBottomPx
             )
             return
         }
         // নম্বর প্যাড।
         // v2.5.19 — প্যাড টল: ৪ সারি x padH = ৫ সারি x keyHeightDp,
         // যাতে মোট উচ্চতা অক্ষরের কীবোর্ডের সমান হয়।
-        val padH = (keyHeightDp * 5) / 4
+        // v2.7.42 (3) — প্যাডের উচ্চতা সারি-এলাকার নির্দিষ্ট উচ্চতা
+        // থেকে: ৪ সারি × (padH + ৬dp মার্জিন) = rowsArea — ভাগশেষ
+        // নিচের সারিতে (আগে padH = keyHeightDp×৫/৪ ছিল — নম্বর-
+        // সারি ON-এ ৬dp কম, OFF-এ ৪৪dp বেশি হতো)।
+        val rowsAreaDp = (if (showNumberRow) 5 else 4) * (keyHeightDp + 6)
+        val padH = (rowsAreaDp - 24) / 4
+        val padBottomH = padH + (rowsAreaDp - 24) % 4
         // v2.6.2 — প্যাডের ফন্ট দুই সাইজে: এক অক্ষরের কি
         // (নম্বর, +, %, /, ×, –, =, ., ,) একটু বড়
         // (keyFontSizeSp + 2f); একাধিক অক্ষরের কি ("ABC",
@@ -3583,7 +3771,7 @@ class NexaKeyboardService : InputMethodService() {
                     // একটু ফাঁক (0.1em) — চাপানো দেখাত; সেল
                     // ০.৭f, লেবেল আর বর্ডার আগের মতোই।
                     glyphSpacing = if (label == ".:?") 0.1f else 0f),
-                LinearLayout.LayoutParams(0, dp(padH), w).apply {
+                LinearLayout.LayoutParams(0, dp(padBottomH), w).apply {
                     setMargins(dp(2), dp(3), dp(2), dp(3))
                 }
             )
@@ -3593,8 +3781,8 @@ class NexaKeyboardService : InputMethodService() {
         // (v2.7.11-এর টাইট বর্ডার আর নেই)।
         bottom.addView(
             makeKeyView("⏎", null, 1f, keyFontSizeSp, { onSpecialKey(SpecialKey.ENTER) },
-                null, null, enterTextColor(), null, R.drawable.ic_enter, padH, 28),
-            LinearLayout.LayoutParams(0, dp(padH), 1.3f).apply {
+                null, null, enterTextColor(), null, R.drawable.ic_enter, padBottomH, 28),
+            LinearLayout.LayoutParams(0, dp(padBottomH), 1.3f).apply {
                 setMargins(dp(2), dp(3), dp(2), dp(3))
             }
         )
@@ -3628,9 +3816,23 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     private fun addEmojiRows(root: LinearLayout) {
+        // v2.7.42 (3) — ইমোজি গ্রিড নির্দিষ্ট উচ্চতার ScrollView-এ:
+        // ৬ সারি ইমোজি + নিচের সারি = ৭ সারি হতো (অক্ষরের চেয়ে
+        // ~১০০dp লম্বা) — এখন গ্রিড স্ক্রল হয়, নিচের সারি স্থির,
+        // মোট উচ্চতা অক্ষরের সমান।
+        val rowPx = dp(keyHeightDp) + 2 * dp(3)
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (chunk in EmojiList.emojis.chunked(8)) {
-            addRow(root, chunk.map { UiKey.Char(KeyDef(it, it)) })
+            addRow(grid, chunk.map { UiKey.Char(KeyDef(it, it)) })
         }
+        val gridScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                rowsAreaHeightPx() - rowPx
+            )
+            addView(grid)
+        }
+        root.addView(gridScroll)
         addRow(
             root,
             listOf(
@@ -3709,7 +3911,9 @@ class NexaKeyboardService : InputMethodService() {
             } else {
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(32) + rowsPx
+                    // v2.7.42 (3) — মোট উচ্চতা সারি-এলাকার নির্দিষ্ট
+                    // উচ্চতার সমান (অক্ষরের কীবোর্ডের সমান)।
+                    rowsPx
                 )
             }
         }
@@ -4209,14 +4413,16 @@ class NexaKeyboardService : InputMethodService() {
             SettingsStore.addClipboardItem(this, current)
         }
 
-        // v2.7.7 (১০) — নির্দিষ্ট মোট উচ্চতার প্যানেল: নরমাল
-        // কীবোর্ডের সমান (স্ট্রিপ ৩২dp + সারিগুলোর এলাকা)।
+        // v2.7.42 (3) — প্যানেলের মোট উচ্চতা সারি-এলাকার
+        // নির্দিষ্ট উচ্চতার সমান (অক্ষরের কীবোর্ডের সমান — স্ট্রিপ
+        // ৩২dp এর বাইরে, তাই dp(32) যোগ করা ভুল ছিল);
+        // হেডারটা তার ভেতরেই, ScrollView বাকিটা নেয়।
         val rowsPx = (if (showNumberRow) 5 else 4) * (dp(keyHeightDp) + 2 * dp(3))
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(32) + rowsPx
+                rowsPx
             )
         }
         root.addView(panel)
@@ -4639,8 +4845,13 @@ class NexaKeyboardService : InputMethodService() {
      *  panel — ABC goes back to letters. */
     private fun addPhraseRows(root: LinearLayout) {
         val phrases = SettingsStore.quickPhrases(this)
+        // v2.7.42 (3) — ফ্রেজের তালিকা নির্দিষ্ট উচ্চতার ScrollView-এ
+        // (বেশি ফ্রেজে স্ক্রল হয়), নিচের সারি স্থির — মোট উচ্চতা
+        // অক্ষরের সমান।
+        val rowPx = dp(keyHeightDp) + 2 * dp(3)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (phrase in phrases) {
-            root.addView(makeButton(phrase, 1f, false, 16f, {
+            list.addView(makeButton(phrase, 1f, false, 16f, {
                 pushUndoSnapshot()
                 currentInputConnection?.commitText("$phrase ", 1)
                 mode = lastLangMode
@@ -4648,6 +4859,14 @@ class NexaKeyboardService : InputMethodService() {
                 refreshKeyboard()
             }))
         }
+        val phraseScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                rowsAreaHeightPx() - rowPx
+            )
+            addView(list)
+        }
+        root.addView(phraseScroll)
         addRow(
             root,
             listOf(
@@ -4663,8 +4882,16 @@ class NexaKeyboardService : InputMethodService() {
     private fun textBeforeCursor(): String =
         currentInputConnection?.getTextBeforeCursor(500, 0)?.toString() ?: ""
 
+    // v2.7.42 (1c-iii) — Undo স্ন্যাপশট মিরর থেকে: ফিল্ডের
+    // লেখা (কার্সরের আগের ৫০০ অক্ষর) স্থানীয়ভাবে ধরা থাকলে
+    // আর IPC পড়তে হয় না। মিরর null হলে (অজানা/বাতিল) একবার
+    // IPC পড়ে মিরর বসিয়ে নাও — তারপরের কি-স্ট্রোকগুলো মিররই
+    // ব্যবহার করে। মিরর শুধু সহজ কমিটে (অক্ষর/স্পেস/ডট/
+    // এক-অক্ষর ডিলিট) আপডেট হয়; জটিল পথে (পেস্ট/AI/Undo/
+    // সাজেশন/কম্পোজিং) বাতিল হয়, আর onUpdateSelection-এ
+    // দৈর্ঘ্য না মিললে বাতিল হয় — ভুল স্ন্যাপশট বসে না।
     private fun pushUndoSnapshot() {
-        val text = textBeforeCursor()
+        val text = fieldTextMirror ?: textBeforeCursor().also { fieldTextMirror = it }
         if (undoStack.lastOrNull() == text) return
         undoStack.addLast(text)
         while (undoStack.size > 20) undoStack.removeFirst()
@@ -5158,8 +5385,13 @@ class NexaKeyboardService : InputMethodService() {
     private fun keyCornerRadius(): Float =
         if (keyShape == "square") 0f else dp(10).toFloat()
 
-    /** v2.7.5 — Space বারের ভরাট: হালকা ধূসর (বর্ডার নেই)। */
-    private fun spaceFillColor() = specialBg()
+    /** v2.7.5 — Space বারের ভরাট: হালকা ধূসর (বর্ডার নেই)।
+     *  v2.7.42 (4) — ~৪০% অস্বচ্ছ (alpha 0x66) — ধূসর ফিকে,
+     *  শুধু লেবেলটাই (English (US) / বাংলা (বাংলাদেশ)) চোখে পড়ে। */
+    private fun spaceFillColor(): Int {
+        val c = specialBg()
+        return (c and 0x00FFFFFF) or (0x66 shl 24)
+    }
 
     // v2.7.19 (৪) — কি-র বর্ডার-ড্রয়েবলগুলো মোছা হলো
     // (enterBorderBackground / padKeyBorderBackground /
@@ -5308,10 +5540,27 @@ class NexaKeyboardService : InputMethodService() {
             }
         }
 
+        // v2.7.42 (1c-iii) — মিররের ডেল্টা: commitBangla-র
+        // আগের pendingPreBase ধরে রাখো (কার-ডেল্টা হিসাবের জন্য)।
+        val prePending = pendingPreBase
         if (mode == Mode.BANGLA) {
             commitBangla(out, outIsConsonant, outIsPreBase)
         } else {
             ic.commitText(out, 1)
+        }
+        // v2.7.42 (1c-iii) — কমিটের পর মিরর আপডেট করো:
+        // composing-এ গেলে (pendingPreBase ঝুলে থাকলে) মিরর
+        // বাতিল — getTextBeforeCursor কম্পোজিং লেখা ধরে কিনা
+        // অনিশ্চিত, তাই নিরাপদে বাতিল; নইলে ডেল্টা যোগ করো।
+        if (pendingPreBase != null) {
+            fieldTextMirror = null
+        } else if (fieldTextMirror != null) {
+            val delta = if (mode == Mode.BANGLA) {
+                if (outIsPreBase) (prePending ?: "") + out
+                else if (prePending != null) { if (outIsConsonant) out + prePending else prePending + out }
+                else out
+            } else out
+            fieldTextMirror = (fieldTextMirror!! + delta).takeLast(500)
         }
 
         // v2.7.18 (৫) — কার-রো আপডেট: বাংলা letter মোডে
@@ -5325,11 +5574,11 @@ class NexaKeyboardService : InputMethodService() {
                 karDismissedOnce = false
                 if (karRowConsonant != karBase) {
                     karRowConsonant = karBase
-                    requestRowsRefresh()
+                    requestKarRowRefresh()
                 }
             } else if (karRowConsonant != null) {
                 karRowConsonant = null
-                requestRowsRefresh()
+                requestKarRowRefresh()
             }
         }
 
@@ -5443,7 +5692,7 @@ class NexaKeyboardService : InputMethodService() {
             if (karRowConsonant != null || karDismissedOnce) {
                 karRowConsonant = null
                 karDismissedOnce = false
-                requestRowsRefresh()
+                requestKarRowRefresh()
             }
         }
         // v2.7.18 (৫) — শিফট/ভাষা/মোড-বদল নিজেই সারি
@@ -5512,6 +5761,8 @@ class NexaKeyboardService : InputMethodService() {
                         ic?.commitText("", 1)
                     } else {
                         ic?.deleteSurroundingText(1, 0)
+                        // v2.7.42 (1c-iii) — মিরর থেকে এক অক্ষর কমাও।
+                        if (ic != null && fieldTextMirror != null) fieldTextMirror = fieldTextMirror!!.dropLast(1)
                     }
                 }
                 // v2.7.4 — মুছে বাক্যের শুরুতে ফিরলে অটো-শিফট
@@ -5590,6 +5841,8 @@ class NexaKeyboardService : InputMethodService() {
                 learnCurrentWord()
                 pushUndoSnapshot()
                 ic?.commitText(" ", 1)
+                // v2.7.42 (1c-iii) — মিররে স্পেস যোগ করো।
+                if (ic != null && fieldTextMirror != null) fieldTextMirror = (fieldTextMirror!! + " ").takeLast(500)
                 updateSuggestions()
             }
             SpecialKey.DOT -> {
@@ -5598,6 +5851,8 @@ class NexaKeyboardService : InputMethodService() {
                 learnCurrentWord()
                 pushUndoSnapshot()
                 ic?.commitText(if (mode == Mode.BANGLA) "।" else ".", 1)
+                // v2.7.42 (1c-iii) — মিররে ডট/দাঁড়ি যোগ করো।
+                if (ic != null && fieldTextMirror != null) fieldTextMirror = (fieldTextMirror!! + if (mode == Mode.BANGLA) "।" else ".").takeLast(500)
                 updateSuggestions()
             }
             SpecialKey.ENTER -> {
@@ -5606,6 +5861,9 @@ class NexaKeyboardService : InputMethodService() {
                 learnCurrentWord()
                 ic?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
                 ic?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                // v2.7.42 (1c-iii) — Enter-এর পর ফিল্ডের লেখা
+                // এডিটর বদলায় (নতুন লাইন/সাবমিট) — মিরর বাতিল।
+                fieldTextMirror = null
             }
             SpecialKey.MIC -> toggleVoiceTyping()
             // v2.7.41 (1) — MODE এখানে আসে না (ফাংশনের শুরুতে
@@ -5714,7 +5972,7 @@ class NexaKeyboardService : InputMethodService() {
         if (karRowConsonant == null && !karDismissedOnce) return
         karRowConsonant = null
         karDismissedOnce = true
-        requestRowsRefresh()
+        requestKarRowRefresh()
     }
 
     /** v2.7.9 (১) — rebuild স্থগিত করা যায়: কোনো pointer
@@ -7298,6 +7556,13 @@ class NexaKeyboardService : InputMethodService() {
     // সুইচ বন্ধ থাকলে শেখাও বন্ধ, সাজেশনেও আসবে না।
     private var learnedWordsCache: MutableMap<String, SettingsStore.LearnedWord>? = null
     private var learnedBigramsCache: MutableList<SettingsStore.LearnedBigram>? = null
+    // v2.7.42 (1d) — শেখা সেভ ব্যাচ করা: প্রতি শব্দে JSON
+    // সেভ নয় — মেমরিতে জমিয়ে ২ সেকেন্ড ডিবাউন্স / ২০ শব্দ /
+    // কীবোর্ড বন্ধে সেভ।
+    private var learnSavePending = false
+    private var learnUnsavedCount = 0
+    private val learnSaveHandler = Handler(Looper.getMainLooper())
+    private val learnSaveRunnable = Runnable { flushLearnedSave() }
 
     private fun ensureLearnedLoaded() {
         if (learnedWordsCache == null) {
@@ -7316,6 +7581,18 @@ class NexaKeyboardService : InputMethodService() {
     }
 
     /** চলতি শব্দটা শেষ হলো (স্পেস/দাঁড়ি/এন্টার/সাজেশন-ট্যাপ) — শেখো: ফ্রিকোয়েন্সি + আগের শব্দের সাথে bigram। */
+    /** v2.7.42 (1d) — বাকি থাকা শেখা ডেটা এখনই সেভ করো
+     *  (কীবোর্ড বন্ধ / ধ্বংসের সময়)। */
+    private fun flushLearnedSave() {
+        if (!learnSavePending) return
+        learnSavePending = false
+        learnUnsavedCount = 0
+        learnSaveHandler.removeCallbacks(learnSaveRunnable)
+        ensureLearnedLoaded()
+        SettingsStore.saveLearnedWords(this, learnedWordsCache!!.values.toList())
+        SettingsStore.saveLearnedBigrams(this, learnedBigramsCache!!)
+    }
+
     private fun learnCommittedWord(word: String, prevWord: String) {
         if (!SettingsStore.isLearnEnabled(this)) return
         if (!isLearnWordOk(word)) return
@@ -7334,9 +7611,15 @@ class NexaKeyboardService : InputMethodService() {
             } else {
                 bigrams.add(SettingsStore.LearnedBigram(prev, word, 1))
             }
-            SettingsStore.saveLearnedBigrams(this, bigrams)
         }
-        SettingsStore.saveLearnedWords(this, words.values.toList())
+        // v2.7.42 (1d) — প্রতি শব্দে JSON সেভ নয়: মেমরিতে
+        // জমিয়ে রাখো, ২ সেকেন্ড বিরতিতে / ২০ শব্দে / কীবোর্ড
+        // বন্ধে সেভ হবে (flushLearnedSave)।
+        learnSavePending = true
+        learnUnsavedCount++
+        learnSaveHandler.removeCallbacks(learnSaveRunnable)
+        if (learnUnsavedCount >= 20) flushLearnedSave()
+        else learnSaveHandler.postDelayed(learnSaveRunnable, 2000)
     }
 
     /** ফিল্ডে কার্সরের আগের শব্দ (চলতি শব্দটা বাদে)। */
@@ -7368,12 +7651,20 @@ class NexaKeyboardService : InputMethodService() {
     /** চলতি prefix-এর সাথে মিলে এমন শেখা শব্দ — ফ্রিকোয়েন্সি বেশি আগে; টাইপ করা শব্দ ক্যাপিটালে শুরু হলে সাজেশনও ক্যাপিটালে। */
     private fun learnedPrefixSuggestions(prefix: String): List<String> {
         ensureLearnedLoaded()
+        return learnedPrefixSuggestionsFrom(prefix, learnedWordsCache)
+    }
+
+    /** v2.7.42 (1c-i) — learnedPrefixSuggestions-এর pure রূপ:
+     *  দেওয়া ম্যাপ (স্ন্যাপশট) থেকে মেলায় — লাইভ ক্যাশে
+     *  ছোঁয় না, তাই ব্যাকগ্রাউন্ড থ্রেড থেকে ডাকা যায়। */
+    private fun learnedPrefixSuggestionsFrom(prefix: String, words: Map<String, SettingsStore.LearnedWord>?): List<String> {
+        if (words == null) return emptyList()
         val lower = prefix.lowercase()
         val capitalised = prefix.isNotEmpty() && prefix[0].isUpperCase()
         // v2.7.32 (1) - ক্যাশের কি-ই ছোট হাতের শব্দ (associateBy-তে
         // বানানো) — কি দিয়ে মেলাও, প্রতিটা এন্ট্রি নতুন করে
         // lowercase() নয়। আউটপুট আগের হুবহু।
-        return learnedWordsCache!!
+        return words
             .filter { it.key.startsWith(lower) && it.key != lower }
             .values
             .sortedByDescending { it.count }
@@ -7394,6 +7685,147 @@ class NexaKeyboardService : InputMethodService() {
             .sortedByDescending { it.count }
             .take(3)
             .map { it.next }
+    }
+
+    // v2.7.42 (1c-i) — ব্যাকগ্রাউন্ড সাজেশন গণনার ফল।
+    private data class SuggestionComputeResult(
+        val slots: List<SuggestionSlot>,
+        val dictCenterSlot: SuggestionSlot?,
+        val boldFlags: List<Boolean>
+    )
+
+    /** v2.7.42 (1c-i) — স্ন্যাপশট দিয়ে ডিকশনারিতে আছে কিনা
+     *  (isInAnyDictionary-এর মতোই, কিন্তু লাইভ ফিল্ড নয় —
+     *  ব্যাকগ্রাউন্ড থ্রেড থেকে ডাকার জন্য)। */
+    private fun isKnownWordSnapshot(
+        word: String,
+        dictSet: Set<String>,
+        learnedDictSet: Set<String>,
+        learnedWords: Map<String, SettingsStore.LearnedWord>?
+    ): Boolean {
+        if (word.isEmpty()) return false
+        val lower = word.lowercase()
+        if (SuggestionEngine.isKnownWord(word)) return true
+        if (lower in dictSet) return true
+        if (lower in learnedDictSet) return true
+        return learnedWords?.containsKey(lower) == true
+    }
+
+    /** v2.7.42 (1c-i) — সাজেশন গণনা (ব্যাকগ্রাউন্ড থ্রেডে):
+     *  শেখা prefix + ইঞ্জিন (prefix/fuzzy) + স্লট সাজানো +
+     *  বোল্ড-ফ্ল্যাগ। শুধু দেওয়া স্ন্যাপশট/মান পড়ে — লাইভ
+     *  মিউটেবল ডেটা ছোঁয় না (থ্রেড-নিরাপদ)। ভিউয়ে হাত দেয় না। */
+    private fun computeSuggestions(
+        word: String,
+        fullToken: String,
+        isBangla: Boolean,
+        enabled: Boolean,
+        learnOn: Boolean,
+        dictExpansion: String?,
+        dictEntriesSnap: List<SettingsStore.DictionaryEntry>,
+        learnedDictSnap: List<String>,
+        learnedWordsSnap: Map<String, SettingsStore.LearnedWord>?
+    ): SuggestionComputeResult {
+        val learnedEntry: String? = if (learnOn) learnedSuggestionFor(fullToken, learnedDictSnap) else null
+        val learnedPrefix = if (learnOn && word.isNotEmpty()) learnedPrefixSuggestionsFrom(word, learnedWordsSnap) else emptyList()
+        val engineList = if (enabled && word.length >= 1) SuggestionEngine.suggest(word, isBangla) else emptyList()
+        // v2.7.18 — ৩ স্লট ভরার ক্রম (v2.7.29-এ save-candidate
+        // তোলা): ডিকশনারি এক্সপ্যানশন, Learned এন্ট্রি, টাইপ
+        // করা শব্দ, prefix কমপ্লিশন, fuzzy সংশোধন, শেখা শব্দ।
+        // বাম স্লটে টাইপ করা শব্দ আগের মতোই। next-word অফ।
+        val merged = (engineList + learnedPrefix).distinctBy { it.lowercase() }
+        val slotList = mutableListOf<SuggestionSlot>()
+        if (dictExpansion != null) slotList.add(SuggestionSlot(dictExpansion, dictExpansion, SuggestionSlotKind.DICT))
+        if (learnedEntry != null) slotList.add(SuggestionSlot(learnedEntry, learnedEntry, SuggestionSlotKind.LEARNED))
+        if (word.isNotEmpty()) slotList.add(SuggestionSlot(word, word, SuggestionSlotKind.NORMAL))
+        for (s in merged) slotList.add(SuggestionSlot(s, s, SuggestionSlotKind.NORMAL))
+        val seenSlotValues = mutableSetOf<String>()
+        val slots = slotList.filter { seenSlotValues.add(it.value.lowercase()) }.take(3)
+        val dictCenterSlot = slots.firstOrNull { it.kind == SuggestionSlotKind.DICT || it.kind == SuggestionSlotKind.LEARNED }
+        val dictSet = dictEntriesSnap.flatMap { listOf(it.word.lowercase(), it.shortcut.lowercase()) }.toSet()
+        val learnedDictSet = learnedDictSnap.map { it.lowercase() }.toSet()
+        val boldFlags = slots.map { isKnownWordSnapshot(it.value, dictSet, learnedDictSet, learnedWordsSnap) }
+        return SuggestionComputeResult(slots, dictCenterSlot, boldFlags)
+    }
+
+    /** v2.7.42 (1c-i) — ব্যাকগ্রাউন্ড গণনার ফল মূল থ্রেডে
+     *  ভিউয়ে বসাও (আগে updateSuggestions-এর ভেতরে সিঙ্ক্রোনাস
+     *  হতো — গণনা আর ভিউ-আপডেট আলাদা হলো)। word = যে শব্দের
+     *  জন্য এই ফল। */
+    private fun applySuggestionResult(gen: Int, result: SuggestionComputeResult, word: String) {
+        if (gen != suggestionGen) return
+        val slots = result.slots
+        suggestionSlots = slots
+        dictCenterSlot = result.dictCenterSlot
+        dictCenterSlot?.let {
+            val (centerText, centerSize) = dictCenterDisplay(it.display)
+            dictCenterView?.text = centerText
+            dictCenterView?.textSize = centerSize
+        } ?: run { dictCenterView?.text = "" }
+        // v2.7.29 (১) — মাঝের স্লট সেরাই থাকে (অবস্থান
+        // দিয়ে); বোল্ড আর এর উপর নির্ভর করে না।
+        val middleIsBest = slots.size >= 2 && word.isNotEmpty()
+        // v2.7.23 (৯) — দুই লাইনের স্লট আছে কিনা (নিচে
+        // স্ট্রিপের উচ্চতা বাড়ানোর জন্য)।
+        var twoLineSlot = false
+        for (i in suggestionViews.indices) {
+            val slot = slots.getOrNull(i)
+            val isBold = result.boldFlags.getOrNull(i) == true
+            val addable = slot != null && !isBold
+            val (slotText, slotSize) = slot?.let {
+                when (it.kind) {
+                    SuggestionSlotKind.LEARNED -> learnedDisplay(it.display, slotView = suggestionViews[i], addPlus = addable)
+                    else -> normalSlotDisplay(it.display, suggestionViews[i], addPlus = addable)
+                }
+            } ?: ("" to 16f)
+            // '+' সুপারস্ক্রিপ্ট (ছোট করে, উপরে) — শুধু ডিসপ্লেতে।
+            val displayText: CharSequence = if (addable && slotText.isNotEmpty()) {
+                SpannableStringBuilder(slotText).apply {
+                    val plusStart = length
+                    append("+")
+                    setSpan(SuperscriptSpan(), plusStart, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(RelativeSizeSpan(0.6f), plusStart, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            } else slotText
+            suggestionViews[i].text = displayText
+            suggestionViews[i].textSize = slotSize
+            // Long entry (email) shows on two lines, split
+            // before @; the real value stays in suggestionSlots.
+            suggestionViews[i].maxLines = if (slotText.contains('\n')) 2 else 1
+            if (slotText.contains('\n')) twoLineSlot = true
+            suggestionViews[i].visibility = if (slotText.isNotEmpty()) View.VISIBLE else View.GONE
+            // v2.7.29 (১) — বোল্ড মানে ডিকশনারিতে আছে
+            // (বিল্ট-ইন / ম্যানুয়াল / Learned / অটো-শেখা);
+            // না থাকলে নরমাল। মাঝের স্লট সেরাই থাকে —
+            // অবস্থান দিয়ে, বোল্ড দিয়ে নয়।
+            suggestionViews[i].setTypeface(null, if (isBold) Typeface.BOLD else Typeface.NORMAL)
+        }
+        // v2.7.23 (৯) — দুই লাইনের স্লট দেখা গেলে স্ট্রিপের
+        // মাঝের কন্টেইনারের ৩২dp ছাদ তুলে দাও (WRAP_CONTENT),
+        // নইলে দ্বিতীয় লাইন ("@gmail.com") ছাদের নিচে কাটা
+        // পড়ে; এক লাইনে ফিরলে আবার ৩২dp।
+        // v2.7.24 (২) — ডিকশনারি সেন্টার-ডিসপ্লে এক লাইনে:
+        // লুকানো ৩-স্লট বক্সের দুই লাইনের জন্য center-এর
+        // উচ্চতা বাড়বে না।
+        if (dictCenterSlot != null) twoLineSlot = false
+        val centerLp = toolbarCenterView?.layoutParams as? LinearLayout.LayoutParams
+        if (centerLp != null) {
+            val wantHeight = if (twoLineSlot) LinearLayout.LayoutParams.WRAP_CONTENT else dp(32)
+            if (centerLp.height != wantHeight) {
+                centerLp.height = wantHeight
+                toolbarCenterView?.layoutParams = centerLp
+            }
+        }
+        for (i in suggestionDividers.indices) {
+            suggestionDividers[i].visibility =
+                if (slots.getOrNull(i) != null && slots.getOrNull(i + 1) != null) View.VISIBLE else View.GONE
+        }
+        updateClipboardChip()
+        updateStripState()
+        // v2.7.31 — শিফটের চেহারা (তীর+লেবেল) একটাই
+        // ফাংশন থেকে (refreshShiftVisual) — onUpdateSelection-ও
+        // একই ফাংশন ডাকে, তাই তীর/লেবেল/টাইপ সবসময় মেলে।
+        refreshShiftVisual()
     }
 
     private fun updateSuggestions() {
@@ -7475,124 +7907,52 @@ class NexaKeyboardService : InputMethodService() {
         // (সেভ করা শর্টকাটের কেস বদলায় না)।
         val dictExpansion = dictionaryEntries.firstOrNull { it.shortcut.equals(word, ignoreCase = true) }?.word
         dictionaryExpansion = dictExpansion
-        // v2.7.13 (১) — শেখা: prefix-মিল (ফ্রিকোয়েন্সি-ক্রমে) +
-        // শব্দ শেষে পরের শব্দ (bigram)। সুইচ বন্ধ থাকলে শেখা
-        // ডেটা ব্যবহার হয় না (আগে শেখাটাও নয়)।
+        // v2.7.42 (1c-i) — সাজেশন গণনা ব্যাকগ্রাউন্ডে: সস্তা
+        // জিনিস (ডিকশনারি এক্সপ্যানশন, Learned এন্ট্রি) এখানেই,
+        // ভারী গণনা (শেখা prefix + ইঞ্জিন fuzzy) ব্যাকগ্রাউন্ড
+        // থ্রেডে — টাইপিং কখনো অপেক্ষা করে না।
         val learnOn = SettingsStore.isLearnEnabled(this)
-        val learnedPrefix = if (learnOn && word.isNotEmpty()) learnedPrefixSuggestions(word) else emptyList()
-        val engineList = if (enabled && word.length >= 1) {
-            SuggestionEngine.suggest(word, isBangla)
-        } else {
-            emptyList()
-        }
-        // v2.7.29 (১) — ইনভার্টেড কমার save-candidate আর
-        // নেই: পুরো টোকেন শুধু Learned সাজেশনের prefix-মিলে
-        // লাগে (নিচে learnedEntry)। সেভ এখন শুধু সাজেশন
-        // long-press-এ (onSuggestionSlotLongClicked)।
         val fullToken = extractFullToken(beforeText ?: "")
-        // Prefix typed: a matching Learned entry shows whole
-        // (in the slot after the manual expansion).
         val learnedEntry: String? = if (learnOn) learnedSuggestionFor(fullToken, learnedDictionaryEntries) else null
-        // v2.7.18 — ৩ স্লট ভরার ক্রম (v2.7.29 (১)-এ
-        // save-candidate তোলা): ডিকশনারি এক্সপ্যানশন,
-        // Learned এন্ট্রি, টাইপ করা শব্দ, prefix কমপ্লিশন,
-        // fuzzy সংশোধন, শেখা শব্দ। বাম স্লটে টাইপ করা শব্দ
-        // আগের মতোই — মিল না থাকলেও শুধু সেটাই দেখায় (খালি
-        // স্ট্রিপ নয়)। next-word প্রেডিকশন অফ (৮ বাতিল)।
-        val merged = (engineList + learnedPrefix).distinctBy { it.lowercase() }
-        val slotList = mutableListOf<SuggestionSlot>()
-        if (dictExpansion != null) slotList.add(SuggestionSlot(dictExpansion, dictExpansion, SuggestionSlotKind.DICT))
-        if (learnedEntry != null) slotList.add(SuggestionSlot(learnedEntry, learnedEntry, SuggestionSlotKind.LEARNED))
-        if (word.isNotEmpty()) slotList.add(SuggestionSlot(word, word, SuggestionSlotKind.NORMAL))
-        for (s in merged) slotList.add(SuggestionSlot(s, s, SuggestionSlotKind.NORMAL))
-        val seenSlotValues = mutableSetOf<String>()
-        val slots = slotList.filter { seenSlotValues.add(it.value.lowercase()) }.take(3)
-        suggestionSlots = slots
-        // v2.7.24 (২) — ডিকশনারি স্লট (ম্যানুয়াল এক্সপ্যানশন
-        // বা Learned এন্ট্রি) থাকলে সেটাই সেন্টারে পুরো
-        // জায়গা জুড়ে একা দেখাবে — বাকি দুটো স্লট লুকানো
-        // থাকে (দৃশ্যমানতা updateStripState-এ)।
-        dictCenterSlot = slots.firstOrNull { it.kind == SuggestionSlotKind.DICT || it.kind == SuggestionSlotKind.LEARNED }
-        dictCenterSlot?.let {
-            val (centerText, centerSize) = dictCenterDisplay(it.display)
-            dictCenterView?.text = centerText
-            dictCenterView?.textSize = centerSize
-        } ?: run { dictCenterView?.text = "" }
-        // v2.7.29 (১) — মাঝের স্লট সেরাই থাকে (অবস্থান
-        // দিয়ে); বোল্ড আর এর উপর নির্ভর করে না।
-        val middleIsBest = slots.size >= 2 && word.isNotEmpty()
-        // v2.7.23 (৯) — দুই লাইনের স্লট আছে কিনা (নিচে
-        // স্ট্রিপের উচ্চতা বাড়ানোর জন্য)।
-        var twoLineSlot = false
-        for (i in suggestionViews.indices) {
-            val slot = slots.getOrNull(i)
-            // v2.7.21 (2) — Learned slots get the two-line +
-            // shrink + dots display. v2.7.23 (৯) — normal slots
-            // get the same fit-display: a long manual expansion
-            // (exmurad@gmail.com) now splits + shrinks instead
-            // of clipping. textSize is set for EVERY slot so a
-            // shrunk size never leaks into the next word.
-            // v2.7.29 (১) — ইনভার্টেড কমা কোথাও নেই আর।
-            // v2.7.36 (8) — ডিকশনারিতে না থাকা শব্দে সুপারস্ক্রিপ্ট
-            // '+': শুধু ডিসপ্লেতে; slot.value (সেভ/কমিট) প্লাস
-            // ছাড়াই থাকে। বোল্ড শব্দে (ডিকশনারিতে আছে) '+' নেই।
-            val addable = slot != null && !isInAnyDictionary(slot.value)
-            val (slotText, slotSize) = slot?.let {
-                when (it.kind) {
-                    SuggestionSlotKind.LEARNED -> learnedDisplay(it.display, slotView = suggestionViews[i], addPlus = addable)
-                    else -> normalSlotDisplay(it.display, suggestionViews[i], addPlus = addable)
-                }
-            } ?: ("" to 16f)
-            // '+' সুপারস্ক্রিপ্ট (ছোট করে, উপরে) — শুধু ডিসপ্লেতে।
-            val displayText: CharSequence = if (addable && slotText.isNotEmpty()) {
-                SpannableStringBuilder(slotText).apply {
-                    val plusStart = length
-                    append("+")
-                    setSpan(SuperscriptSpan(), plusStart, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    setSpan(RelativeSizeSpan(0.6f), plusStart, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-            } else slotText
-            suggestionViews[i].text = displayText
-            suggestionViews[i].textSize = slotSize
-            // Long entry (email) shows on two lines, split
-            // before @; the real value stays in suggestionSlots.
-            suggestionViews[i].maxLines = if (slotText.contains('\n')) 2 else 1
-            if (slotText.contains('\n')) twoLineSlot = true
-            suggestionViews[i].visibility = if (slotText.isNotEmpty()) View.VISIBLE else View.GONE
-            // v2.7.29 (১) — বোল্ড মানে ডিকশনারিতে আছে
-            // (বিল্ট-ইন / ম্যানুয়াল / Learned / অটো-শেখা);
-            // না থাকলে নরমাল। মাঝের স্লট সেরাই থাকে —
-            // অবস্থান দিয়ে, বোল্ড দিয়ে নয়।
-            suggestionViews[i].setTypeface(null, if (slot != null && isInAnyDictionary(slot.value)) Typeface.BOLD else Typeface.NORMAL)
+        if (word.isEmpty() && dictExpansion == null && learnedEntry == null) {
+            // কিছুই গণনার নেই — সিঙ্ক্রোনাসভাবে খালি করো।
+            suggestionSlots = emptyList()
+            dictCenterSlot = null
+            for (v in suggestionViews) v.text = ""
+            dictCenterView?.text = ""
+            updateStripState()
+            refreshShiftVisual()
+            return
         }
-        // v2.7.23 (৯) — দুই লাইনের স্লট দেখা গেলে স্ট্রিপের
-        // মাঝের কন্টেইনারের ৩২dp ছাদ তুলে দাও (WRAP_CONTENT),
-        // নইলে দ্বিতীয় লাইন ("@gmail.com") ছাদের নিচে কাটা
-        // পড়ে; এক লাইনে ফিরলে আবার ৩২dp (টুলবারের বাকি
-        // চাইল্ড ৩২dp-ই থাকে, gravity CENTER_VERTICAL বলে
-        // মাঝখানে থাকে)।
-        // v2.7.24 (২) — ডিকশনারি সেন্টার-ডিসপ্লে এক লাইনে:
-        // লুকানো ৩-স্লট বক্সের দুই লাইনের জন্য center-এর
-        // উচ্চতা বাড়বে না।
-        if (dictCenterSlot != null) twoLineSlot = false
-        val centerLp = toolbarCenterView?.layoutParams as? LinearLayout.LayoutParams
-        if (centerLp != null) {
-            val wantHeight = if (twoLineSlot) LinearLayout.LayoutParams.WRAP_CONTENT else dp(32)
-            if (centerLp.height != wantHeight) {
-                centerLp.height = wantHeight
-                toolbarCenterView?.layoutParams = centerLp
-            }
+        val gen = ++suggestionGen
+        // পুরনো স্লট/ভিউ সিঙ্ক্রোনাসভাবে খালি করো — stale
+        // ট্যাপে ভুল শব্দ বসবে না (নতুন ফল ~মিলিসেকেন্ডে আসে)।
+        // updateStripState ডাকো না — স্ট্রিপের দৃশ্যমান অবস্থা
+        // বদলাবে না; ফল এলে apply-ই করবে।
+        suggestionSlots = emptyList()
+        dictCenterSlot = null
+        for (v in suggestionViews) v.text = ""
+        dictCenterView?.text = ""
+        val dictEntriesSnap = dictionaryEntries.toList()
+        val learnedDictSnap = learnedDictionaryEntries.toList()
+        val learnedWordsSnap = if (learnOn) { ensureLearnedLoaded(); learnedWordsCache?.toMap() } else null
+        val wordSnap = word
+        val isBanglaSnap = isBangla
+        val enabledSnap = enabled
+        val dictExpansionSnap = dictExpansion
+        val fullTokenSnap = fullToken
+        val bg = suggestionBgHandler
+        if (bg == null) {
+            // ব্যাকগ্রাউন্ড থ্রেড নেই (অস্বাভাবিক) — আগের মতো সিঙ্ক্রোনাস গণনা।
+            val result = computeSuggestions(wordSnap, fullTokenSnap, isBanglaSnap, enabledSnap, learnOn, dictExpansionSnap, dictEntriesSnap, learnedDictSnap, learnedWordsSnap)
+            applySuggestionResult(gen, result, wordSnap)
+            return
         }
-        for (i in suggestionDividers.indices) {
-            suggestionDividers[i].visibility =
-                if (slots.getOrNull(i) != null && slots.getOrNull(i + 1) != null) View.VISIBLE else View.GONE
+        bg.removeCallbacksAndMessages(null)
+        bg.post {
+            val result = computeSuggestions(wordSnap, fullTokenSnap, isBanglaSnap, enabledSnap, learnOn, dictExpansionSnap, dictEntriesSnap, learnedDictSnap, learnedWordsSnap)
+            voiceDotsHandler.post { applySuggestionResult(gen, result, wordSnap) }
         }
-        updateClipboardChip()
-        updateStripState()
-        // v2.7.31 — শিফটের চেহারা (তীর+লেবেল) একটাই
-        // ফাংশন থেকে (refreshShiftVisual) — onUpdateSelection-ও
-        // একই ফাংশন ডাকে, তাই তীর/লেবেল/টাইপ সবসময় মেলে।
-        refreshShiftVisual()
     }
 
     /** v2.7.7 — ইউনিফায়েড স্ট্রিপের অবস্থা (৩/৪/৫ নম্বর):
@@ -8136,13 +8496,19 @@ class NexaKeyboardService : InputMethodService() {
      *  শব্দতালিকা, ম্যানুয়াল Dictionary, Learned
      *  Dictionary বা অটো-শেখা শব্দ — যেকোনো একটায়
      *  থাকলেই সাজেশন বোল্ড হবে। */
+    // v2.7.42 (1c-ii) — O(1) HashSet দিয়ে: বিল্ট-ইন শব্দ
+    // (SuggestionEngine.knownWordsSet), ম্যানুয়াল/ Learned
+    // ডিকশনারি (dictWordsSet / learnedDictWordsSet), অটো-শেখা
+    // (learnedWordsCache-এর কি — Map-এ containsKey O(1))।
+    // আগে প্রতি কি-স্ট্রোকে ৬ বার ২৬১৯ শব্দের linear স্ক্যান হতো।
     private fun isInAnyDictionary(word: String): Boolean {
         if (word.isEmpty()) return false
+        val lower = word.lowercase()
         if (SuggestionEngine.isKnownWord(word)) return true
-        if (dictionaryEntries.any { it.word.equals(word, ignoreCase = true) || it.shortcut.equals(word, ignoreCase = true) }) return true
-        if (learnedDictionaryEntries.any { it.equals(word, ignoreCase = true) }) return true
+        if (lower in dictWordsSet) return true
+        if (lower in learnedDictWordsSet) return true
         ensureLearnedLoaded()
-        return learnedWordsCache?.containsKey(word.lowercase()) == true
+        return learnedWordsCache?.containsKey(lower) == true
     }
 
     /** v2.7.29 (১) — Learned Dictionary-তে যোগ করো

@@ -3,10 +3,13 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Gboard-style Enter key: big return arrow (Material keyboard_return,
-         v2.5.17). fillColor is black; the tint is set at runtime (grey).
-         The key itself stays grey (v2.5.16) — only the arrow is Gboard-like. -->
+    <!-- v2.7.42 (5) — Enter তীর ডটের বরাবর: মাথা (blade) ~৫dp
+         নিচে (টিপ y=12 → y=17); মাথা + চিকন শ্যাফট (২dp) একসাথে
+         নেমেছে, তাই শ্যাফট চিকনই আছে; লেজ (ডানদিকের খাড়া দাগ)
+         উপরে যেখানে ছিল সেখানেই (y=7) — নিচের ধার y=13 → y=18
+         বাড়িয়ে, যাতে লেজ মাথার সাথে জোড়া থাকে আর উপরে ফাঁকা
+         না লাগে। সাইজ আগের মতোই ২৪dp ভিউপোর্ট (কি-তে ২৮dp)। -->
     <path
         android:fillColor="#000000"
-        android:pathData="M19,7v4H5.83l3.58,-3.59L8,6l-6,6 6,6 1.41,-1.41L5.83,13H21V7h-2z" />
+        android:pathData="M19,7v9H5.83l3.58,-3.59L8,11l-6,6 6,6 1.41,-1.41L5.83,18H21V7h-2z" />
 </vector>
